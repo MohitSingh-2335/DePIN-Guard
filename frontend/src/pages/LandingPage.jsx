@@ -4,17 +4,17 @@ import { BACKEND_URL } from '../utils/api';
 import './LandingPage.css';
 
 const FEATURES = [
-  { tag: 'IoT', title: 'Real-Time IoT Monitoring', desc: 'Live sensor data — temperature, vibration, pressure, power — streamed instantly to your dashboard.' },
-  { tag: 'Fabric', title: 'Blockchain Trust Layer', desc: 'Every data event is cryptographically hashed on Hyperledger Fabric. Tamper-proof audit trail guaranteed.' },
-  { tag: 'AI', title: 'Dual AI Engine', desc: 'LSTM detects real-time anomalies. Graph Neural Network catches systemic fraud across the entire ledger.' },
-  { tag: 'Security', title: 'Enterprise Security', desc: 'JWT + bcrypt + TLS + STRIDE threat modeling — defense in depth at every layer of the stack.' },
+  { tag: 'IoT', title: 'Real-Time IoT Monitoring', desc: 'Live 6-channel sensor streams across 33 machines (temperature, vibration, power, pressure, current, voltage).' },
+  { tag: 'Fabric', title: 'Blockchain Audit Ledger', desc: 'Anomalies are SHA-256 hash-chained in MongoDB and bridged to Hyperledger Fabric chaincode.' },
+  { tag: 'AI', title: 'Dual PyTorch AI Engine', desc: '6-channel LSTM Autoencoder flags temporal drift while DeviceGCN checks inter-machine cascades.' },
+  { tag: 'Security', title: 'Layered API Security', desc: 'JWT Bearer auth, bcrypt hashing, HMAC-SHA256 payload signatures, and 60/min SlowAPI rate limiting.' },
 ];
 
 const STEPS = [
-  { num: '01', title: 'Sensor Publishes', desc: 'IoT device sends JSON payload over MQTT broker to the ingestion service.' },
-  { num: '02', title: 'AI Analyzes', desc: 'LSTM Autoencoder checks reconstruction error — anomaly flagged in milliseconds.' },
-  { num: '03', title: 'Blockchain Records', desc: 'SHA-256 hash written to Hyperledger Fabric — immutable, tamper-proof.' },
-  { num: '04', title: 'Dashboard Alerts', desc: 'WebSocket pushes live data to React dashboard. Red alert on anomaly detection.' },
+  { num: '01', title: 'Sensor Ingests', desc: 'Industrial CSV telemetry streams signed JSON payloads over HTTPS with HMAC-SHA256 verification.' },
+  { num: '02', title: 'AI Analyzes', desc: 'PyTorch LSTM Autoencoder scores reconstruction MSE against the calibrated 0.163046 threshold.' },
+  { num: '03', title: 'Ledger Records', desc: 'Flagged events store tamper-evident SHA-256 block hashes in MongoDB and Hyperledger Fabric gateway.' },
+  { num: '04', title: 'Dashboard Alerts', desc: 'WebSocket pushes live updates to the React SCADA dashboard for real-time triage.' },
 ];
 
 const INDUSTRIES = [
@@ -31,8 +31,6 @@ const LandingPage = () => {
   const [stats, setStats]               = useState({ devices: 0, threats: 0, uptime: 0 });
   const [loading, setLoading]           = useState(true);
   const [menuOpen, setMenuOpen]         = useState(false);
-  const [contactForm, setContactForm]   = useState({ name: '', email: '', message: '' });
-  const [contactSent, setContactSent]   = useState(false);
 
   useEffect(() => {
     const observer = new IntersectionObserver(
@@ -87,15 +85,7 @@ const LandingPage = () => {
     document.getElementById(id)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
   };
 
-  const handleContactChange = e =>
-    setContactForm(prev => ({ ...prev, [e.target.name]: e.target.value }));
-
-  const handleContactSubmit = (e) => {
-    e.preventDefault();
-    setContactSent(true);
-    setTimeout(() => setContactSent(false), 4000);
-    setContactForm({ name: '', email: '', message: '' });
-  };
+  const docsBaseUrl = BACKEND_URL || 'https://depin-guard-backend-nsvs.onrender.com';
 
   return (
     <div className="lp-root" id="home">
@@ -238,34 +228,17 @@ const LandingPage = () => {
 
       <section className="lp-section" id="contact">
         <div className="lp-section-inner lp-contact-inner">
-          <div className="lp-section-eyebrow lp-fade">Get In Touch</div>
-          <h2 className="lp-section-title lp-fade">Secure Your Network Today</h2>
-          <div className="lp-contact-card lp-fade">
-            {contactSent ? (
-              <div className="lp-contact-success">
-                <div className="lp-success-icon" style={{ fontWeight: 'bold', color: '#10b981' }}>[OK]</div>
-                <h3>Transmission Received</h3>
-                <p>Our security team will contact you shortly.</p>
-              </div>
-            ) : (
-              <form onSubmit={handleContactSubmit} className="lp-contact-form">
-                <div className="lp-form-row">
-                  <div className="lp-form-group">
-                    <label className="lp-form-label">Full Name</label>
-                    <input type="text" name="name" value={contactForm.name} onChange={handleContactChange} placeholder="Enter your name" className="lp-form-input" required />
-                  </div>
-                  <div className="lp-form-group">
-                    <label className="lp-form-label">Email Address</label>
-                    <input type="email" name="email" value={contactForm.email} onChange={handleContactChange} placeholder="xyz@company.com" className="lp-form-input" required />
-                  </div>
-                </div>
-                <div className="lp-form-group">
-                  <label className="lp-form-label">Message</label>
-                  <textarea name="message" value={contactForm.message} onChange={handleContactChange} placeholder="Tell us about your requirements..." className="lp-form-input lp-textarea" rows="4" required />
-                </div>
-                <button type="submit" className="lp-btn-cta">Send Message</button>
-              </form>
-            )}
+          <div className="lp-section-eyebrow lp-fade">Project Links</div>
+          <h2 className="lp-section-title lp-fade">Inspect Source Code &amp; Live API</h2>
+          <div className="lp-contact-card lp-fade" style={{ textAlign: 'center', padding: '2rem' }}>
+            <p style={{ color: '#94a3b8', marginBottom: '1.5rem', lineHeight: 1.6 }}>
+              Built as a final-year B.Tech capstone (CSE IoT &amp; Blockchain, BBDU Lucknow) and maintained by Mohit Singh.
+            </p>
+            <div style={{ display: 'flex', gap: '12px', justifyContent: 'center', flexWrap: 'wrap' }}>
+              <a href="mailto:2335mohitsingh@gmail.com" className="lp-btn-cta" style={{ textDecoration: 'none' }}>Email Author</a>
+              <a href="https://github.com/MohitSingh-2335/DePIN-Guard" target="_blank" rel="noreferrer" className="lp-btn-ghost-hero" style={{ textDecoration: 'none' }}>GitHub Repository</a>
+              <a href={`${docsBaseUrl}/docs`} target="_blank" rel="noreferrer" className="lp-btn-ghost-hero" style={{ textDecoration: 'none' }}>FastAPI Swagger Docs</a>
+            </div>
           </div>
         </div>
       </section>
@@ -278,7 +251,7 @@ const LandingPage = () => {
             </button>
             <div className="lp-footer-nav">
               <button className="lp-footer-link" onClick={() => handleNavClick('features')}>Features</button>
-              <button className="lp-footer-link" onClick={() => handleNavClick('how')}>Docs</button>
+              <a href="https://github.com/MohitSingh-2335/DePIN-Guard#readme" target="_blank" rel="noreferrer" className="lp-footer-link">Docs</a>
               <a href="https://github.com/MohitSingh-2335/DePIN-Guard" target="_blank" rel="noreferrer" className="lp-footer-link">GitHub</a>
             </div>
           </div>
@@ -293,14 +266,14 @@ const LandingPage = () => {
             <div className="lp-footer-col">
               <h4 className="lp-footer-col-title">Resources</h4>
               <a href="https://github.com/MohitSingh-2335/DePIN-Guard" target="_blank" rel="noreferrer" className="lp-footer-link">GitHub</a>
-              <button className="lp-footer-link">Documentation</button>
-              <button className="lp-footer-link">API Reference</button>
+              <a href="https://github.com/MohitSingh-2335/DePIN-Guard#readme" target="_blank" rel="noreferrer" className="lp-footer-link">Documentation</a>
+              <a href={`${docsBaseUrl}/docs`} target="_blank" rel="noreferrer" className="lp-footer-link">API Reference</a>
             </div>
             <div className="lp-footer-col">
-              <h4 className="lp-footer-col-title">Company</h4>
-              <button className="lp-footer-link" onClick={() => handleNavClick('contact')}>Contact</button>
-              <button className="lp-footer-link">Privacy Policy</button>
-              <button className="lp-footer-link">Terms of Service</button>
+              <h4 className="lp-footer-col-title">Live Endpoints</h4>
+              <a href={`${docsBaseUrl}/health`} target="_blank" rel="noreferrer" className="lp-footer-link">Backend Health</a>
+              <button className="lp-footer-link" onClick={() => navigate('/login')}>Dashboard Login</button>
+              <a href="mailto:2335mohitsingh@gmail.com" className="lp-footer-link">Contact Author</a>
             </div>
           </div>
 
