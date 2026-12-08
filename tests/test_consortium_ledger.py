@@ -136,6 +136,10 @@ def test_org2_node_endorsement_duplicate_guard_and_sqlite_tamper_detection(tmp_p
 
     hf_client = TestClient(hf_mod.app)
 
+    r_root = hf_client.get("/")
+    assert r_root.status_code == 200
+    assert r_root.json()["org_msp"] == "MaintenanceMSP"
+
     r_health = hf_client.get("/health")
     assert r_health.status_code == 200
     assert r_health.json()["org_msp"] == "MaintenanceMSP"
