@@ -8,8 +8,6 @@ from contextlib import contextmanager
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional, Tuple
 
-os.environ["GRADIO_SSR_MODE"] = "false"
-
 from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey, Ed25519PublicKey
 from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
@@ -21,11 +19,6 @@ try:
 except ImportError:
     psycopg2 = None
 
-try:
-    import gradio as gr
-except ImportError:
-    gr = None
-
 GENESIS_HASH = "0" * 64
 GENESIS_MERKLE = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
 SQLITE_FALLBACK_PATH = os.getenv("ORG2_SQLITE_PATH", os.path.join(tempfile.gettempdir(), "depin_org2_ledger.db"))
@@ -35,6 +28,7 @@ BLOCK_COLS = (
     "mnt_signature, mnt_public_key, timestamp, committed_at"
 )
 _db_lock = threading.Lock()
+_db_ready = False
 
 
 def _canonical_json(payload: Dict[str, Any]) -> str:
@@ -112,7 +106,7 @@ def _ph() -> str:
 @contextmanager
 def _db_cursor(commit: bool = False):
     with _db_lock:
-        conn = psycopg2.connect(os.getenv("ORG2_DATABASE_URL", "").strip(), connect_timeout=8) if _use_postgres() else sqlite3.connect(SQLITE_FALLBACK_PATH, check_same_thread=False)
+        conn = psycopg2.connect(os.getenv("ORG2_DATABASE_URL", "").strip(), connect_timeout=10) if _use_postgres() else sqlite3.connect(SQLITE_FALLBACK_PATH, check_same_thread=False)
         try:
             cur = conn.cursor()
             yield cur
@@ -127,6 +121,7 @@ def _db_cursor(commit: bool = False):
 
 
 def init_db():
+    global _db_ready
     with _db_cursor(commit=True) as cur:
         cur.execute("""
             CREATE TABLE IF NOT EXISTS ledger_blocks (
@@ -145,21 +140,30 @@ def init_db():
                 block_index BIGINT NOT NULL, committed_at TEXT NOT NULL
             )
         """)
+        now_iso = datetime.now(timezone.utc).isoformat()
+        p = _ph()
+        genesis_vals = (
+            0, "0", GENESIS_MERKLE, GENESIS_HASH, GENESIS_HASH, GENESIS_HASH, "Fleet-Genesis",
+            0, 0.0, 0.0, "OrdererMSP", "", "", "", MNT_PUB_HEX, now_iso, now_iso,
+        )
         if _use_postgres():
             cur.execute("CREATE OR REPLACE RULE prevent_block_update AS ON UPDATE TO ledger_blocks DO INSTEAD NOTHING")
             cur.execute("CREATE OR REPLACE RULE prevent_block_delete AS ON DELETE TO ledger_blocks DO INSTEAD NOTHING")
-        cur.execute("SELECT COUNT(*) FROM ledger_blocks")
-        if cur.fetchone()[0] == 0:
-            now_iso = datetime.now(timezone.utc).isoformat()
-            p = _ph()
             cur.execute(
-                f"INSERT INTO ledger_blocks ({BLOCK_COLS}) VALUES ({', '.join([p] * 17)})",
-                (0, "0", GENESIS_MERKLE, GENESIS_HASH, GENESIS_HASH, GENESIS_HASH, "Fleet-Genesis",
-                 0, 0.0, 0.0, "OrdererMSP", "", "", "", MNT_PUB_HEX, now_iso, now_iso),
+                f"INSERT INTO ledger_blocks ({BLOCK_COLS}) VALUES ({', '.join([p] * 17)}) ON CONFLICT (block_index) DO NOTHING",
+                genesis_vals,
             )
+        else:
+            cur.execute(
+                f"INSERT OR IGNORE INTO ledger_blocks ({BLOCK_COLS}) VALUES ({', '.join([p] * 17)})",
+                genesis_vals,
+            )
+    _db_ready = True
 
 
-init_db()
+def _ensure_db():
+    if not _db_ready:
+        init_db()
 
 
 def _row_to_block(row) -> Dict[str, Any]:
@@ -174,6 +178,7 @@ def _row_to_block(row) -> Dict[str, Any]:
 
 
 def fetch_blocks(limit: int = 20, ascending: bool = False) -> List[Dict[str, Any]]:
+    _ensure_db()
     order, p = ("ASC" if ascending else "DESC"), _ph()
     with _db_cursor() as cur:
         cur.execute(f"SELECT {BLOCK_COLS} FROM ledger_blocks ORDER BY block_index {order} LIMIT {p}", (max(1, min(limit, 5000)),))
@@ -181,6 +186,7 @@ def fetch_blocks(limit: int = 20, ascending: bool = False) -> List[Dict[str, Any
 
 
 def fetch_summary() -> Tuple[int, str]:
+    _ensure_db()
     with _db_cursor() as cur:
         cur.execute("SELECT COUNT(*), COALESCE(MAX(block_index), 0) FROM ledger_blocks")
         cnt, max_idx = cur.fetchone()
@@ -203,6 +209,16 @@ class EndorseRequest(BaseModel):
     timestamp: str
     mfr_signature: str
     mfr_public_key: str
+
+
+@app.get("/")
+def root_overview():
+    return {
+        "service": "DePIN-Guard MaintenanceMSP Consortium Validator",
+        "org_msp": "MaintenanceMSP",
+        "storage_backend": _storage_backend(),
+        "endpoints": ["/health", "/api/public-key", "/api/network-status", "/api/endorse-and-commit", "/api/blocks", "/api/verify", "/api/reset"],
+    }
 
 
 @app.get("/health")
@@ -250,6 +266,7 @@ def endorse_and_commit(req: EndorseRequest):
     if not _verify_sig(req.mfr_public_key, proposal_msg, req.mfr_signature):
         raise HTTPException(status_code=403, detail="Invalid ManufacturerMSP Ed25519 signature")
 
+    _ensure_db()
     p = _ph()
     with _db_cursor(commit=True) as cur:
         cur.execute(f"SELECT 1 FROM world_state WHERE record_id = {p}", (record_id,))
@@ -322,6 +339,7 @@ def reset_org2_ledger(x_api_key: Optional[str] = Header(default=None)):
     expected_key = os.getenv("DEPIN_API_KEY", "").strip()
     if expected_key and x_api_key != expected_key:
         raise HTTPException(status_code=403, detail="Valid X-API-Key required to reset Org 2 ledger")
+    _ensure_db()
     with _db_cursor(commit=True) as cur:
         cur.execute("TRUNCATE TABLE world_state, ledger_blocks" if _use_postgres() else "DELETE FROM world_state")
         if not _use_postgres():
@@ -331,21 +349,6 @@ def reset_org2_ledger(x_api_key: Optional[str] = Header(default=None)):
     return {"status": "reset", "total_blocks": total, "latest_hash": latest_hash}
 
 
-if gr is not None:
-    def _ui_snapshot():
-        rows = [[b["index"], b["device_id"], b["orgMSP"], b["hash"][:16] + "...", "DUAL_SIGNED" if b["mnt_signature"] else "GENESIS"] for b in fetch_blocks(limit=20)]
-        return f"{_storage_backend()} | {verify_org2_ledger()['status']}", rows
-
-    with gr.Blocks(title="DePIN-Guard MaintenanceMSP Ledger") as demo:
-        gr.Markdown("# DePIN-Guard MaintenanceMSP Peer\nDual-signed Org 2 audit ledger.")
-        status_text, init_rows = _ui_snapshot()
-        out_status = gr.Textbox(label="Ledger Store / Status", value=status_text, interactive=False)
-        out_table = gr.Dataframe(headers=["Block #", "Device", "Endorsers", "Block Hash", "Proof"], value=init_rows, interactive=False)
-        gr.Button("Refresh & Verify Ledger").click(_ui_snapshot, [], [out_status, out_table])
-
-    app = gr.mount_gradio_app(app, demo, path="/")
-
-
 if __name__ == "__main__":
     import uvicorn
-    uvicorn.run(app, host="0.0.0.0", port=int(os.getenv("PORT", os.getenv("GRADIO_SERVER_PORT", "7860"))))
+    uvicorn.run(app, host="0.0.0.0", port=int(os.getenv("PORT", "7860")))
