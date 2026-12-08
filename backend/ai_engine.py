@@ -40,6 +40,9 @@ class LSTMAutoencoder(nn.Module):
         return decoded
 
 
+DEFAULT_ANOMALY_THRESHOLD = 0.163046
+
+
 class AnomalyDetector:
     def __init__(self, model_path: str = None, scaler_path: str = None, threshold_path: str = None):
         base_dir = resolve_ai_service_dir()
@@ -66,13 +69,13 @@ class AnomalyDetector:
             except Exception:
                 pass
 
-        self.threshold = 0.205
+        self.threshold = DEFAULT_ANOMALY_THRESHOLD
         if os.path.exists(self.threshold_path):
             try:
                 with open(self.threshold_path, "r", encoding="utf-8") as f:
                     self.threshold = float(f.read().strip())
             except Exception:
-                self.threshold = 0.205
+                self.threshold = DEFAULT_ANOMALY_THRESHOLD
 
         self.buffers = defaultdict(lambda: deque(maxlen=30))
         self.channel_names = ["temperature", "vibration", "power_usage", "current_avg", "voltage_avg", "pressure"]
