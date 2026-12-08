@@ -1,0 +1,202 @@
+import hashlib
+import json
+import os
+from datetime import datetime, timezone
+from typing import Any, Dict, List, Optional, Tuple
+from cryptography.exceptions import InvalidSignature
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey, Ed25519PublicKey
+from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
+
+GENESIS_HASH = "0" * 64
+GENESIS_MERKLE = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+
+
+def _canonical_json(payload: Dict[str, Any]) -> str:
+    return json.dumps(payload, sort_keys=True, separators=(",", ":"))
+
+
+def public_key_hex(priv_key: Ed25519PrivateKey) -> str:
+    return priv_key.public_key().public_bytes(Encoding.Raw, PublicFormat.Raw).hex()
+
+
+def get_org1_identity(fallback_secret: str = "") -> Tuple[Ed25519PrivateKey, str, str]:
+    """Load ManufacturerMSP Ed25519 key from env or derive a deterministic dev key."""
+    env_hex = os.getenv("MANUFACTURER_PRIVATE_KEY", "").strip().lower()
+    if env_hex:
+        if len(env_hex) != 64:
+            raise ValueError("Ed25519 private seed must be 64 hex characters (32 bytes)")
+        priv = Ed25519PrivateKey.from_private_bytes(bytes.fromhex(env_hex))
+        return priv, public_key_hex(priv), "env_key"
+
+    seed = hashlib.sha256(f"{fallback_secret or 'depin-dev'}:manufacturer-msp".encode("utf-8")).digest()
+    priv = Ed25519PrivateKey.from_private_bytes(seed)
+    return priv, public_key_hex(priv), "derived_dev_key"
+
+
+def sign_message(priv_key: Ed25519PrivateKey, message: str) -> str:
+    return priv_key.sign(message.encode("utf-8")).hex()
+
+
+def verify_signature(pub_hex: str, message: str, sig_hex: str) -> bool:
+    if not pub_hex or not sig_hex:
+        return False
+    try:
+        pub_key = Ed25519PublicKey.from_public_bytes(bytes.fromhex(pub_hex.strip()))
+        pub_key.verify(bytes.fromhex(sig_hex.strip()), message.encode("utf-8"))
+        return True
+    except (ValueError, InvalidSignature):
+        return False
+
+
+def make_genesis_block(timestamp: Optional[str] = None) -> Dict[str, Any]:
+    return {
+        "index": 0,
+        "id": 0,
+        "hash": GENESIS_HASH,
+        "prev_hash": "0",
+        "merkle_root": GENESIS_MERKLE,
+        "payload_hash": GENESIS_HASH,
+        "record_id": GENESIS_HASH,
+        "timestamp": timestamp or datetime.now(timezone.utc).isoformat(),
+        "device_id": "Fleet-Genesis",
+        "anomaly_score": 0.0,
+        "orgMSP": "OrdererMSP",
+        "transactions": 1,
+        "tx_count": 1,
+        "ledger_mode": "genesis",
+        "status": "consortium_verified",
+        "validator": "Consortium-Genesis-Authority",
+    }
+
+
+def make_record_id(device_id: str, timestamp: str) -> str:
+    return hashlib.sha256(f"{device_id}:{timestamp}".encode("utf-8")).hexdigest()
+
+
+def make_proposal_message(
+    record_id: str,
+    device_id: str,
+    payload_hash: str,
+    is_anomaly: bool,
+    anomaly_score: float,
+    threshold: float,
+    timestamp: str,
+) -> str:
+    return _canonical_json({
+        "record_id": record_id,
+        "device_id": device_id,
+        "payload_hash": payload_hash,
+        "is_anomaly": int(bool(is_anomaly)),
+        "anomaly_score": round(float(anomaly_score), 6),
+        "threshold": round(float(threshold), 6),
+        "timestamp": timestamp,
+    })
+
+
+def make_merkle_root(device_id: str, payload_hash: str, anomaly_score: float) -> str:
+    raw = _canonical_json({
+        "device_id": device_id,
+        "payload_hash": payload_hash,
+        "anomaly_score": round(float(anomaly_score), 6),
+    })
+    return hashlib.sha256(raw.encode("utf-8")).hexdigest()
+
+
+def make_endorse_message(proposal_msg: str, index: int, prev_hash: str) -> str:
+    return _canonical_json({"proposal": proposal_msg, "index": int(index), "prev_hash": prev_hash})
+
+
+def compute_block_hash(
+    index: int,
+    prev_hash: str,
+    merkle_root: str,
+    payload_hash: str,
+    timestamp: str,
+    mfr_signature: str,
+    mnt_signature: str = "",
+) -> str:
+    raw = _canonical_json({
+        "index": int(index),
+        "prev_hash": prev_hash,
+        "merkle_root": merkle_root,
+        "payload_hash": payload_hash,
+        "timestamp": timestamp,
+        "mfr_signature": mfr_signature,
+        "mnt_signature": mnt_signature,
+    })
+    return hashlib.sha256(raw.encode("utf-8")).hexdigest()
+
+
+def verify_chain(
+    blocks_asc: List[Dict[str, Any]],
+    pinned_mfr_pub: Optional[str] = None,
+    pinned_mnt_pub: Optional[str] = None,
+) -> Dict[str, Any]:
+    """Verify hash continuity, SHA-256 digests, and Ed25519 signatures from Block #0."""
+    if not blocks_asc:
+        return {
+            "verified": False, "status": "EMPTY_LEDGER", "checked_blocks": 0,
+            "dual_signed_blocks": 0, "org1_only_blocks": 0, "legacy_unsigned_blocks": 0,
+            "issues": ["No blocks found in ledger"],
+        }
+
+    issues: List[str] = []
+    dual_signed = org1_only = legacy_unsigned = 0
+    if int(blocks_asc[0].get("index", -1)) != 0 or blocks_asc[0].get("hash") != GENESIS_HASH:
+        issues.append("Genesis block (#0) missing or invalid genesis hash")
+
+    for i in range(1, len(blocks_asc)):
+        prev_blk, blk = blocks_asc[i - 1], blocks_asc[i]
+        idx, prev_idx = int(blk.get("index", -1)), int(prev_blk.get("index", -1))
+        if idx != prev_idx + 1:
+            issues.append(f"Non-contiguous block index: expected {prev_idx + 1}, got {idx}")
+        if blk.get("prev_hash") != prev_blk.get("hash"):
+            issues.append(f"Block #{idx} prev_hash does not match Block #{prev_idx} hash")
+
+        mfr_sig = blk.get("mfr_signature", "")
+        if not mfr_sig:
+            legacy_unsigned += 1
+            continue
+
+        mfr_pub = blk.get("mfr_public_key", "")
+        if pinned_mfr_pub and mfr_pub != pinned_mfr_pub:
+            issues.append(f"Block #{idx} ManufacturerMSP public key mismatch")
+
+        ts, device_id = str(blk.get("timestamp", "")), str(blk.get("device_id", ""))
+        payload_hash, merkle_root = blk.get("payload_hash", ""), blk.get("merkle_root", "")
+        record_id = blk.get("record_id") or make_record_id(device_id, ts)
+        proposal_msg = make_proposal_message(
+            record_id, device_id, payload_hash, bool(blk.get("is_anomaly", True)),
+            float(blk.get("anomaly_score", 0.0) or 0.0), float(blk.get("threshold", 0.163046) or 0.163046), ts,
+        )
+        if not verify_signature(mfr_pub, proposal_msg, mfr_sig):
+            issues.append(f"Block #{idx} failed ManufacturerMSP Ed25519 signature check")
+
+        mnt_sig, mnt_pub = blk.get("mnt_signature", ""), blk.get("mnt_public_key", "")
+        expected_hash = compute_block_hash(idx, blk.get("prev_hash", ""), merkle_root, payload_hash, ts, mfr_sig, mnt_sig)
+        if blk.get("hash") != expected_hash:
+            issues.append(f"Block #{idx} SHA-256 block hash tampered or corrupted")
+
+        if blk.get("ledger_mode") == "consortium_2org" or mnt_sig:
+            if pinned_mnt_pub and mnt_pub != pinned_mnt_pub:
+                issues.append(f"Block #{idx} MaintenanceMSP public key mismatch")
+            if not verify_signature(mnt_pub, make_endorse_message(proposal_msg, idx, blk.get("prev_hash", "")), mnt_sig):
+                issues.append(f"Block #{idx} failed MaintenanceMSP Ed25519 signature check")
+            dual_signed += 1
+        else:
+            org1_only += 1
+
+    if issues:
+        status, verified = "TAMPERED", False
+    elif legacy_unsigned > 0 and dual_signed == 0 and org1_only == 0:
+        status, verified = "LEGACY_UNSIGNED", False
+    elif org1_only > 0 and dual_signed == 0:
+        status, verified = "ORG1_ONLY", True
+    else:
+        status, verified = "VERIFIED", True
+
+    return {
+        "verified": verified, "status": status, "checked_blocks": len(blocks_asc),
+        "dual_signed_blocks": dual_signed, "org1_only_blocks": org1_only,
+        "legacy_unsigned_blocks": legacy_unsigned, "issues": issues[:20],
+    }
