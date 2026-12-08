@@ -34,7 +34,7 @@ def _compute_alert_confidence(doc: dict) -> float:
 
     anom_data = doc.get("anomaly_data") if isinstance(doc.get("anomaly_data"), dict) else {}
     loss = float(doc.get("ai_loss", anom_data.get("ai_loss", 0.0)) or 0.0)
-    thresh = float(doc.get("ai_threshold", anom_data.get("ai_threshold", 0.205)) or 0.205)
+    thresh = float(doc.get("ai_threshold", anom_data.get("ai_threshold", 0.163046)) or 0.163046)
     ratio = loss / max(thresh, 1e-6)
     raw_conf = 54.0 + 45.4 * (1.0 - math.exp(-0.75 * max(0.05, ratio - 1.0)))
     return round(min(99.4, max(55.0, raw_conf)), 1)
@@ -108,7 +108,7 @@ async def get_all_fraud_alerts(device_id: Optional[str] = None, limit: int = 100
             ts_iso = ts.isoformat() if hasattr(ts, "isoformat") else str(ts)
             conf_val = _compute_alert_confidence(sdoc)
             loss_val = float(sdoc.get("ai_loss", 0.0) or 0.0)
-            thresh_val = float(sdoc.get("ai_threshold", 0.205) or 0.205)
+            thresh_val = float(sdoc.get("ai_threshold", 0.163046) or 0.163046)
             is_res = bool(sdoc.get("resolved", False) or (sid in resolved_sensor_ids))
             sev = sdoc.get("severity") or ("critical" if conf_val >= 85.0 else "high")
 
