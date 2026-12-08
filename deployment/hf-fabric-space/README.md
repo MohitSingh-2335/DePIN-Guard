@@ -1,20 +1,12 @@
----
-title: DePIN-Guard MaintenanceMSP Consortium Peer
-colorFrom: blue
-colorTo: indigo
-sdk: gradio
-app_file: app.py
-pinned: false
----
-
 # DePIN-Guard MaintenanceMSP Consortium Validator Node
 
-Independent Org 2 (`MaintenanceMSP`) validator and append-only audit ledger backing **DePIN-Guard**.
+Independent Org 2 (`MaintenanceMSP`) FastAPI validator and append-only audit ledger backing **DePIN-Guard** (deployed cleanly on Vercel Python Serverless + Neon PostgreSQL).
 
 ## Capabilities
-- **Protocol:** Execute -> Endorse -> Order -> Commit across `ManufacturerMSP` (Render + MongoDB Atlas) and `MaintenanceMSP` (Hugging Face Space + Neon PostgreSQL).
+- **Protocol:** Execute -> Endorse -> Order -> Commit across `ManufacturerMSP` (Render + MongoDB Atlas) and `MaintenanceMSP` (Vercel + Neon PostgreSQL).
 - **Cryptographic Proof:** Verifies `ManufacturerMSP` Ed25519 proposals, checks duplicate `record_id` in SQL `world_state`, signs with `MAINTENANCE_PRIVATE_KEY`, and commits chained SHA-256 blocks.
 - **API Endpoints:**
+  - `GET /`
   - `GET /health`
   - `GET /api/public-key`
   - `GET /api/network-status`
