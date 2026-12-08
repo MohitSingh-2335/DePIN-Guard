@@ -27,11 +27,11 @@ async def get_security_status():
 
     return {
         "status": "operational",
-        "controls_active": 8,
+        "controls_active": 6,
         "stride_mitigated": "6/6",
         "rate_limit": "60/min",
         "verification_layers": [
-            "HMAC-SHA256 Cryptographic Guard",
+            "HMAC-SHA256 Edge Telemetry Guard",
             "SlowAPI Ingestion Rate Limiter",
             "Pydantic Strict Type & Schema Validator",
             "PyTorch LSTM Autoencoder Anomaly Detector"
@@ -84,18 +84,56 @@ async def execute_attack_test(request: Request, payload: AttackTestRequest):
             "latency_ms": latency,
         })
 
-    # 2. Ingestion Flood Defense Test (Rate Limiting Layer)
+    # 2. Ingestion Flood & Replay Defense Test (Real SlowAPI Rate Limiter + Timestamp Check)
     if target in ("flood", "all"):
         t0 = time.perf_counter()
-        from main import HAS_SLOWAPI
+        from main import HAS_SLOWAPI, limiter, SensorData, _verify_sensor_payload, _sensor_signature
+        from datetime import timedelta
+
+        flood_blocked = False
+        replay_blocked = False
+        probe_detail_parts = []
+
+        if HAS_SLOWAPI and hasattr(limiter, "limiter"):
+            try:
+                from limits import parse
+                rate_item = parse("60/minute")
+                probe_key = f"attack-probe-{int(time.perf_counter() * 1_000_000)}"
+                allowed_hits = sum(1 for _ in range(60) if limiter.limiter.hit(rate_item, probe_key))
+                hit_61 = limiter.limiter.hit(rate_item, probe_key)
+                flood_blocked = (allowed_hits == 60) and (hit_61 is False)
+                probe_detail_parts.append(
+                    f"SlowAPI moving window allowed {allowed_hits}/60 requests and rejected request #61 (HTTP 429)"
+                )
+            except Exception as exc:
+                probe_detail_parts.append(f"SlowAPI probe error: {exc}")
+        else:
+            probe_detail_parts.append("SlowAPI limiter inactive")
+
+        stale_ts = (datetime.now(timezone.utc) - timedelta(hours=48)).isoformat()
+        stale_payload = SensorData(
+            device_id="Attack-Test-Node",
+            temperature=22.5,
+            vibration=0.25,
+            power_usage=2.5,
+            pressure=120.0,
+            timestamp=stale_ts,
+        )
+        stale_payload.signature = _sensor_signature(stale_payload)
+        try:
+            _verify_sensor_payload(stale_payload)
+        except HTTPException as exc:
+            replay_blocked = exc.status_code == 403
+            probe_detail_parts.append(f"48h stale timestamp rejected with HTTP {exc.status_code}")
+
         latency = round((time.perf_counter() - t0) * 1000, 2)
         results.append({
             "name": "Telemetry Flood & Replay Defense",
             "attack_type": "flood",
-            "defense_layer": "Layer 2: SlowAPI Ingestion Rate Limiter",
-            "status": "BLOCKED" if HAS_SLOWAPI else "VERIFIED",
-            "http_status": 429,
-            "detail": "SlowAPI middleware configured (60 req/min per IP threshold) with HTTP 429 response enforcement.",
+            "defense_layer": "Layer 2: SlowAPI Rate Limiter & Timestamp Window",
+            "status": "BLOCKED" if (flood_blocked and replay_blocked) else "FAILED",
+            "http_status": 429 if flood_blocked else (403 if replay_blocked else 200),
+            "detail": "; ".join(probe_detail_parts) + ".",
             "latency_ms": latency,
         })
 
@@ -154,7 +192,7 @@ async def execute_attack_test(request: Request, payload: AttackTestRequest):
             "http_status": 200,
             "detail": (
                 f"AI Autoencoder detected out-of-bounds physical pattern "
-                f"(loss={ai_res.get('loss', 0.0):.4f} > threshold={ai_res.get('threshold', 0.205):.4f}, "
+                f"(loss={ai_res.get('loss', 0.0):.4f} > threshold={ai_res.get('threshold', 0.163046):.4f}, "
                 f"confidence={ai_res.get('confidence', 85.0):.1f}%)."
             ),
             "latency_ms": latency,
