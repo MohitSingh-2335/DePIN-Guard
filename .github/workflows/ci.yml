@@ -17,21 +17,25 @@ jobs:
     - name: Set up Python
       uses: actions/setup-python@v5
       with:
-        python-version: '3.10'
+        python-version: '3.11'
 
-    - name: Verify Backend Python Syntax
+    - name: Install Backend and Test Dependencies
       run: |
-        python -m py_compile backend/main.py
-        python -m py_compile backend/fabric_manager.py
-        python -m py_compile backend/routes/security.py
+        pip install --no-cache-dir -r backend/requirements.txt pytest httpx
+
+    - name: Run Backend Syntax and Unit Tests
+      run: |
+        python -m py_compile backend/main.py backend/ai_engine.py backend/database.py backend/fabric_manager.py backend/ledger.py deployment/hf-fabric-space/app.py iot/data_ingestor.py
+        pytest tests/ -v
 
     - name: Set up Node.js
       uses: actions/setup-node@v4
       with:
-        node-version: '18'
+        node-version: '20'
 
-    - name: Build Frontend
+    - name: Build and Lint Frontend
       working-directory: ./frontend
       run: |
         npm ci
         npm run build
+        npm run lint
