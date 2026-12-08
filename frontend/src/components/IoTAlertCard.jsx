@@ -15,7 +15,7 @@ const IoTAlertCard = ({
   current_avg = 0.12,
   voltage_avg = 217.5,
   loss = null,
-  threshold = 0.205,
+  threshold = 0.163046,
   confidence = null,
   recommendations = [],
   timestamp = null,
@@ -62,7 +62,7 @@ const IoTAlertCard = ({
     const concerning = isNaN(num) || num < min || num > max;
     return {
       category: concerning ? 'concerning' : 'normal',
-      indicator: concerning ? '!' : '✓',
+      indicator: concerning ? '!' : 'OK',
       label,
       value: isNaN(num) ? value : num.toFixed(2),
       unit,
