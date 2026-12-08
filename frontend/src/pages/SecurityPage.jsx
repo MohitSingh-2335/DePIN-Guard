@@ -15,29 +15,21 @@ const SecurityPage = () => {
   }, []);
 
   const securityControls = [
-    { tag: 'JWT', name: 'JWT Authentication', desc: 'Bearer tokens with 1-hour expiry', status: 'active', detail: 'HS256 algorithm - Issued by auth-service' },
-    { tag: 'Hash', name: 'bcrypt Hashing', desc: 'Passwords never stored in plain text', status: 'active', detail: 'Cost factor 12 - Salted hash' },
-    { tag: 'TLS', name: 'TLS Encryption', desc: 'Encrypted transport on MQTT port 8883', status: 'active', detail: 'TLSv1.2 - ca.crt + server.crt' },
-    { tag: 'Auth', name: 'API Key Guard', desc: 'X-API-Key required on all routes', status: 'active', detail: 'SHA-256 HMAC verification' },
-    { tag: 'Rate', name: 'Rate Limiting', desc: '60 requests/min threshold', status: 'active', detail: 'slowapi - Returns 429 on exceed' },
-    { tag: 'Input', name: 'Input Validation', desc: 'Pydantic models reject malformed data', status: 'active', detail: 'Bounds check and type enforcement' },
-    { tag: 'Audit', name: 'Audit Logging', desc: 'Every API request logged to audit log', status: 'active', detail: 'Timestamp - Method - Status' },
-    { tag: 'Cert', name: 'X.509 Certificates', desc: 'Fabric CAs issue certs to each org', status: 'active', detail: 'Manufacturer CA and Maintenance CA' },
+    { tag: 'JWT', name: 'JWT Authentication', desc: 'Bearer tokens with 1-hour expiry', status: 'active', detail: 'HS256 signed tokens validated by FastAPI' },
+    { tag: 'Hash', name: 'bcrypt Hashing', desc: 'Passwords hashed before persistence', status: 'active', detail: 'Cost factor 12 - Salted hash in MongoDB' },
+    { tag: 'HMAC', name: 'HMAC-SHA256 Signatures', desc: 'Edge telemetry payload integrity check', status: 'active', detail: 'Constant-time hmac.compare_digest + 24h window' },
+    { tag: 'Rate', name: 'Rate Limiting', desc: '60 requests/min threshold per IP', status: 'active', detail: 'SlowAPI moving window - Returns HTTP 429' },
+    { tag: 'Input', name: 'Schema Validation', desc: 'Pydantic v2 rejects malformed JSON', status: 'active', detail: 'Strict numeric & timestamp parsing (HTTP 422)' },
+    { tag: 'Audit', name: 'Audit & Hash-Chain', desc: 'Requests logged and anomalies SHA-256 chained', status: 'active', detail: 'Method, path, latency + Merkle hash chain' },
   ];
 
   const strideTable = [
-    { threat: 'Spoofing', category: 'Identity', control: 'JWT + API Key auth' },
-    { threat: 'Tampering', category: 'Data Integrity', control: 'SHA-256 hash on blockchain' },
-    { threat: 'Repudiation', category: 'Non-Repudiation', control: 'Audit log middleware' },
-    { threat: 'Info Disclosure', category: 'Confidentiality', control: 'TLS transport + JWT expiry' },
-    { threat: 'Denial of Service', category: 'Availability', control: 'Rate limiting 60/min' },
-    { threat: 'Elevation of Privilege', category: 'Authorization', control: 'API Key scope limited' },
-  ];
-
-  const certInfo = [
-    { name: 'ca.crt', desc: 'Root Certificate Authority', issuer: 'DePIN-Guard CA', usage: 'MQTT Broker Trust' },
-    { name: 'server.crt', desc: 'MQTT Broker Certificate', issuer: 'DePIN-Guard CA', usage: 'Port 8883 TLS' },
-    { name: 'client.crt', desc: 'IoT Simulator Certificate', issuer: 'DePIN-Guard CA', usage: 'mTLS Client Auth' },
+    { threat: 'Spoofing', category: 'Identity', control: 'JWT Bearer + Edge HMAC-SHA256' },
+    { threat: 'Tampering', category: 'Data Integrity', control: 'SHA-256 hash chain + HF Fabric gateway' },
+    { threat: 'Repudiation', category: 'Non-Repudiation', control: 'Audit log middleware & block timestamps' },
+    { threat: 'Info Disclosure', category: 'Confidentiality', control: 'HTTPS transport, bcrypt & CORS allowlist' },
+    { threat: 'Denial of Service', category: 'Availability', control: 'SlowAPI 60/min limiter' },
+    { threat: 'Elevation of Privilege', category: 'Authorization', control: 'Verified Bearer JWT required on dashboard routes' },
   ];
 
   const runAttackSimulation = async (attackType = 'all') => {
@@ -94,9 +86,9 @@ const SecurityPage = () => {
         </div>
 
         <div className="security-stats">
-          <div className="sec-stat-card"><div className="sec-stat-num">8</div><div className="sec-stat-lbl">Controls Active</div></div>
+          <div className="sec-stat-card"><div className="sec-stat-num">{securityControls.length}</div><div className="sec-stat-lbl">Controls Active</div></div>
           <div className="sec-stat-card"><div className="sec-stat-num" style={{ color: '#22c55e' }}>6/6</div><div className="sec-stat-lbl">STRIDE Mitigated</div></div>
-          <div className="sec-stat-card"><div className="sec-stat-num" style={{ color: '#0ea5e9' }}>3</div><div className="sec-stat-lbl">Certs Active</div></div>
+          <div className="sec-stat-card"><div className="sec-stat-num" style={{ color: '#0ea5e9' }}>4</div><div className="sec-stat-lbl">Defense Layers</div></div>
           <div className="sec-stat-card"><div className="sec-stat-num" style={{ color: '#f59e0b' }}>60/min</div><div className="sec-stat-lbl">Rate Limit</div></div>
         </div>
 
@@ -139,29 +131,10 @@ const SecurityPage = () => {
         </div>
 
         <div className="sec-section">
-          <h2 className="sec-section-title">TLS Certificates</h2>
-          <div className="certs-grid">
-            {certInfo.map((cert, i) => (
-              <div className="cert-card" key={i}>
-                <div className="cert-info">
-                  <div className="cert-name">{cert.name}</div>
-                  <div className="cert-desc">{cert.desc}</div>
-                  <div className="cert-meta">
-                    <span>Issuer: {cert.issuer}</span>
-                    <span>Usage: {cert.usage}</span>
-                  </div>
-                </div>
-                <div className="cert-valid">Valid</div>
-              </div>
-            ))}
-          </div>
-        </div>
-
-        <div className="sec-section">
           <div className="attack-header">
             <div>
-              <h2 className="sec-section-title">Live Penetration & Defense Verification</h2>
-              <p className="attack-subtitle">Replays real MQTTset attack vectors against HMAC, Rate Limiting, Pydantic, and LSTM Autoencoder</p>
+              <h2 className="sec-section-title">Live Defense Verification</h2>
+              <p className="attack-subtitle">Runs real checks against HMAC-SHA256, SlowAPI 60/min rate limit &amp; replay window, Pydantic v2, and LSTM Autoencoder</p>
             </div>
             <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
               <button className={`run-attack-btn ${running ? 'running' : ''}`} onClick={() => runAttackSimulation('all')} disabled={running}>
@@ -192,7 +165,7 @@ const SecurityPage = () => {
           )}
 
           <div className="attack-log">
-            {attackLog.length === 0 && !running && <p className="attack-empty">Ready to test security defenses with real attack datasets.</p>}
+            {attackLog.length === 0 && !running && <p className="attack-empty">Ready to test live API defense layers against forged payloads, burst floods, malformed inputs, and sensor tampering.</p>}
             {attackLog.map((log, i) => (
               <div className="attack-entry" key={i}>
                 <div className="attack-info">
