@@ -24,6 +24,26 @@ MONGODB_URI = os.getenv("MONGODB_URI", "mongodb://localhost:27017/depin_guard")
 mongodb_client: Optional[AsyncClient] = None
 db: Optional[AsyncDatabase] = None
 
+_runtime_health = {
+    "total_requests": 0,
+    "server_errors": 0,
+    "started_at": utc_now(),
+}
+
+
+def record_request_health(status_code: int):
+    _runtime_health["total_requests"] += 1
+    if status_code >= 500:
+        _runtime_health["server_errors"] += 1
+
+
+def get_measured_uptime() -> float:
+    total = _runtime_health["total_requests"]
+    if total <= 0:
+        return 100.0
+    healthy = max(0, total - _runtime_health["server_errors"])
+    return round((healthy / total) * 100.0, 1)
+
 
 async def connect_to_mongo():
     global mongodb_client, db
@@ -164,8 +184,7 @@ async def get_canonical_stats(fallback_state: Optional[dict] = None) -> dict:
             pending_alerts = max(0, anomalies - resolved_alerts)
             normal_scans = max(0, total_scans - anomalies)
             raw_blocks = await db["blockchain_blocks"].count_documents({})
-            # Each committed block anchors an anomaly event plus genesis block
-            total_blocks = min(anomalies + 1, raw_blocks) if (anomalies > 0 and raw_blocks > 0) else max(1, raw_blocks)
+            total_blocks = raw_blocks if raw_blocks > 0 else 1
             return {
                 "active_devices": 33,
                 "total_scans": total_scans,
@@ -176,7 +195,7 @@ async def get_canonical_stats(fallback_state: Optional[dict] = None) -> dict:
                 "pending_alerts": pending_alerts,
                 "total_blocks": total_blocks,
                 "transactions": total_blocks,
-                "uptime": 99.9 if total_scans > 0 else 100.0,
+                "uptime": get_measured_uptime(),
                 "source": "mongodb",
             }
         except Exception as exc:
@@ -197,7 +216,7 @@ async def get_canonical_stats(fallback_state: Optional[dict] = None) -> dict:
         "pending_alerts": anomalies,
         "total_blocks": total_blocks,
         "transactions": total_blocks,
-        "uptime": 99.9 if total_scans > 0 else 100.0,
+        "uptime": get_measured_uptime(),
         "source": "in_memory",
     }
 
