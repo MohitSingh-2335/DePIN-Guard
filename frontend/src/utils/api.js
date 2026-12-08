@@ -15,7 +15,6 @@ export const getBackendUrl = () => {
 };
 
 const BACKEND_URL = getBackendUrl();
-const API_KEY = (import.meta.env.VITE_API_KEY || 'ee89a0f2fe93d5479b8891461e3f0cc45b0e4101ff8615b9d53e134925ba4af2').trim();
 
 /**
  * Reads user-configured refresh interval from Settings (localStorage 'iot-settings').
@@ -80,10 +79,6 @@ export const authenticatedFetch = async (path, options = {}) => {
     'Content-Type': 'application/json',
     ...options.headers,
   };
-
-  if (API_KEY) {
-    headers['X-API-Key'] = API_KEY;
-  }
 
   if (token && token !== 'null') {
     headers['Authorization'] = `Bearer ${token}`;
