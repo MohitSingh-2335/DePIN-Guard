@@ -1,5 +1,6 @@
 import { useState, useEffect, useCallback } from 'react';
 import Layout from '../components/layout/Layout';
+import PaginationBar from '../components/PaginationBar';
 import { authenticatedFetch, getRefreshIntervalMs, formatUtcTimestamp } from '../utils/api';
 import './HistoryPage.css';
 
@@ -65,7 +66,8 @@ const HistoryPage = () => {
   });
 
   const totalPages = Math.max(1, Math.ceil(filteredData.length / itemsPerPage));
-  const currentData = filteredData.slice((currentPage - 1) * itemsPerPage, currentPage * itemsPerPage);
+  const safePage = Math.min(currentPage, totalPages);
+  const currentData = filteredData.slice((safePage - 1) * itemsPerPage, safePage * itemsPerPage);
 
   const handleExportCSV = () => {
     const headers = ['ID', 'Device', 'Machine', 'Hash', 'Status', 'Temperature_C', 'Vibration_mms', 'Power_kW', 'Pressure_bar', 'Loss', 'Confidence', 'Timestamp'];
@@ -208,48 +210,14 @@ const HistoryPage = () => {
         </div>
 
         {/* Pagination Controls */}
-        {totalPages > 1 && (
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: '1.25rem', flexWrap: 'wrap', gap: '10px' }}>
-            <span style={{ fontSize: '0.82rem', color: '#94a3b8' }}>
-              Showing {((currentPage - 1) * itemsPerPage) + 1}–{Math.min(currentPage * itemsPerPage, filteredData.length)} of {filteredData.length} recent audit entries (Total in MongoDB: {totals.scans !== null ? Number(totals.scans).toLocaleString() : filteredData.length})
-            </span>
-            <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
-              <button
-                disabled={currentPage === 1}
-                onClick={() => setCurrentPage(p => Math.max(1, p - 1))}
-                style={{
-                  background: currentPage === 1 ? 'rgba(255,255,255,0.02)' : 'rgba(255,255,255,0.08)',
-                  color: currentPage === 1 ? '#475569' : '#fff',
-                  border: '1px solid rgba(255,255,255,0.1)',
-                  borderRadius: '6px',
-                  padding: '6px 14px',
-                  cursor: currentPage === 1 ? 'not-allowed' : 'pointer',
-                  fontSize: '0.8rem',
-                }}
-              >
-                Previous
-              </button>
-              <span style={{ padding: '4px 10px', fontSize: '0.82rem', color: '#38bdf8', fontWeight: 600 }}>
-                Page {currentPage} of {totalPages}
-              </span>
-              <button
-                disabled={currentPage >= totalPages}
-                onClick={() => setCurrentPage(p => Math.min(totalPages, p + 1))}
-                style={{
-                  background: currentPage >= totalPages ? 'rgba(255,255,255,0.02)' : 'rgba(255,255,255,0.08)',
-                  color: currentPage >= totalPages ? '#475569' : '#fff',
-                  border: '1px solid rgba(255,255,255,0.1)',
-                  borderRadius: '6px',
-                  padding: '6px 14px',
-                  cursor: currentPage >= totalPages ? 'not-allowed' : 'pointer',
-                  fontSize: '0.8rem',
-                }}
-              >
-                Next
-              </button>
-            </div>
-          </div>
-        )}
+        <PaginationBar
+          currentPage={safePage}
+          totalItems={filteredData.length}
+          itemsPerPage={itemsPerPage}
+          noun="audit entries"
+          totalInDb={totals.scans ?? filteredData.length}
+          onPageChange={setCurrentPage}
+        />
 
         {/* View Details Popup */}
         {selectedItem && (
