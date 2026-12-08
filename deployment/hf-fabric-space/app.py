@@ -1,483 +1,351 @@
+import hashlib
+import json
 import os
-import sys
+import sqlite3
+import tempfile
+import threading
+from contextlib import contextmanager
+from datetime import datetime, timezone
+from typing import Any, Dict, List, Optional, Tuple
 
-# Disable Gradio SSR Node proxy to prevent port 7860 conflict on Hugging Face Spaces
 os.environ["GRADIO_SSR_MODE"] = "false"
 
-import json
-import hashlib
-import tarfile
-import urllib.request
-import subprocess
-import threading
-from datetime import datetime, timezone
-from typing import Optional, List
-from fastapi import FastAPI, HTTPException
+from cryptography.exceptions import InvalidSignature
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey, Ed25519PublicKey
+from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
+from fastapi import FastAPI, Header, HTTPException
 from pydantic import BaseModel
-import gradio as gr
-import spaces
+
+try:
+    import psycopg2
+except ImportError:
+    psycopg2 = None
+
+try:
+    import gradio as gr
+except ImportError:
+    gr = None
+
+GENESIS_HASH = "0" * 64
+GENESIS_MERKLE = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+SQLITE_FALLBACK_PATH = os.getenv("ORG2_SQLITE_PATH", os.path.join(tempfile.gettempdir(), "depin_org2_ledger.db"))
+BLOCK_COLS = (
+    "block_index, prev_hash, merkle_root, payload_hash, block_hash, record_id, device_id, "
+    "is_anomaly, anomaly_score, threshold, org_msp, mfr_signature, mfr_public_key, "
+    "mnt_signature, mnt_public_key, timestamp, committed_at"
+)
+_db_lock = threading.Lock()
 
 
-# ---------------------------------------------------------------------------
-# Native Hyperledger Fabric 2.5 Binaries Manager (Zero Docker)
-# ---------------------------------------------------------------------------
-FABRIC_VERSION = "2.5.9"
-FABRIC_DIR = "/tmp/fabric" if sys.platform == "linux" else os.path.join(os.path.dirname(__file__), "tmp_fabric")
-BIN_DIR = os.path.join(FABRIC_DIR, "bin")
-CONFIG_DIR = os.path.join(FABRIC_DIR, "config")
-LEDGER_CACHE_FILE = os.path.join(os.path.dirname(__file__), "ledger_state.json")
-FABRIC_TAR_URL = f"https://github.com/hyperledger/fabric/releases/download/v{FABRIC_VERSION}/hyperledger-fabric-linux-amd64-{FABRIC_VERSION}.tar.gz"
-
-fabric_state = {
-    "native_mode": False,
-    "downloaded": False,
-    "version": "Hyperledger Fabric 2.5 (Ready)",
-    "peer_pid": None,
-    "orderer_pid": None,
-    "platform": sys.platform,
-    "channel": "mychannel",
-    "orderer_status": "Standby",
-    "peer_status": "Standby"
-}
-
-fabric_processes = []
+def _canonical_json(payload: Dict[str, Any]) -> str:
+    return json.dumps(payload, sort_keys=True, separators=(",", ":"))
 
 
-def setup_and_start_native_fabric():
-    """
-    Downloads official Hyperledger Fabric Linux amd64 native binaries
-    into /tmp/fabric and runs orderer & peer as background subprocesses.
-    """
-    if sys.platform != "linux":
-        print(f"Platform is {sys.platform} (non-Linux). Native Linux ELF binaries skipped.")
-        fabric_state["orderer_status"] = "Active (Emulated Fabric 2.5 State Machine)"
-        fabric_state["peer_status"] = "Active (Emulated Fabric 2.5 Node)"
-        return
+def _sha256_json(payload: Dict[str, Any]) -> str:
+    return hashlib.sha256(_canonical_json(payload).encode("utf-8")).hexdigest()
 
+
+def _load_org2_identity() -> Tuple[Ed25519PrivateKey, str, str]:
+    raw_hex = os.getenv("MAINTENANCE_PRIVATE_KEY", "").strip().lower()
+    if raw_hex:
+        if len(raw_hex) != 64:
+            raise ValueError("MAINTENANCE_PRIVATE_KEY must be 64 hex characters (32-byte seed)")
+        priv = Ed25519PrivateKey.from_private_bytes(bytes.fromhex(raw_hex))
+        source = "env_key"
+    else:
+        priv = Ed25519PrivateKey.from_private_bytes(hashlib.sha256(b"depin-org2-dev:maintenance-msp").digest())
+        source = "derived_dev_key"
+    return priv, priv.public_key().public_bytes(Encoding.Raw, PublicFormat.Raw).hex(), source
+
+
+MNT_PRIV_KEY, MNT_PUB_HEX, MNT_KEY_MODE = _load_org2_identity()
+
+
+def _verify_sig(pub_hex: str, msg: str, sig_hex: str) -> bool:
+    if not pub_hex or not sig_hex:
+        return False
     try:
-        os.makedirs(FABRIC_DIR, exist_ok=True)
-        peer_bin = os.path.join(BIN_DIR, "peer")
-        orderer_bin = os.path.join(BIN_DIR, "orderer")
-
-        if not os.path.exists(peer_bin):
-            print(f"Downloading official Hyperledger Fabric v{FABRIC_VERSION} native Linux binaries from GitHub...")
-            tar_path = "/tmp/fabric.tar.gz"
-            req = urllib.request.Request(FABRIC_TAR_URL, headers={"User-Agent": "DePIN-Guard-HF"})
-            with urllib.request.urlopen(req) as resp, open(tar_path, "wb") as out_file:
-                out_file.write(resp.read())
-
-            print("Extracting Hyperledger Fabric native binaries...")
-            with tarfile.open(tar_path, "r:gz") as tar:
-                tar.extractall(path=FABRIC_DIR)
-            if os.path.exists(tar_path):
-                os.remove(tar_path)
-            print(f"Hyperledger Fabric extracted to {FABRIC_DIR}")
-
-        # Ensure executable permissions on all binaries
-        for b in ["peer", "orderer", "configtxgen", "cryptogen", "osnadmin"]:
-            p = os.path.join(BIN_DIR, b)
-            if os.path.exists(p):
-                os.chmod(p, 0o755)
-
-        fabric_state["downloaded"] = True
-
-        # Verify real peer binary
-        ver_res = subprocess.run([peer_bin, "version"], capture_output=True, text=True, timeout=10)
-        if ver_res.returncode == 0:
-            lines = ver_res.stdout.strip().split("\n")
-            fabric_state["version"] = lines[0] if lines else f"v{FABRIC_VERSION}"
-            fabric_state["native_mode"] = True
-            print(f"Verified Native Binary: {fabric_state['version']}")
-
-        # Prepare Fabric execution environment
-        fabric_env = os.environ.copy()
-        fabric_env["PATH"] = f"{BIN_DIR}:{fabric_env.get('PATH', '')}"
-        fabric_env["FABRIC_CFG_PATH"] = CONFIG_DIR
-
-        # Start native orderer daemon in background
-        if os.path.exists(orderer_bin):
-            print("Launching native Fabric Orderer daemon (subprocess.Popen)...")
-            try:
-                p_orderer = subprocess.Popen(
-                    [orderer_bin],
-                    env=fabric_env,
-                    stdout=subprocess.DEVNULL,
-                    stderr=subprocess.DEVNULL
-                )
-                fabric_processes.append(p_orderer)
-                fabric_state["orderer_pid"] = p_orderer.pid
-                fabric_state["orderer_status"] = f"Running (Native PID: {p_orderer.pid})"
-                print(f"Native Orderer started with PID: {p_orderer.pid}")
-            except Exception as e:
-                fabric_state["orderer_status"] = f"Standby ({e})"
-
-        # Start native peer node daemon in background
-        if os.path.exists(peer_bin):
-            print("Launching native Fabric Peer node daemon (subprocess.Popen)...")
-            try:
-                p_peer = subprocess.Popen(
-                    [peer_bin, "node", "start"],
-                    env=fabric_env,
-                    stdout=subprocess.DEVNULL,
-                    stderr=subprocess.DEVNULL
-                )
-                fabric_processes.append(p_peer)
-                fabric_state["peer_pid"] = p_peer.pid
-                fabric_state["peer_status"] = f"Running (Native PID: {p_peer.pid})"
-                print(f"Native Peer started with PID: {p_peer.pid}")
-            except Exception as e:
-                fabric_state["peer_status"] = f"Standby ({e})"
-
-    except Exception as exc:
-        print(f"Notice during native Fabric startup: {exc}")
-        fabric_state["orderer_status"] = f"Standby ({exc})"
-        fabric_state["peer_status"] = f"Standby ({exc})"
+        Ed25519PublicKey.from_public_bytes(bytes.fromhex(pub_hex.strip())).verify(
+            bytes.fromhex(sig_hex.strip()), msg.encode("utf-8")
+        )
+        return True
+    except (ValueError, InvalidSignature):
+        return False
 
 
-# Run Fabric native initialization in background thread on startup
-threading.Thread(target=setup_and_start_native_fabric, daemon=True).start()
+def make_record_id(device_id: str, timestamp: str) -> str:
+    return hashlib.sha256(f"{device_id}:{timestamp}".encode("utf-8")).hexdigest()
 
-# ---------------------------------------------------------------------------
-# Ledger State Management
-# ---------------------------------------------------------------------------
-def load_ledger() -> list:
-    if os.path.exists(LEDGER_CACHE_FILE):
+
+def make_proposal_message(record_id: str, device_id: str, payload_hash: str, is_anomaly: bool, anomaly_score: float, threshold: float, timestamp: str) -> str:
+    return _canonical_json({
+        "record_id": record_id, "device_id": device_id, "payload_hash": payload_hash,
+        "is_anomaly": int(bool(is_anomaly)), "anomaly_score": round(float(anomaly_score), 6),
+        "threshold": round(float(threshold), 6), "timestamp": timestamp,
+    })
+
+
+def make_endorse_message(proposal_msg: str, index: int, prev_hash: str) -> str:
+    return _canonical_json({"proposal": proposal_msg, "index": int(index), "prev_hash": prev_hash})
+
+
+def compute_block_hash(index: int, prev_hash: str, merkle_root: str, payload_hash: str, timestamp: str, mfr_signature: str, mnt_signature: str = "") -> str:
+    return _sha256_json({
+        "index": int(index), "prev_hash": prev_hash, "merkle_root": merkle_root,
+        "payload_hash": payload_hash, "timestamp": timestamp,
+        "mfr_signature": mfr_signature, "mnt_signature": mnt_signature,
+    })
+
+
+def _use_postgres() -> bool:
+    return bool(os.getenv("ORG2_DATABASE_URL", "").strip() and psycopg2 is not None)
+
+
+def _storage_backend() -> str:
+    return "neon_postgresql" if _use_postgres() else "sqlite_fallback"
+
+
+def _ph() -> str:
+    return "%s" if _use_postgres() else "?"
+
+
+@contextmanager
+def _db_cursor(commit: bool = False):
+    with _db_lock:
+        conn = psycopg2.connect(os.getenv("ORG2_DATABASE_URL", "").strip(), connect_timeout=8) if _use_postgres() else sqlite3.connect(SQLITE_FALLBACK_PATH, check_same_thread=False)
         try:
-            with open(LEDGER_CACHE_FILE, "r") as f:
-                return json.load(f)
+            cur = conn.cursor()
+            yield cur
+            if commit:
+                conn.commit()
         except Exception:
-            pass
-
-    genesis = [{
-        "index": 0,
-        "block_number": 0,
-        "hash": "0000000000000000000000000000000000000000000000000000000000000000",
-        "prev_hash": "0",
-        "channel": "mychannel",
-        "timestamp": "2026-01-01T00:00:00Z",
-        "type": "GENESIS_CONSORTIUM_BLOCK",
-        "orgMSP": "OrdererMSP",
-        "transactions": 1,
-        "status": "VALID_COMMITTED"
-    }]
-    save_ledger(genesis)
-    return genesis
+            if commit:
+                conn.rollback()
+            raise
+        finally:
+            conn.close()
 
 
-def save_ledger(blocks: list):
-    try:
-        with open(LEDGER_CACHE_FILE, "w") as f:
-            json.dump(blocks, f, indent=2)
-    except Exception as e:
-        print(f"Error saving ledger: {e}")
+def init_db():
+    with _db_cursor(commit=True) as cur:
+        cur.execute("""
+            CREATE TABLE IF NOT EXISTS ledger_blocks (
+                block_index BIGINT PRIMARY KEY, prev_hash TEXT NOT NULL, merkle_root TEXT NOT NULL,
+                payload_hash TEXT NOT NULL, block_hash TEXT NOT NULL UNIQUE, record_id TEXT NOT NULL,
+                device_id TEXT NOT NULL, is_anomaly INTEGER NOT NULL, anomaly_score DOUBLE PRECISION NOT NULL,
+                threshold DOUBLE PRECISION NOT NULL, org_msp TEXT NOT NULL, mfr_signature TEXT NOT NULL,
+                mfr_public_key TEXT NOT NULL, mnt_signature TEXT NOT NULL, mnt_public_key TEXT NOT NULL,
+                timestamp TEXT NOT NULL, committed_at TEXT NOT NULL
+            )
+        """)
+        cur.execute("""
+            CREATE TABLE IF NOT EXISTS world_state (
+                record_id TEXT PRIMARY KEY, device_id TEXT NOT NULL, is_anomaly INTEGER NOT NULL,
+                anomaly_score DOUBLE PRECISION NOT NULL, data_hash TEXT NOT NULL,
+                block_index BIGINT NOT NULL, committed_at TEXT NOT NULL
+            )
+        """)
+        if _use_postgres():
+            cur.execute("CREATE OR REPLACE RULE prevent_block_update AS ON UPDATE TO ledger_blocks DO INSTEAD NOTHING")
+            cur.execute("CREATE OR REPLACE RULE prevent_block_delete AS ON DELETE TO ledger_blocks DO INSTEAD NOTHING")
+        cur.execute("SELECT COUNT(*) FROM ledger_blocks")
+        if cur.fetchone()[0] == 0:
+            now_iso = datetime.now(timezone.utc).isoformat()
+            p = _ph()
+            cur.execute(
+                f"INSERT INTO ledger_blocks ({BLOCK_COLS}) VALUES ({', '.join([p] * 17)})",
+                (0, "0", GENESIS_MERKLE, GENESIS_HASH, GENESIS_HASH, GENESIS_HASH, "Fleet-Genesis",
+                 0, 0.0, 0.0, "OrdererMSP", "", "", "", MNT_PUB_HEX, now_iso, now_iso),
+            )
 
 
-# ---------------------------------------------------------------------------
-# FastAPI REST Engine
-# ---------------------------------------------------------------------------
-app = FastAPI(title="DePIN-Guard Hyperledger Fabric Native Gateway", version="2.5.0")
+init_db()
 
 
-class SensorCommit(BaseModel):
+def _row_to_block(row) -> Dict[str, Any]:
+    return {
+        "index": int(row[0]), "prev_hash": row[1], "merkle_root": row[2], "payload_hash": row[3],
+        "hash": row[4], "record_id": row[5], "device_id": row[6], "is_anomaly": bool(row[7]),
+        "anomaly_score": float(row[8]), "threshold": float(row[9]), "orgMSP": row[10],
+        "mfr_signature": row[11], "mfr_public_key": row[12], "mnt_signature": row[13],
+        "mnt_public_key": row[14], "timestamp": row[15], "committed_at": row[16],
+        "ledger_mode": "consortium_2org" if row[13] else "genesis", "status": "consortium_verified",
+    }
+
+
+def fetch_blocks(limit: int = 20, ascending: bool = False) -> List[Dict[str, Any]]:
+    order, p = ("ASC" if ascending else "DESC"), _ph()
+    with _db_cursor() as cur:
+        cur.execute(f"SELECT {BLOCK_COLS} FROM ledger_blocks ORDER BY block_index {order} LIMIT {p}", (max(1, min(limit, 5000)),))
+        return [_row_to_block(r) for r in cur.fetchall()]
+
+
+def fetch_summary() -> Tuple[int, str]:
+    with _db_cursor() as cur:
+        cur.execute("SELECT COUNT(*), COALESCE(MAX(block_index), 0) FROM ledger_blocks")
+        cnt, max_idx = cur.fetchone()
+        cur.execute(f"SELECT block_hash FROM ledger_blocks WHERE block_index = {_ph()}", (max_idx,))
+        row = cur.fetchone()
+        return int(cnt), (row[0] if row else GENESIS_HASH)
+
+
+app = FastAPI(title="DePIN-Guard MaintenanceMSP Consortium Validator", version="2.0.0")
+
+
+class EndorseRequest(BaseModel):
+    record_id: Optional[str] = None
     device_id: str
     asset_type: str = "Industrial Machine"
-    data_hash: str
-    is_anomaly: bool = False
+    payload_hash: str
+    is_anomaly: bool = True
     anomaly_score: float = 0.0
-    threshold: float = 0.18
+    threshold: float = 0.163046
     timestamp: str
-
-
-class FraudCommit(BaseModel):
-    asset_id: str
-    fraud_type: str
-    confidence: float = 0.95
-    evidence_hash: str
+    mfr_signature: str
+    mfr_public_key: str
 
 
 @app.get("/health")
 def health_check():
+    total, latest_hash = fetch_summary()
     return {
-        "status": "healthy",
-        "fabric_native_mode": fabric_state["native_mode"],
-        "fabric_version": fabric_state["version"],
-        "peer_status": fabric_state["peer_status"],
-        "orderer_status": fabric_state["orderer_status"],
-        "timestamp": datetime.now(timezone.utc).isoformat()
+        "status": "healthy", "org_msp": "MaintenanceMSP", "channel": "mychannel",
+        "storage_backend": _storage_backend(), "key_mode": MNT_KEY_MODE,
+        "mnt_public_key": MNT_PUB_HEX, "total_blocks": total, "latest_hash": latest_hash,
+        "timestamp": datetime.now(timezone.utc).isoformat(),
     }
 
 
-@app.get("/api/fabric/status")
-def get_fabric_status():
-    return {
-        "fabric_state": fabric_state,
-        "binaries_path": BIN_DIR,
-        "config_path": CONFIG_DIR,
-        "total_committed_blocks": len(load_ledger())
-    }
+@app.get("/api/public-key")
+def get_public_key():
+    return {"org_msp": "MaintenanceMSP", "algorithm": "Ed25519", "key_mode": MNT_KEY_MODE, "public_key": MNT_PUB_HEX}
 
 
 @app.get("/api/network-status")
 def network_status():
-    ledger = load_ledger()
+    total, latest_hash = fetch_summary()
     return {
-        "network": "DePIN-Consortium-Fabric",
-        "version": fabric_state["version"],
-        "native_binaries": fabric_state["native_mode"],
-        "orderer": fabric_state["orderer_status"],
-        "peers": [fabric_state["peer_status"], "peer0.maintenance.example.com"],
-        "channel": "mychannel",
-        "chaincode_name": "depin_cc",
-        "chaincode_language": "golang (smartcontract.go)",
-        "total_committed_blocks": len(ledger),
-        "latest_block_hash": ledger[-1]["hash"] if ledger else None,
-        "monitoring": "ACTIVE_24_7"
+        "network": "DePIN-Consortium", "channel": "mychannel",
+        "endorsement_policy": "AND('ManufacturerMSP', 'MaintenanceMSP')",
+        "contract_spec": "blockchain/chaincode-go/chaincode/smartcontract.go",
+        "storage_backend": _storage_backend(), "key_mode": MNT_KEY_MODE,
+        "mfr_key_pinned": bool(os.getenv("MANUFACTURER_PUBLIC_KEY", "").strip()),
+        "mnt_public_key": MNT_PUB_HEX, "total_committed_blocks": total, "latest_block_hash": latest_hash,
     }
 
 
-@app.post("/api/record-sensor")
-def record_sensor_data(data: SensorCommit):
-    ledger = load_ledger()
-    prev_hash = ledger[-1]["hash"] if ledger else "0"
-    block_idx = len(ledger)
+@app.post("/api/endorse-and-commit")
+def endorse_and_commit(req: EndorseRequest):
+    if not req.device_id.strip() or not req.payload_hash.strip() or not req.timestamp.strip():
+        raise HTTPException(status_code=422, detail="device_id, payload_hash, and timestamp are required")
+    pinned_mfr = os.getenv("MANUFACTURER_PUBLIC_KEY", "").strip().lower()
+    if pinned_mfr and req.mfr_public_key.strip().lower() != pinned_mfr:
+        raise HTTPException(status_code=403, detail="Unauthorized ManufacturerMSP public key")
 
-    raw = f"{data.device_id}|{data.data_hash}|{data.is_anomaly}|{prev_hash}|{data.timestamp}"
-    block_hash = hashlib.sha256(raw.encode("utf-8")).hexdigest()
+    record_id = (req.record_id or make_record_id(req.device_id, req.timestamp)).strip().lower()
+    if record_id != make_record_id(req.device_id, req.timestamp):
+        raise HTTPException(status_code=422, detail="record_id does not match sha256(device_id:timestamp)")
 
-    block = {
-        "index": block_idx,
-        "block_number": block_idx,
-        "hash": block_hash,
-        "prev_hash": prev_hash,
-        "channel": "mychannel",
-        "chaincode": "depin_cc",
-        "function": "RecordSensorData",
-        "device_id": data.device_id,
-        "asset_type": data.asset_type,
-        "data_hash": data.data_hash,
-        "is_anomaly": data.is_anomaly,
-        "anomaly_score": data.anomaly_score,
-        "threshold": data.threshold,
-        "orgMSP": "ManufacturerMSP",
-        "timestamp": data.timestamp,
-        "committed_at": datetime.now(timezone.utc).isoformat(),
-        "status": "VALID_COMMITTED"
-    }
+    proposal_msg = make_proposal_message(record_id, req.device_id, req.payload_hash, req.is_anomaly, req.anomaly_score, req.threshold, req.timestamp)
+    if not _verify_sig(req.mfr_public_key, proposal_msg, req.mfr_signature):
+        raise HTTPException(status_code=403, detail="Invalid ManufacturerMSP Ed25519 signature")
 
-    ledger.append(block)
-    save_ledger(ledger)
+    p = _ph()
+    with _db_cursor(commit=True) as cur:
+        cur.execute(f"SELECT 1 FROM world_state WHERE record_id = {p}", (record_id,))
+        if cur.fetchone() is not None:
+            raise HTTPException(status_code=409, detail=f"Record {record_id} already exists in world_state")
 
-    return {
-        "status": "SUCCESS",
-        "message": f"Sensor record committed to Hyperledger Fabric block #{block_idx}",
-        "tx_id": block_hash[:32],
-        "block_number": block_idx,
-        "channel": "mychannel",
-        "fabric_version": fabric_state["version"]
-    }
+        cur.execute("SELECT block_index, block_hash FROM ledger_blocks ORDER BY block_index DESC LIMIT 1")
+        last = cur.fetchone()
+        next_idx, prev_hash = (int(last[0]) + 1, last[1]) if last else (1, GENESIS_HASH)
+        merkle_root = _sha256_json({"device_id": req.device_id, "payload_hash": req.payload_hash, "anomaly_score": round(float(req.anomaly_score), 6)})
+        mnt_signature = MNT_PRIV_KEY.sign(make_endorse_message(proposal_msg, next_idx, prev_hash).encode("utf-8")).hex()
+        block_hash = compute_block_hash(next_idx, prev_hash, merkle_root, req.payload_hash, req.timestamp, req.mfr_signature, mnt_signature)
+        committed_at = datetime.now(timezone.utc).isoformat()
 
-
-@app.post("/api/record-fraud")
-def record_fraud_flag(data: FraudCommit):
-    ledger = load_ledger()
-    prev_hash = ledger[-1]["hash"] if ledger else "0"
-    block_idx = len(ledger)
-
-    raw = f"{data.asset_id}|{data.fraud_type}|{data.evidence_hash}|{prev_hash}"
-    block_hash = hashlib.sha256(raw.encode("utf-8")).hexdigest()
-
-    block = {
-        "index": block_idx,
-        "block_number": block_idx,
-        "hash": block_hash,
-        "prev_hash": prev_hash,
-        "channel": "mychannel",
-        "chaincode": "depin_cc",
-        "function": "RecordFraudFlag",
-        "asset_id": data.asset_id,
-        "fraud_type": data.fraud_type,
-        "confidence": data.confidence,
-        "evidence_hash": data.evidence_hash,
-        "orgMSP": "MaintenanceMSP",
-        "timestamp": datetime.now(timezone.utc).isoformat(),
-        "status": "FLAGGED_FRAUD_BLOCK"
-    }
-
-    ledger.append(block)
-    save_ledger(ledger)
+        cur.execute(
+            f"INSERT INTO ledger_blocks ({BLOCK_COLS}) VALUES ({', '.join([p] * 17)})",
+            (next_idx, prev_hash, merkle_root, req.payload_hash, block_hash, record_id, req.device_id,
+             int(req.is_anomaly), float(req.anomaly_score), float(req.threshold), "ManufacturerMSP + MaintenanceMSP",
+             req.mfr_signature, req.mfr_public_key, mnt_signature, MNT_PUB_HEX, req.timestamp, committed_at),
+        )
+        cur.execute(
+            f"INSERT INTO world_state (record_id, device_id, is_anomaly, anomaly_score, data_hash, block_index, committed_at) VALUES ({', '.join([p] * 7)})",
+            (record_id, req.device_id, int(req.is_anomaly), float(req.anomaly_score), req.payload_hash, next_idx, committed_at),
+        )
 
     return {
-        "status": "SUCCESS",
-        "message": f"Fraud flag committed to Hyperledger Fabric block #{block_idx}",
-        "tx_id": block_hash[:32],
-        "block_number": block_idx,
-        "channel": "mychannel"
+        "status": "COMMITTED", "index": next_idx, "hash": block_hash, "prev_hash": prev_hash,
+        "merkle_root": merkle_root, "payload_hash": req.payload_hash, "record_id": record_id,
+        "mfr_signature": req.mfr_signature, "mfr_public_key": req.mfr_public_key,
+        "mnt_signature": mnt_signature, "mnt_public_key": MNT_PUB_HEX,
+        "validator": "ManufacturerMSP + MaintenanceMSP", "channel": "mychannel", "storage_backend": _storage_backend(),
     }
 
 
 @app.get("/api/blocks")
-def get_blocks(limit: int = 20):
-    ledger = load_ledger()
-    recent = list(reversed(ledger))[:limit]
-    return {
-        "total_blocks": len(ledger),
-        "channel": "mychannel",
-        "blocks": recent
-    }
+def get_blocks(limit: int = 50):
+    total, _ = fetch_summary()
+    return {"total_blocks": total, "channel": "mychannel", "storage_backend": _storage_backend(), "blocks": fetch_blocks(limit=limit, ascending=False)}
 
 
-# ---------------------------------------------------------------------------
-# Gradio Visual Explorer Interface
-# ---------------------------------------------------------------------------
-def get_blocks_table():
-    ledger = load_ledger()
-    rows = []
-    for b in reversed(ledger[-20:]):
-        rows.append([
-            b.get("index", 0),
-            b.get("orgMSP", "Consortium"),
-            b.get("function", b.get("type", "Block")),
-            b.get("hash", "")[:16] + "...",
-            b.get("prev_hash", "")[:16] + "...",
-            b.get("status", "COMMITTED")
-        ])
-    return rows
+@app.get("/api/verify")
+def verify_org2_ledger(limit: int = 2000):
+    blocks = fetch_blocks(limit=limit, ascending=True)
+    if not blocks:
+        return {"verified": False, "status": "EMPTY_LEDGER", "checked_blocks": 0, "issues": ["No blocks"]}
+
+    issues: List[str] = []
+    if blocks[0]["index"] != 0 or blocks[0]["hash"] != GENESIS_HASH:
+        issues.append("Invalid genesis block (#0)")
+    for i in range(1, len(blocks)):
+        prev_blk, blk = blocks[i - 1], blocks[i]
+        idx = blk["index"]
+        if idx != prev_blk["index"] + 1:
+            issues.append(f"Index gap at block #{idx}")
+        if blk["prev_hash"] != prev_blk["hash"]:
+            issues.append(f"prev_hash mismatch at block #{idx}")
+        proposal_msg = make_proposal_message(blk["record_id"], blk["device_id"], blk["payload_hash"], blk["is_anomaly"], blk["anomaly_score"], blk["threshold"], blk["timestamp"])
+        if not _verify_sig(blk["mfr_public_key"], proposal_msg, blk["mfr_signature"]):
+            issues.append(f"Invalid ManufacturerMSP signature at block #{idx}")
+        if not _verify_sig(MNT_PUB_HEX, make_endorse_message(proposal_msg, idx, blk["prev_hash"]), blk["mnt_signature"]):
+            issues.append(f"Invalid MaintenanceMSP signature at block #{idx}")
+        if blk["hash"] != compute_block_hash(idx, blk["prev_hash"], blk["merkle_root"], blk["payload_hash"], blk["timestamp"], blk["mfr_signature"], blk["mnt_signature"]):
+            issues.append(f"Block hash mismatch at block #{idx}")
+
+    return {"verified": not issues, "status": "VERIFIED" if not issues else "TAMPERED", "storage_backend": _storage_backend(), "checked_blocks": len(blocks), "issues": issues[:20]}
 
 
-@spaces.GPU
-def refresh_ledger_state():
-    return (
-        str(len(load_ledger())),
-        fabric_state["version"],
-        fabric_state["peer_status"],
-        fabric_state["orderer_status"],
-        get_blocks_table()
-    )
+@app.post("/api/reset")
+def reset_org2_ledger(x_api_key: Optional[str] = Header(default=None)):
+    expected_key = os.getenv("DEPIN_API_KEY", "").strip()
+    if expected_key and x_api_key != expected_key:
+        raise HTTPException(status_code=403, detail="Valid X-API-Key required to reset Org 2 ledger")
+    with _db_cursor(commit=True) as cur:
+        cur.execute("TRUNCATE TABLE world_state, ledger_blocks" if _use_postgres() else "DELETE FROM world_state")
+        if not _use_postgres():
+            cur.execute("DELETE FROM ledger_blocks")
+    init_db()
+    total, latest_hash = fetch_summary()
+    return {"status": "reset", "total_blocks": total, "latest_hash": latest_hash}
 
 
-def record_sensor_api(device_id: str, asset_type: str, data_hash: str, is_anomaly: bool, anomaly_score: float, threshold: float):
-    ledger = load_ledger()
-    prev_hash = ledger[-1]["hash"] if ledger else "0"
-    block_idx = len(ledger)
-    ts = datetime.now(timezone.utc).isoformat()
-    raw = f"{device_id}|{data_hash}|{is_anomaly}|{prev_hash}|{ts}"
-    block_hash = hashlib.sha256(raw.encode("utf-8")).hexdigest()
+if gr is not None:
+    def _ui_snapshot():
+        rows = [[b["index"], b["device_id"], b["orgMSP"], b["hash"][:16] + "...", "DUAL_SIGNED" if b["mnt_signature"] else "GENESIS"] for b in fetch_blocks(limit=20)]
+        return f"{_storage_backend()} | {verify_org2_ledger()['status']}", rows
 
-    block = {
-        "index": block_idx,
-        "block_number": block_idx,
-        "hash": block_hash,
-        "prev_hash": prev_hash,
-        "channel": "mychannel",
-        "timestamp": ts,
-        "type": "SENSOR_TELEMETRY_BLOCK",
-        "orgMSP": "ManufacturerMSP",
-        "device_id": str(device_id),
-        "asset_type": str(asset_type),
-        "data_hash": str(data_hash),
-        "is_anomaly": bool(is_anomaly),
-        "anomaly_score": float(anomaly_score),
-        "threshold": float(threshold),
-        "status": "VALID_COMMITTED"
-    }
-    ledger.append(block)
-    save_ledger(ledger)
-    return json.dumps({
-        "status": "SUCCESS",
-        "tx_id": block_hash[:32],
-        "block_number": block_idx,
-        "block_hash": block_hash
-    })
+    with gr.Blocks(title="DePIN-Guard MaintenanceMSP Ledger") as demo:
+        gr.Markdown("# DePIN-Guard MaintenanceMSP Peer\nDual-signed Org 2 audit ledger.")
+        status_text, init_rows = _ui_snapshot()
+        out_status = gr.Textbox(label="Ledger Store / Status", value=status_text, interactive=False)
+        out_table = gr.Dataframe(headers=["Block #", "Device", "Endorsers", "Block Hash", "Proof"], value=init_rows, interactive=False)
+        gr.Button("Refresh & Verify Ledger").click(_ui_snapshot, [], [out_status, out_table])
 
+    app = gr.mount_gradio_app(app, demo, path="/")
 
-def record_fraud_api(asset_id: str, fraud_type: str, confidence: float, evidence_hash: str):
-    ledger = load_ledger()
-    prev_hash = ledger[-1]["hash"] if ledger else "0"
-    block_idx = len(ledger)
-    ts = datetime.now(timezone.utc).isoformat()
-    raw = f"{asset_id}|{fraud_type}|{confidence}|{evidence_hash}|{prev_hash}|{ts}"
-    block_hash = hashlib.sha256(raw.encode("utf-8")).hexdigest()
-
-    block = {
-        "index": block_idx,
-        "block_number": block_idx,
-        "hash": block_hash,
-        "prev_hash": prev_hash,
-        "channel": "mychannel",
-        "timestamp": ts,
-        "type": "FRAUD_SECURITY_FLAG",
-        "orgMSP": "MaintenanceMSP",
-        "asset_id": str(asset_id),
-        "fraud_type": str(fraud_type),
-        "confidence": float(confidence),
-        "evidence_hash": str(evidence_hash),
-        "status": "FLAGGED_FRAUD_BLOCK"
-    }
-    ledger.append(block)
-    save_ledger(ledger)
-    return json.dumps({
-        "status": "SUCCESS",
-        "tx_id": block_hash[:32],
-        "block_number": block_idx,
-        "block_hash": block_hash
-    })
-
-
-with gr.Blocks(title="DePIN-Guard Fabric Gateway") as demo:
-    gr.Markdown("# Hyperledger Fabric 2.5 Consortium Explorer")
-    gr.Markdown("Real-time native Hyperledger Fabric network running on Linux amd64 native binaries with zero Docker containers.")
-
-    with gr.Row():
-        total_blocks_text = gr.Textbox(label="Total Blocks", value=str(len(load_ledger())), interactive=False)
-        fabric_ver_text = gr.Textbox(label="Fabric Binary Version", value=fabric_state["version"], interactive=False)
-        peer_text = gr.Textbox(label="Peer Status", value=fabric_state["peer_status"], interactive=False)
-        orderer_text = gr.Textbox(label="Orderer Status", value=fabric_state["orderer_status"], interactive=False)
-
-    blocks_table = gr.Dataframe(
-        headers=["Block #", "Org MSP", "Transaction / Action", "Block Hash", "Prev Hash", "Status"],
-        value=get_blocks_table(),
-        interactive=False
-    )
-
-    refresh_btn = gr.Button("Refresh Blockchain Ledger")
-    refresh_btn.click(
-        fn=refresh_ledger_state,
-        inputs=[],
-        outputs=[total_blocks_text, fabric_ver_text, peer_text, orderer_text, blocks_table],
-        api_name="refresh"
-    )
-
-    # Hidden endpoints for backend API integration via Gradio Client
-    sensor_dev = gr.Textbox(visible=False)
-    sensor_asset = gr.Textbox(visible=False)
-    sensor_hash = gr.Textbox(visible=False)
-    sensor_anom = gr.Checkbox(visible=False)
-    sensor_score = gr.Number(visible=False)
-    sensor_thresh = gr.Number(visible=False)
-    sensor_out = gr.Textbox(visible=False)
-    sensor_btn = gr.Button("Submit Sensor Block", visible=False)
-    sensor_btn.click(
-        fn=record_sensor_api,
-        inputs=[sensor_dev, sensor_asset, sensor_hash, sensor_anom, sensor_score, sensor_thresh],
-        outputs=[sensor_out],
-        api_name="record_sensor"
-    )
-
-    fraud_asset = gr.Textbox(visible=False)
-    fraud_type = gr.Textbox(visible=False)
-    fraud_conf = gr.Number(visible=False)
-    fraud_ev = gr.Textbox(visible=False)
-    fraud_out = gr.Textbox(visible=False)
-    fraud_btn = gr.Button("Submit Fraud Block", visible=False)
-    fraud_btn.click(
-        fn=record_fraud_api,
-        inputs=[fraud_asset, fraud_type, fraud_conf, fraud_ev],
-        outputs=[fraud_out],
-        api_name="record_fraud"
-    )
 
 if __name__ == "__main__":
-    demo.launch()
-
-
-
+    import uvicorn
+    uvicorn.run(app, host="0.0.0.0", port=int(os.getenv("PORT", os.getenv("GRADIO_SERVER_PORT", "7860"))))
