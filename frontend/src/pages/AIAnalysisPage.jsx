@@ -8,8 +8,8 @@ const AIAnalysisPage = () => {
   const [aiStats, setAiStats] = useState({
     totalAnalyses: 0,
     anomaliesDetected: 0,
-    accuracy: 82.4,
-    gnnAccuracy: 87.65,
+    accuracy: 78.72,
+    gnnAccuracy: 89.52,
     modelsActive: 2,
   });
   const [aiModels, setAiModels] = useState([]);
@@ -28,8 +28,8 @@ const AIAnalysisPage = () => {
       setAiStats({
         totalAnalyses: Number(data.total_analyses ?? 0),
         anomaliesDetected: Number(data.anomalies_found ?? 0),
-        accuracy: data.accuracy ?? 82.4,
-        gnnAccuracy: data.gnn_accuracy ?? 87.65,
+        accuracy: data.accuracy ?? 78.72,
+        gnnAccuracy: data.gnn_accuracy ?? 89.52,
         modelsActive: data.active_models_count ?? 2,
       });
 
@@ -47,7 +47,7 @@ const AIAnalysisPage = () => {
             severity: rec.severity ?? 'high',
             confidence: Math.min(100, Math.max(0, Number(rec.confidence ?? 85.0))),
             loss: Number(rec.loss ?? 0.0),
-            threshold: Number(rec.threshold ?? 0.205),
+            threshold: Number(rec.threshold ?? 0.163046),
             detected: rec.timestamp ?? new Date().toISOString(),
             description: rec.description ?? 'Sensor excursion detected above threshold',
             recommendation: rec.recommendation ?? 'Inspect physical equipment and cooling circuit.',
@@ -136,7 +136,7 @@ const AIAnalysisPage = () => {
           {[
             { bg: 'linear-gradient(135deg,#0ea5e9,#0284c7)', value: loading ? '...' : aiStats.totalAnalyses.toLocaleString(), label: 'Total Telemetry Scans (MongoDB)', icon: 'M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z' },
             { bg: 'linear-gradient(135deg,#ef4444,#dc2626)', value: loading ? '...' : aiStats.anomaliesDetected.toLocaleString(), label: 'Flagged Anomalies (MongoDB)', icon: 'M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z' },
-            { bg: 'linear-gradient(135deg,#22c55e,#16a34a)', value: loading ? '...' : `${aiStats.accuracy}% / ${aiStats.gnnAccuracy}%`, label: 'LSTM / DeviceGCN F1 Accuracy', icon: 'M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z' },
+            { bg: 'linear-gradient(135deg,#22c55e,#16a34a)', value: loading ? '...' : `${aiStats.accuracy}% / ${aiStats.gnnAccuracy}%`, label: 'LSTM / DeviceGCN Val. Accuracy', icon: 'M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z' },
             { bg: 'linear-gradient(135deg,#8b5cf6,#7c3aed)', value: loading ? '...' : aiStats.modelsActive, label: 'Active PyTorch Engines', icon: 'M19.428 15.428a2 2 0 00-1.022-.547l-2.387-.477a6 6 0 00-3.86.517l-.318.158a6 6 0 01-3.86.517L6.05 15.21a2 2 0 00-1.806.547M8 4h8l-1 1v5.172a2 2 0 00.586 1.414l5 5c1.26 1.26.367 3.414-1.415 3.414H4.828c-1.782 0-2.674-2.154-1.414-3.414l5-5A2 2 0 009 10.172V5L8 4z' },
           ].map((stat, i) => (
             <div key={i} className="ai-stat-card">
