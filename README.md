@@ -1,6 +1,6 @@
 # DePIN-Guard — Industrial IoT Anomaly Detection & Audit Ledger
 
-Real-time IIoT sensor monitoring, 6-channel PyTorch anomaly detection, and dual-organization Ed25519 + SHA-256 audit logging backed by MongoDB Atlas and a separate Hugging Face / PostgreSQL peer node.
+Real-time IIoT sensor monitoring, 6-channel PyTorch anomaly detection, and dual-organization Ed25519 + SHA-256 audit logging backed by MongoDB Atlas and a separate Vercel / Neon PostgreSQL peer node.
 
 [![Live Demo](https://img.shields.io/badge/Demo-Live_Vercel_App-0ea5e9?style=flat-square)](https://frontend-zeta-seven-1vermysdae.vercel.app/)
 [![Backend Health](https://img.shields.io/badge/API-Render_Free_Tier-10b981?style=flat-square)](https://depin-guard-backend-nsvs.onrender.com/health)
@@ -9,7 +9,7 @@ Real-time IIoT sensor monitoring, 6-channel PyTorch anomaly detection, and dual-
 [![PyTorch](https://img.shields.io/badge/PyTorch-CPU_Optimized-EE4C2C?style=flat-square&logo=pytorch&logoColor=white)](https://pytorch.org/)
 [![React 18](https://img.shields.io/badge/Frontend-React_18_%7C_Vite-61DAFB?style=flat-square&logo=react&logoColor=black)](https://react.dev/)
 
-**Live Dashboard:** [`https://frontend-zeta-seven-1vermysdae.vercel.app`](https://frontend-zeta-seven-1vermysdae.vercel.app/) · **API Base:** [`https://depin-guard-backend-nsvs.onrender.com`](https://depin-guard-backend-nsvs.onrender.com/health) · **Maintainer:** Mohit Singh
+**Live Dashboard:** [`https://frontend-zeta-seven-1vermysdae.vercel.app`](https://frontend-zeta-seven-1vermysdae.vercel.app/) · **API Base:** [`https://depin-guard-backend-nsvs.onrender.com`](https://depin-guard-backend-nsvs.onrender.com/health) · **Org 2 Peer:** [`depin-guard-org2`](https://depin-guard-org2-mohit-singhs-projects-390800f1.vercel.app/health) · **Maintainer:** Mohit Singh
 
 ![Live Stream Preview](docs/screenshots/00-live-stream.gif)
 
@@ -26,7 +26,7 @@ flowchart LR
     API --> LSTM["PyTorch 6-Ch LSTM Autoencoder\n30-Step Window · Threshold 0.163046"]
     API --> GNN["PyTorch DeviceGCN\n33-Node Factory Topology"]
     LSTM --> DB["MongoDB Atlas M0 (ManufacturerMSP)\nsensor_data · fraud_alerts · blockchain_blocks"]
-    LSTM --> Fabric["MaintenanceMSP Peer (HF Space + Neon PostgreSQL)\n2-Org Ed25519 Endorsement + Append-Only Chain"]
+    LSTM --> Fabric["MaintenanceMSP Peer (Vercel FastAPI + Neon PostgreSQL)\n2-Org Ed25519 Endorsement + Append-Only Chain"]
     DB --> UI["React 18 + Vite Dashboard (Vercel)\nWebSocket /ws/live · Verify /api/blockchain/verify"]
 ```
 
@@ -83,7 +83,7 @@ DePIN-Guard/
 ├── backend/                         # FastAPI service, Ed25519 ledger, AI engine, routes
 ├── blockchain/                      # Reference Hyperledger Fabric v2.5 Go chaincode & configs
 ├── data/                            # Dual industrial CSV datasets
-├── deployment/hf-fabric-space/      # Org 2 MaintenanceMSP peer (FastAPI + Gradio + SQL)
+├── deployment/hf-fabric-space/      # Org 2 MaintenanceMSP peer (Vercel FastAPI + PostgreSQL)
 ├── docs/                            # AI report, incident notes & UI screenshots
 ├── frontend/                        # React 18 + Vite dashboard (Vercel)
 ├── iot/data_ingestor.py             # Standalone HMAC-signed telemetry streamer
@@ -95,6 +95,6 @@ DePIN-Guard/
 ## 4. Known Limitations & License
 
 - **Single Shared Threshold:** All 33 machines use one MSE threshold (`0.163046`), which keeps gradual drift recall at `17.96%` on raw held-out logs compared to `94.00%` on large spikes; per-machine calibration is not yet implemented.
-- **Consortium Model & Free-Tier Hosting:** Live deployment replays historical CSV streams rather than physical PLCs, keeps Render/HF active via HTTP health checks, and implements a lightweight 2-org Ed25519 + SHA-256 consortium (`ManufacturerMSP` + `MaintenanceMSP`, matching `blockchain/chaincode-go/chaincode/smartcontract.go`) instead of full Hyperledger Fabric Docker containers (which exceed free-tier RAM), falling back cleanly to Org 1 signed blocks if Org 2 sleeps.
+- **Consortium Model & Free-Tier Hosting:** Live deployment replays historical CSV streams rather than physical PLCs, keeps Render active via HTTP health checks, and implements a lightweight 2-org Ed25519 + SHA-256 consortium (`ManufacturerMSP` on Render/MongoDB Atlas + `MaintenanceMSP` on Vercel/Neon PostgreSQL, matching `blockchain/chaincode-go/chaincode/smartcontract.go`) instead of full Hyperledger Fabric Docker containers (which exceed free-tier RAM), falling back cleanly to Org 1 signed blocks if Org 2 is unreachable.
 
 Licensed under the [MIT License](LICENSE). Contact: `2335mohitsingh@gmail.com` · [GitHub](https://github.com/MohitSingh-2335) · [LinkedIn](https://www.linkedin.com/in/mohit-singh-172548253/)
