@@ -1,5 +1,6 @@
 import { useEffect, useState, useCallback } from 'react';
 import Layout from '../components/layout/Layout';
+import PaginationBar from '../components/PaginationBar';
 import { authenticatedFetch, getRefreshIntervalMs, formatUtcTimestamp } from '../utils/api';
 import './FraudReport.css';
 
@@ -10,6 +11,8 @@ export default function FraudReport() {
   const [error, setError] = useState(null);
   const [filter, setFilter] = useState('all');
   const [selectedAlert, setSelected] = useState(null);
+  const [currentPage, setCurrentPage] = useState(1);
+  const itemsPerPage = 12;
 
   const fetchAlerts = useCallback(async (isInitial = false) => {
     if (isInitial) setLoading(true);
@@ -86,6 +89,9 @@ export default function FraudReport() {
   // Use canonical MongoDB counts so Fraud Alerts matches Dashboard, AI Analysis, and History 100%
   const totalAlertsCount = summaryStats?.total_alerts ?? alerts.length;
   const criticalCount = summaryStats?.critical_alerts ?? alerts.filter(a => getConfidenceRatio(a.confidence) > 0.8).length;
+  const totalPages = Math.max(1, Math.ceil(filtered.length / itemsPerPage));
+  const safePage = Math.min(currentPage, totalPages);
+  const pagedAlerts = filtered.slice((safePage - 1) * itemsPerPage, safePage * itemsPerPage);
 
   return (
     <Layout>
@@ -159,7 +165,7 @@ export default function FraudReport() {
                   <button
                     key={f}
                     className={`fraud-filter-btn ${filter === f ? 'active' : ''}`}
-                    onClick={() => setFilter(f)}
+                    onClick={() => { setFilter(f); setCurrentPage(1); }}
                   >
                     {f.charAt(0).toUpperCase() + f.slice(1)}
                   </button>
@@ -173,6 +179,7 @@ export default function FraudReport() {
                 <p style={{ color: '#64748b' }}>No alerts match this filter.</p>
               </div>
             ) : (
+              <>
               <div className="fraud-table-scroll">
                 <table className="fraud-table">
                   <thead>
@@ -186,7 +193,7 @@ export default function FraudReport() {
                     </tr>
                   </thead>
                   <tbody>
-                    {filtered.map((alert, i) => {
+                    {pagedAlerts.map((alert, i) => {
                       const rawConf = parseFloat(alert.confidence || 0);
                       const confRatio = rawConf > 1.0 ? rawConf / 100.0 : rawConf;
                       const confPercent = (confRatio * 100.0).toFixed(1);
@@ -248,6 +255,15 @@ export default function FraudReport() {
                   </tbody>
                 </table>
               </div>
+              <PaginationBar
+                currentPage={safePage}
+                totalItems={filtered.length}
+                itemsPerPage={itemsPerPage}
+                noun="alerts"
+                totalInDb={totalAlertsCount}
+                onPageChange={setCurrentPage}
+              />
+            </>
             )}
           </div>
         )}
