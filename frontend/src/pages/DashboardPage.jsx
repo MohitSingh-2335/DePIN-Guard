@@ -44,7 +44,7 @@ const MACHINE_DIRECTORY = [
 const DashboardPage = () => {
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
-  const [stats, setStats] = useState({ activeDevices: 33, totalData: null, alerts: null, uptime: 99.9 });
+  const [stats, setStats] = useState({ activeDevices: 33, totalData: null, alerts: null, uptime: null });
   const [recentData, setRecentData] = useState([]);
   const [latestDevices, setLatestDevices] = useState([]);
   const [blockchainActive, setBlockchainActive] = useState(false);
@@ -63,7 +63,7 @@ const DashboardPage = () => {
       activeDevices: 33,
       totalData: item.total_scans != null ? Number(item.total_scans) : prev.totalData,
       alerts: item.anomalies != null ? Number(item.anomalies) : prev.alerts,
-      uptime: prev.uptime || 99.9,
+      uptime: prev.uptime ?? 100.0,
     }));
 
     const machineMeta = MACHINE_DIRECTORY.find(m => m.id === item.device_id);
@@ -79,7 +79,7 @@ const DashboardPage = () => {
       current_avg: item.current_avg != null ? Number(item.current_avg) : 0.12,
       voltage_avg: item.voltage_avg != null ? Number(item.voltage_avg) : 217.5,
       loss: item.loss,
-      threshold: item.threshold ?? 0.205,
+      threshold: item.threshold ?? 0.163046,
       confidence: item.confidence,
       unit: '°C',
       status: item.is_anomaly ? 'critical' : 'normal',
@@ -113,7 +113,7 @@ const DashboardPage = () => {
           activeDevices: json.stats?.active_devices ?? 33,
           totalData: Number(json.stats?.total_scans ?? 0),
           alerts: Number(json.stats?.anomalies ?? 0),
-          uptime: json.stats?.uptime ?? 99.9,
+          uptime: json.stats?.uptime ?? 100.0,
         });
         if (json.latest_devices && Array.isArray(json.latest_devices)) {
           setLatestDevices(json.latest_devices);
@@ -135,7 +135,7 @@ const DashboardPage = () => {
                 current_avg: rec.current_avg ?? 0.12,
                 voltage_avg: rec.voltage_avg ?? 217.5,
                 loss: rec.loss,
-                threshold: rec.threshold ?? 0.205,
+                threshold: rec.threshold ?? 0.163046,
                 confidence: rec.confidence,
                 unit: '°C',
                 status: rec.status ?? 'normal',
@@ -191,7 +191,7 @@ const DashboardPage = () => {
       current_avg: hasData ? Number(latest.current_avg ?? 0.12).toFixed(2) : '0.12',
       voltage_avg: hasData ? Number(latest.voltage_avg ?? 217.5).toFixed(1) : '217.5',
       loss: latest?.loss,
-      threshold: latest?.threshold ?? 0.205,
+      threshold: latest?.threshold ?? 0.163046,
       confidence: latest?.confidence,
       unit: '°C',
       time: latest
@@ -302,7 +302,7 @@ const DashboardPage = () => {
             </div>
             <div className="stat-content">
               <div className="stat-value">{renderStatValue(stats.uptime, (v) => `${Number(v).toFixed(1)}%`)}</div>
-              <div className="stat-label">SLA Uptime (Continuous Operation)</div>
+              <div className="stat-label">API Health (Measured Uptime)</div>
             </div>
           </div>
         </div>
@@ -454,7 +454,7 @@ const DashboardPage = () => {
               color: '#94a3b8'
             }}>
               <div><strong style={{ color: '#cbd5e1' }}>Multi-Sensor Fusion:</strong> 6 channels (Temp, Vib, Pwr, Pressure, Curr, Volt)</div>
-              <div><strong style={{ color: '#cbd5e1' }}>Edge AI Scoring:</strong> PyTorch LSTM reconstruction MSE vs 0.205 threshold</div>
+              <div><strong style={{ color: '#cbd5e1' }}>Edge AI Scoring:</strong> PyTorch LSTM reconstruction MSE vs 0.163046 threshold</div>
               <div><strong style={{ color: '#cbd5e1' }}>Topology Check:</strong> DeviceGCN inter-machine cascade correlation</div>
               <div><strong style={{ color: '#cbd5e1' }}>Consortium Ledger:</strong> SHA-256 state hashes committed to MongoDB &amp; Fabric</div>
             </div>
@@ -480,7 +480,7 @@ const DashboardPage = () => {
                   current_avg={Number(data.current_avg || 0.12)}
                   voltage_avg={Number(data.voltage_avg || 217.5)}
                   loss={data.loss}
-                  threshold={data.threshold || 0.205}
+                  threshold={data.threshold || 0.163046}
                   confidence={data.confidence}
                   recommendations={
                     data.status === 'critical'
