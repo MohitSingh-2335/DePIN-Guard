@@ -23,7 +23,6 @@ services:
       context: ./frontend
       args:
         - VITE_API_URL=${VITE_API_URL:-http://localhost:8000}
-        - VITE_API_KEY=${DEPIN_API_KEY}
         - VITE_AUTH_URL=${VITE_AUTH_URL:-http://localhost:8000}
     container_name: depin-frontend
     ports:
@@ -42,7 +41,7 @@ services:
       - BACKEND_URL=http://backend:8000/api/process_data
       - DEPIN_API_KEY=${DEPIN_API_KEY}
       - CONTINUOUS_LOOP=true
-      - STREAM_DELAY=2
+      - STREAM_DELAY_SECONDS=5.0
     volumes:
       - ./data:/app/data
     depends_on:
