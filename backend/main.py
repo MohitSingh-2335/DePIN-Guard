@@ -58,13 +58,24 @@ except ImportError:
 from database import (
     connect_to_mongo, close_mongo_connection, SensorDataModel, FraudAlertModel,
     save_sensor_data, save_fraud_alert, get_canonical_stats,
-    get_database_size, get_collection_stats, export_all_data
+    get_database_size, get_collection_stats, export_all_data,
+    record_request_health, get_measured_uptime,
 )
 from routes.stream import broadcast_data, router as stream_router
 from routes.fraud import router as fraud_router
-from routes.blockchain_control import router as blockchain_router
 from routes.security import router as security_router
 from routes.auth import router as auth_router
+from ledger import (
+    GENESIS_HASH,
+    compute_block_hash,
+    get_org1_identity,
+    make_genesis_block,
+    make_merkle_root,
+    make_proposal_message,
+    make_record_id,
+    sign_message,
+    verify_chain,
+)
 
 # ---------------------------------------------------------------------------
 # Environment
@@ -83,6 +94,10 @@ if not SECRET_KEY:
 if not API_KEY:
     raise RuntimeError("DEPIN_API_KEY is required in root .env before starting")
 
+ORG1_PRIV_KEY, ORG1_PUB_HEX, ORG1_KEY_MODE = get_org1_identity(SECRET_KEY)
+if ORG1_KEY_MODE != "env_key":
+    print("Notice: Using derived ManufacturerMSP Ed25519 key; set MANUFACTURER_PRIVATE_KEY in production.")
+
 # Initialize in-memory AI engine
 from ai_engine import AnomalyDetector
 anomaly_detector = AnomalyDetector()
@@ -99,9 +114,15 @@ def load_ai_metrics() -> dict:
         except Exception:
             pass
     return {
-        "lstm_accuracy": 82.4,
-        "gnn_accuracy": 87.65,
-        "gnn_precision": 93.33,
+        "accuracy": 78.72,
+        "lstm_accuracy": 78.72,
+        "precision": 51.16,
+        "recall": 17.96,
+        "f1_score": 26.59,
+        "gnn_accuracy": 89.52,
+        "gnn_precision": 85.93,
+        "gnn_recall": 61.0,
+        "gnn_f1": 71.35,
         "threshold": _ANOMALY_THRESHOLD,
     }
 
@@ -123,19 +144,27 @@ system_state = {
         "total_blocks": 1,
         "transactions": 1,
         "recent_blocks": [],
+        "all_blocks": [make_genesis_block("2026-01-01T00:00:00+00:00")],
     },
     "ai": {
         "total_analyses": 0,
         "anomalies_found": 0,
-        "accuracy": _default_metrics.get("lstm_accuracy", 82.4),
+        "accuracy": _default_metrics.get("lstm_accuracy", 78.72),
         "active_models_count": 2,
         "available_models": [
             "PyTorch 6-Channel Temporal LSTM Autoencoder",
             "PyTorch DeviceGCN Graph Neural Network"
         ],
-        "lstm_accuracy": _default_metrics.get("lstm_accuracy", 82.4),
-        "gnn_accuracy": _default_metrics.get("gnn_accuracy", 87.65),
-        "gnn_precision": _default_metrics.get("gnn_precision", 93.33),
+        "lstm_accuracy": _default_metrics.get("lstm_accuracy", 78.72),
+        "lstm_precision": _default_metrics.get("precision", 51.16),
+        "lstm_recall": _default_metrics.get("recall", 17.96),
+        "lstm_f1": _default_metrics.get("f1_score", 26.59),
+        "gnn_accuracy": _default_metrics.get("gnn_accuracy", 89.52),
+        "gnn_precision": _default_metrics.get("gnn_precision", 85.93),
+        "gnn_recall": _default_metrics.get("gnn_recall", 61.0),
+        "gnn_f1": _default_metrics.get("gnn_f1", 71.35),
+        "gnn_flagged_nodes": 0,
+        "gnn_last_run": None,
         "recent_results": [],
     },
     "latest_by_device": {},
@@ -166,56 +195,17 @@ def _compute_dynamic_confidence(doc: dict, is_anom: bool = True) -> float:
 
 
 async def _hydrate_system_state():
-    """Hydrate system state from MongoDB and clean any legacy hardcoded records."""
+    """Hydrate system state from MongoDB and ensure Genesis block exists."""
     import database as db_mod
     mongo_db = db_mod.db
     mongodb_client = db_mod.mongodb_client
 
     try:
         if mongo_db is not None and mongodb_client is not None:
-            # 1. Purge legacy hardcoded or synthetic test documents so all collections match
-            try:
-                await mongo_db["sensor_data"].delete_many({
-                    "$or": [
-                        {"device_id": "Attack-Test-Node"},
-                        {"confidence": {"$in": [95.0, 96.5, 92.0]}},
-                        {
-                            "is_anomaly": True,
-                            "temperature": {"$gte": 20.8, "$lte": 24.95},
-                            "vibration": {"$gte": 0.0, "$lte": 3.08},
-                            "power_usage": {"$gte": 0.0, "$lte": 4.85},
-                            "pressure": {"$gte": 34.0, "$lte": 184.0}
-                        }
-                    ]
-                })
-                await mongo_db["fraud_alerts"].delete_many({
-                    "$or": [
-                        {"device_id": "Attack-Test-Node"},
-                        {"confidence": {"$in": [95.0, 96.5, 92.0]}},
-                    ]
-                })
-            except Exception as purge_err:
-                print(f"[SystemState] Legacy cleanup notice: {purge_err}")
-
-            # 2. Ensure genesis block exists in blockchain_blocks
+            # 1. Ensure genesis block exists in blockchain_blocks
             block_count = await mongo_db["blockchain_blocks"].count_documents({})
             if block_count == 0:
-                genesis_block = {
-                    "index": 0,
-                    "id": 0,
-                    "hash": "0000000000000000000000000000000000000000000000000000000000000000",
-                    "prev_hash": "0",
-                    "merkle_root": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-                    "timestamp": datetime.now(timezone.utc).isoformat(),
-                    "device_id": "Fleet-Genesis",
-                    "anomaly_score": 0.0,
-                    "orgMSP": "OrdererMSP",
-                    "transactions": 1,
-                    "tx_count": 1,
-                    "status": "confirmed",
-                    "validator": "Consortium-Genesis-Authority"
-                }
-                await mongo_db["blockchain_blocks"].insert_one(genesis_block)
+                await mongo_db["blockchain_blocks"].insert_one(make_genesis_block())
 
             # 3. Hydrate canonical stats
             c_stats = await get_canonical_stats(system_state)
@@ -229,10 +219,15 @@ async def _hydrate_system_state():
 
             system_state["ai"]["total_analyses"] = c_stats["total_scans"]
             system_state["ai"]["anomalies_found"] = c_stats["anomalies"]
-            system_state["ai"]["accuracy"] = ai_metrics.get("lstm_accuracy", 82.4)
-            system_state["ai"]["lstm_accuracy"] = ai_metrics.get("lstm_accuracy", 82.4)
-            system_state["ai"]["gnn_accuracy"] = ai_metrics.get("gnn_accuracy", 87.65)
-            system_state["ai"]["gnn_precision"] = ai_metrics.get("gnn_precision", 93.33)
+            system_state["ai"]["accuracy"] = ai_metrics.get("lstm_accuracy", 78.72)
+            system_state["ai"]["lstm_accuracy"] = ai_metrics.get("lstm_accuracy", 78.72)
+            system_state["ai"]["lstm_precision"] = ai_metrics.get("precision", 51.16)
+            system_state["ai"]["lstm_recall"] = ai_metrics.get("recall", 17.96)
+            system_state["ai"]["lstm_f1"] = ai_metrics.get("f1_score", 26.59)
+            system_state["ai"]["gnn_accuracy"] = ai_metrics.get("gnn_accuracy", 89.52)
+            system_state["ai"]["gnn_precision"] = ai_metrics.get("gnn_precision", 85.93)
+            system_state["ai"]["gnn_recall"] = ai_metrics.get("gnn_recall", 61.0)
+            system_state["ai"]["gnn_f1"] = ai_metrics.get("gnn_f1", 71.35)
 
             system_state["blockchain"]["total_blocks"] = c_stats["total_blocks"]
             system_state["blockchain"]["transactions"] = c_stats["transactions"]
@@ -330,16 +325,16 @@ async def _setup_system_state():
 
 
 # ---------------------------------------------------------------------------
-# Blockchain integration (Optional — runs with MongoDB Hash-Chain if Fabric offline)
+# Consortium Ledger Integration (Org 1 ManufacturerMSP + Org 2 MaintenanceMSP)
 # ---------------------------------------------------------------------------
 try:
     from fabric_manager import fabric_client
     BLOCKCHAIN_ACTIVE = True
-    print("Blockchain active: Hyperledger Fabric connected")
+    print(f"Consortium Ledger active | Org1 ManufacturerMSP pub={ORG1_PUB_HEX[:16]}... ({ORG1_KEY_MODE})")
 except ImportError as e:
+    fabric_client = None
     BLOCKCHAIN_ACTIVE = False
-    print("Blockchain mode: MongoDB Persistent SHA-256 Hash-Chain Ledger")
-    print(f"   Notice: {e}")
+    print(f"Blockchain mode: Org1 SHA-256 Hash-Chain Ledger ({e})")
 
 # ---------------------------------------------------------------------------
 # GNN model integration & scheduler
@@ -371,13 +366,16 @@ def run_gnn_analysis():
         x_nodes = anomaly_detector.get_node_features(DEVICES)
         if x_nodes is None:
             return
+        x_tensor = torch.tensor(x_nodes, dtype=torch.float32)
         with torch.inference_mode():
-            out = gnn_model(x_nodes, gnn_adj)
+            out = gnn_model(x_tensor, gnn_adj)
             probs = torch.exp(out)[:, 1]
             flagged = int((probs > 0.5).sum().item())
+            system_state["ai"]["gnn_flagged_nodes"] = flagged
+            system_state["ai"]["gnn_last_run"] = datetime.now(timezone.utc).isoformat()
             print(f"[GNN] Evaluated 33 factory machines | Inter-device cascade anomalies: {flagged}")
         import gc
-        del x_nodes, out
+        del x_nodes, x_tensor, out
         gc.collect()
     except Exception as exc:
         print(f"[GNN] Execution notice: {exc}")
@@ -388,6 +386,7 @@ async def lifespan(app: FastAPI):
     await connect_to_mongo()
     print("MongoDB connection check complete.")
     await _setup_system_state()
+    run_gnn_analysis()
 
     scheduler = None
     if BackgroundScheduler is not None:
@@ -463,7 +462,6 @@ async def verify_auth_or_api_key(
 
 verify_api_key = verify_auth_or_api_key
 
-app.include_router(blockchain_router, prefix="/api", dependencies=[Depends(verify_api_key)])
 app.include_router(fraud_router, prefix="/api", dependencies=[Depends(verify_api_key)])
 app.include_router(security_router, prefix="/api", dependencies=[Depends(verify_api_key)])
 
@@ -500,6 +498,7 @@ AUDIT_LOG_PATH = os.path.join(tempfile.gettempdir(), "depin_audit.log")
 async def audit_logger(request: Request, call_next):
     start = _time.time()
     response = await call_next(request)
+    record_request_health(response.status_code)
     duration = (_time.time() - start) * 1000
     log_line = (
         f"{datetime.now(timezone.utc).isoformat()}"
@@ -678,6 +677,16 @@ async def get_blockchain():
     import database as db_mod
     mongo_db = db_mod.db
     c_stats = await get_canonical_stats(system_state)
+    gateway_status = (
+        await asyncio.to_thread(fabric_client.network_status)
+        if fabric_client is not None
+        else {"ready": False, "mode": "org1_local_chain"}
+    )
+    if gateway_status.get("ready"):
+        net_label = f"2-Org Consortium ({gateway_status.get('storage_backend', 'neon')})"
+    else:
+        net_label = "Org1 Ed25519 + SHA-256 Chain"
+
     if mongo_db is not None:
         try:
             recent_blocks = await mongo_db["blockchain_blocks"].find({}, {"_id": 0}).sort("index", -1).limit(50).to_list(50)
@@ -685,7 +694,9 @@ async def get_blockchain():
                 "total_blocks": c_stats["total_blocks"],
                 "transactions": c_stats["transactions"],
                 "anomalies_anchored": c_stats["anomalies"],
-                "net_status": "Connected (Fabric)" if BLOCKCHAIN_ACTIVE else "Active (Hash-Chain)",
+                "net_status": net_label,
+                "gateway_status": gateway_status,
+                "org1_public_key": ORG1_PUB_HEX,
                 "recent_blocks": recent_blocks,
                 "source": c_stats["source"],
             }
@@ -695,9 +706,89 @@ async def get_blockchain():
         "total_blocks": c_stats["total_blocks"],
         "transactions": c_stats["transactions"],
         "anomalies_anchored": c_stats["anomalies"],
-        "net_status": "Active",
+        "net_status": net_label,
+        "gateway_status": gateway_status,
+        "org1_public_key": ORG1_PUB_HEX,
         "recent_blocks": system_state["blockchain"]["recent_blocks"],
         "source": c_stats["source"],
+    }
+
+
+@app.get("/api/blockchain/verify", dependencies=[Depends(verify_api_key)])
+async def verify_blockchain_integrity(limit: int = 5000):
+    """Verify full hash-chain, Ed25519 dual signatures, and cross-peer Org 2 agreement."""
+    import database as db_mod
+    mongo_db = db_mod.db
+
+    if mongo_db is not None:
+        blocks_asc = await mongo_db["blockchain_blocks"].find({}, {"_id": 0}).sort("index", 1).limit(limit).to_list(limit)
+    else:
+        blocks_asc = list(system_state["blockchain"]["all_blocks"])[-limit:]
+
+    pinned_mnt = fabric_client.pinned_mnt_public_key() if fabric_client is not None else ""
+    gateway_status = (
+        await asyncio.to_thread(fabric_client.network_status, True)
+        if fabric_client is not None
+        else {"ready": False, "mode": "org1_local_chain"}
+    )
+    local_audit = verify_chain(
+        blocks_asc,
+        pinned_mfr_pub=ORG1_PUB_HEX,
+        pinned_mnt_pub=pinned_mnt or None,
+    )
+
+    cross_peer_status = "UNCONFIGURED"
+    cross_peer_matched = 0
+    cross_peer_mismatches = []
+    remote_total = 0
+
+    if fabric_client is not None and fabric_client.is_configured():
+        remote_data = await asyncio.to_thread(fabric_client.fetch_remote_blocks, limit)
+        if remote_data and isinstance(remote_data.get("blocks"), list):
+            remote_blocks = {int(b["index"]): b for b in remote_data["blocks"]}
+            remote_total = int(remote_data.get("total_blocks", len(remote_blocks)))
+            local_by_idx = {int(b["index"]): b for b in blocks_asc if int(b.get("index", -1)) > 0}
+            for idx, r_blk in sorted(remote_blocks.items()):
+                if idx == 0:
+                    continue
+                l_blk = local_by_idx.get(idx)
+                if l_blk is None:
+                    cross_peer_mismatches.append(f"Org 2 block #{idx} missing in Org 1 MongoDB")
+                elif l_blk.get("hash") != r_blk.get("hash"):
+                    cross_peer_mismatches.append(
+                        f"Consensus hash divergence at Block #{idx} (Org1 != Org2)"
+                    )
+                else:
+                    cross_peer_matched += 1
+
+            if cross_peer_mismatches:
+                cross_peer_status = "MISMATCH"
+            elif local_audit["dual_signed_blocks"] > 0 and cross_peer_matched == local_audit["dual_signed_blocks"]:
+                cross_peer_status = "SYNCED"
+            elif cross_peer_matched > 0:
+                cross_peer_status = "PARTIAL_SYNC"
+            else:
+                cross_peer_status = "NO_SHARED_BLOCKS"
+        else:
+            cross_peer_status = "OFFLINE"
+
+    overall_verified = bool(local_audit["verified"]) and (cross_peer_status != "MISMATCH")
+    combined_issues = list(local_audit["issues"]) + cross_peer_mismatches
+    overall_status = "MISMATCH" if cross_peer_mismatches else local_audit["status"]
+
+    return {
+        "verified": overall_verified,
+        "status": overall_status,
+        "checked_blocks": local_audit["checked_blocks"],
+        "dual_signed_blocks": local_audit["dual_signed_blocks"],
+        "org1_only_blocks": local_audit["org1_only_blocks"],
+        "legacy_unsigned_blocks": local_audit["legacy_unsigned_blocks"],
+        "cross_peer_status": cross_peer_status,
+        "cross_peer_matched": cross_peer_matched,
+        "remote_blocks": remote_total,
+        "gateway_status": gateway_status,
+        "issues": combined_issues[:20],
+        "checked_at": datetime.now(timezone.utc).isoformat(),
     }
 
 
@@ -744,15 +835,22 @@ async def get_ai_analysis():
                 "total_analyses": c_stats["total_scans"],
                 "anomalies_found": c_stats["anomalies"],
                 "normal_scans": c_stats["normal_scans"],
-                "accuracy": ai_metrics.get("lstm_accuracy", 82.4),
+                "accuracy": ai_metrics.get("lstm_accuracy", 78.72),
                 "active_models_count": 2,
                 "available_models": [
                     "PyTorch 6-Channel Temporal LSTM Autoencoder",
                     "PyTorch DeviceGCN Graph Neural Network"
                 ],
-                "lstm_accuracy": ai_metrics.get("lstm_accuracy", 82.4),
-                "gnn_accuracy": ai_metrics.get("gnn_accuracy", 87.65),
-                "gnn_precision": ai_metrics.get("gnn_precision", 93.33),
+                "lstm_accuracy": ai_metrics.get("lstm_accuracy", 78.72),
+                "lstm_precision": ai_metrics.get("precision", 51.16),
+                "lstm_recall": ai_metrics.get("recall", 17.96),
+                "lstm_f1": ai_metrics.get("f1_score", 26.59),
+                "gnn_accuracy": ai_metrics.get("gnn_accuracy", 89.52),
+                "gnn_precision": ai_metrics.get("gnn_precision", 85.93),
+                "gnn_recall": ai_metrics.get("gnn_recall", 61.0),
+                "gnn_f1": ai_metrics.get("gnn_f1", 71.35),
+                "gnn_flagged_nodes": system_state["ai"].get("gnn_flagged_nodes", 0),
+                "gnn_last_run": system_state["ai"].get("gnn_last_run"),
                 "recent_results": results,
                 "source": c_stats["source"],
             }
@@ -935,63 +1033,113 @@ async def _execute_telemetry_pipeline(data: SensorData) -> dict:
         )
         await save_fraud_alert(fraud_alert)
 
-        previous_hash = (
-            system_state["blockchain"]["recent_blocks"][0]["hash"]
-            if system_state["blockchain"]["recent_blocks"]
-            else "0000000000000000000000000000000000000000000000000000000000000000"
-        )
         import database as db_mod
         mongo_db = db_mod.db
-        next_block_idx = system_state["blockchain"]["total_blocks"] + 1
         if mongo_db is not None:
+            latest_blk = await mongo_db["blockchain_blocks"].find_one({}, {"_id": 0, "index": 1, "hash": 1}, sort=[("index", -1)])
+            if latest_blk:
+                next_block_idx = int(latest_blk.get("index", 0)) + 1
+                previous_hash = str(latest_blk.get("hash", GENESIS_HASH))
+            else:
+                next_block_idx = 1
+                previous_hash = GENESIS_HASH
+        else:
+            last_mem = system_state["blockchain"]["all_blocks"][-1] if system_state["blockchain"]["all_blocks"] else {"index": 0, "hash": GENESIS_HASH}
+            next_block_idx = int(last_mem.get("index", 0)) + 1
+            previous_hash = str(last_mem.get("hash", GENESIS_HASH))
+
+        record_id = make_record_id(data.device_id, now_iso)
+        merkle_root = make_merkle_root(data.device_id, tx_hash, loss_val)
+        proposal_msg = make_proposal_message(
+            record_id, data.device_id, tx_hash, is_anomaly, loss_val, threshold_val, now_iso
+        )
+        mfr_signature = sign_message(ORG1_PRIV_KEY, proposal_msg)
+
+        mnt_signature = ""
+        mnt_public_key = ""
+        ledger_mode = "org1_hash_chain"
+        block_status = "pending_org2_endorsement"
+        org_msp = "ManufacturerMSP"
+        validator_name = "ManufacturerMSP-Org1"
+        org2_extra = {}
+
+        if fabric_client is not None and fabric_client.is_configured():
             try:
-                next_block_idx = await mongo_db["blockchain_blocks"].count_documents({})
-            except Exception:
-                pass
+                tx_result = await asyncio.to_thread(
+                    fabric_client.endorse_and_commit,
+                    record_id,
+                    data.device_id,
+                    tx_hash,
+                    is_anomaly,
+                    loss_val,
+                    threshold_val,
+                    now_iso,
+                    mfr_signature,
+                    ORG1_PUB_HEX,
+                    data.machine_name or "Industrial Machine",
+                )
+                if tx_result.get("status") == "committed":
+                    remote_blk = tx_result["block"]
+                    if int(remote_blk["index"]) == next_block_idx and remote_blk["prev_hash"] == previous_hash:
+                        mnt_signature = remote_blk["mnt_signature"]
+                        mnt_public_key = remote_blk["mnt_public_key"]
+                        block_hash = remote_blk["hash"]
+                        ledger_mode = "consortium_2org"
+                        block_status = "consortium_verified"
+                        org_msp = "ManufacturerMSP + MaintenanceMSP"
+                        validator_name = "ManufacturerMSP + MaintenanceMSP"
+                    else:
+                        org2_extra = {
+                            "org2_receipt_index": int(remote_blk["index"]),
+                            "org2_receipt_hash": str(remote_blk["hash"]),
+                        }
+                        print(f"Ledger index sync notice: Org1=#{next_block_idx} vs Org2=#{remote_blk['index']}")
+                elif tx_result.get("error"):
+                    print(f"Consortium peer notice: {tx_result.get('error')}")
+            except Exception as exc:
+                print(f"Consortium peer notice: {exc}")
+
+        if ledger_mode != "consortium_2org":
+            block_hash = compute_block_hash(
+                next_block_idx, previous_hash, merkle_root, tx_hash, now_iso, mfr_signature, ""
+            )
 
         block_record = {
             "index": next_block_idx,
             "id": next_block_idx,
-            "hash": tx_hash,
+            "hash": block_hash,
             "prev_hash": previous_hash,
-            "merkle_root": hashlib.sha256(f"{data.device_id}:{tx_hash}:{loss_val}".encode()).hexdigest(),
+            "merkle_root": merkle_root,
+            "payload_hash": tx_hash,
+            "record_id": record_id,
             "device_id": data.device_id,
             "machine_name": data.machine_name or data.device_id,
-            "anomaly_score": round(loss_val, 4),
+            "is_anomaly": is_anomaly,
+            "anomaly_score": round(loss_val, 6),
+            "threshold": round(threshold_val, 6),
             "confidence": confidence_val,
-            "orgMSP": "ManufacturerMSP",
+            "orgMSP": org_msp,
+            "mfr_signature": mfr_signature,
+            "mfr_public_key": ORG1_PUB_HEX,
+            "mnt_signature": mnt_signature,
+            "mnt_public_key": mnt_public_key,
+            "ledger_mode": ledger_mode,
             "timestamp": now_iso,
-            "status": "confirmed",
-            "validator": "Consortium-Raft-Node-1",
+            "status": block_status,
+            "validator": validator_name,
             "transactions": 1,
             "tx_count": 1,
+            **org2_extra,
         }
+        system_state["blockchain"]["all_blocks"].append(block_record)
         system_state["blockchain"]["recent_blocks"].insert(0, block_record)
         system_state["blockchain"]["recent_blocks"] = system_state["blockchain"]["recent_blocks"][:20]
 
         if mongo_db is not None:
             try:
                 await mongo_db["blockchain_blocks"].insert_one(dict(block_record))
-            except Exception:
-                pass
-
-        if BLOCKCHAIN_ACTIVE:
-            try:
-                feature_keys_json = json.dumps(["temperature", "vibration", "power_usage", "current_avg", "voltage_avg", "pressure"])
-                tx_result = fabric_client.submit_transaction("RecordSensorData", [
-                    data.device_id,
-                    "INDUSTRIAL_SENSOR",
-                    tx_hash,
-                    str(is_anomaly).lower(),
-                    str(round(loss_val, 6)),
-                    str(_ANOMALY_THRESHOLD),
-                    feature_keys_json,
-                    now_iso,
-                ])
-                if tx_result.get("status") not in ("success", "simulated"):
-                    print(f"Ledger write notice: {tx_result.get('error')}")
             except Exception as exc:
-                print(f"Ledger write notice: {exc}")
+                print(f"MongoDB block insert notice: {exc}")
 
     # 4. Update in-memory fallback counters and synchronize with canonical MongoDB counts
     system_state["dashboard"]["total_scans"] += 1
@@ -1199,13 +1347,26 @@ async def reset_telemetry_data():
         except Exception as exc:
             raise HTTPException(status_code=500, detail=f"Failed to reset MongoDB collections: {exc}")
 
-    system_state["dashboard"].update({"total_scans": 0, "anomalies": 0, "normal_scans": 0, "uptime": 100.0})
+    system_state["dashboard"].update({"total_scans": 0, "anomalies": 0, "normal_scans": 0, "uptime": get_measured_uptime()})
     system_state["ai"].update({"total_analyses": 0, "anomalies_found": 0, "recent_results": []})
-    system_state["blockchain"].update({"total_blocks": 1, "transactions": 1, "recent_blocks": []})
+    system_state["blockchain"].update({
+        "total_blocks": 1,
+        "transactions": 1,
+        "recent_blocks": [],
+        "all_blocks": [make_genesis_block()],
+    })
     system_state["history"].clear()
     await _setup_system_state()
+    remote_reset = None
+    if fabric_client is not None and fabric_client.is_configured():
+        remote_reset = await asyncio.to_thread(fabric_client.reset_remote, API_KEY)
     c_stats = await get_canonical_stats(system_state)
-    return {"status": "success", "message": "All telemetry, alerts, and ledger blocks reset.", "stats": c_stats}
+    return {
+        "status": "success",
+        "message": "All telemetry, alerts, and ledger blocks reset.",
+        "stats": c_stats,
+        "remote_reset": remote_reset,
+    }
 
 
 def verify_token(credentials: HTTPAuthorizationCredentials = Depends(bearer_scheme)):
