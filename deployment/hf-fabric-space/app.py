@@ -140,24 +140,24 @@ def init_db():
                 block_index BIGINT NOT NULL, committed_at TEXT NOT NULL
             )
         """)
-        now_iso = datetime.now(timezone.utc).isoformat()
-        p = _ph()
-        genesis_vals = (
-            0, "0", GENESIS_MERKLE, GENESIS_HASH, GENESIS_HASH, GENESIS_HASH, "Fleet-Genesis",
-            0, 0.0, 0.0, "OrdererMSP", "", "", "", MNT_PUB_HEX, now_iso, now_iso,
-        )
         if _use_postgres():
             cur.execute("CREATE OR REPLACE RULE prevent_block_update AS ON UPDATE TO ledger_blocks DO INSTEAD NOTHING")
             cur.execute("CREATE OR REPLACE RULE prevent_block_delete AS ON DELETE TO ledger_blocks DO INSTEAD NOTHING")
-            cur.execute(
-                f"INSERT INTO ledger_blocks ({BLOCK_COLS}) VALUES ({', '.join([p] * 17)}) ON CONFLICT (block_index) DO NOTHING",
-                genesis_vals,
-            )
-        else:
-            cur.execute(
-                f"INSERT OR IGNORE INTO ledger_blocks ({BLOCK_COLS}) VALUES ({', '.join([p] * 17)})",
-                genesis_vals,
-            )
+
+    now_iso = datetime.now(timezone.utc).isoformat()
+    p = _ph()
+    genesis_vals = (
+        0, "0", GENESIS_MERKLE, GENESIS_HASH, GENESIS_HASH, GENESIS_HASH, "Fleet-Genesis",
+        0, 0.0, 0.0, "OrdererMSP", "", "", "", MNT_PUB_HEX, now_iso, now_iso,
+    )
+    try:
+        with _db_cursor(commit=True) as cur:
+            cur.execute("SELECT 1 FROM ledger_blocks WHERE block_index = 0")
+            if cur.fetchone() is None:
+                cur.execute(f"INSERT INTO ledger_blocks ({BLOCK_COLS}) VALUES ({', '.join([p] * 17)})", genesis_vals)
+    except Exception as exc:
+        if "duplicate key" not in str(exc).lower() and "unique constraint" not in str(exc).lower():
+            raise
     _db_ready = True
 
 
