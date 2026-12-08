@@ -1,6 +1,5 @@
 ---
-title: DePIN-Guard Fabric Gateway
-emoji: ⛓️
+title: DePIN-Guard MaintenanceMSP Consortium Peer
 colorFrom: blue
 colorTo: indigo
 sdk: gradio
@@ -8,16 +7,18 @@ app_file: app.py
 pinned: false
 ---
 
-# DePIN-Guard Hyperledger Fabric Gateway & Explorer
+# DePIN-Guard MaintenanceMSP Consortium Validator Node
 
-This Hugging Face Space hosts the consortium blockchain state gateway for **DePIN-Guard**.
+Independent Org 2 (`MaintenanceMSP`) validator and append-only audit ledger backing **DePIN-Guard**.
 
-## Capabilities:
-* **FastAPI Endpoints:**
-  * `GET /health` (24/7 Uptime target)
-  * `POST /api/record-sensor` (Commit sensor state hash)
-  * `POST /api/record-fraud` (Commit immutable fraud flag)
-  * `GET /api/blocks` (Query transaction ledger)
-  * `GET /api/network-status` (Consortium node health)
-* **Interactive UI:**
-  * Real-time Block Explorer table powered by Gradio.
+## Capabilities
+- **Protocol:** Execute -> Endorse -> Order -> Commit across `ManufacturerMSP` (Render + MongoDB Atlas) and `MaintenanceMSP` (Hugging Face Space + Neon PostgreSQL).
+- **Cryptographic Proof:** Verifies `ManufacturerMSP` Ed25519 proposals, checks duplicate `record_id` in SQL `world_state`, signs with `MAINTENANCE_PRIVATE_KEY`, and commits chained SHA-256 blocks.
+- **API Endpoints:**
+  - `GET /health`
+  - `GET /api/public-key`
+  - `GET /api/network-status`
+  - `GET /api/blocks`
+  - `GET /api/verify`
+  - `POST /api/endorse-and-commit`
+  - `POST /api/reset`
