@@ -13,6 +13,8 @@ const BlockchainPage = () => {
   });
   const [selectedBlock, setSelectedBlock] = useState(null);
   const [loading, setLoading] = useState(true);
+  const [verifying, setVerifying] = useState(false);
+  const [verifyResult, setVerifyResult] = useState(null);
 
   const fetchBlockchainData = useCallback(async () => {
     try {
@@ -27,6 +29,7 @@ const BlockchainPage = () => {
         transactions: Number(data.transactions ?? 1),
         anomaliesAnchored: Number(data.anomalies_anchored ?? 0),
         networkStatus: data.net_status ?? 'Active',
+        gatewayStatus: data.gateway_status ?? 'local',
       });
 
       if (data.recent_blocks && Array.isArray(data.recent_blocks)) {
@@ -47,11 +50,43 @@ const BlockchainPage = () => {
     return () => clearInterval(interval);
   }, [fetchBlockchainData]);
 
+  const handleVerifyLedger = async () => {
+    setVerifying(true);
+    try {
+      const res = await authenticatedFetch('/api/blockchain/verify');
+      if (!res || !res.ok) {
+        setVerifyResult({
+          verified: false,
+          status: 'REQUEST_FAILED',
+          issues: [`Verification request returned HTTP ${res ? res.status : 'network error'}`],
+        });
+        return;
+      }
+      const data = await res.json();
+      setVerifyResult(data);
+    } catch (error) {
+      setVerifyResult({
+        verified: false,
+        status: 'REQUEST_FAILED',
+        issues: [error.message || 'Verification failed'],
+      });
+    } finally {
+      setVerifying(false);
+    }
+  };
+
   const getStatusClass = (status) => {
     const s = status?.toLowerCase() || 'confirmed';
-    if (s === 'confirmed' || s === 'success') return 'status-confirmed';
-    if (s === 'pending' || s === 'mempool') return 'status-pending';
+    if (s === 'confirmed' || s === 'success' || s === 'consortium_verified') return 'status-confirmed';
+    if (s === 'pending' || s === 'pending_org2_endorsement' || s === 'mempool') return 'status-pending';
     return 'status-error';
+  };
+
+  const formatStatusLabel = (status) => {
+    if (!status) return 'Confirmed';
+    if (status === 'consortium_verified') return '2-Org Verified';
+    if (status === 'pending_org2_endorsement') return 'Org 1 Signed';
+    return status;
   };
 
   return (
@@ -62,13 +97,51 @@ const BlockchainPage = () => {
             <h1 className="page-title">Blockchain Consortium Ledger Explorer</h1>
             <p className="page-subtitle">Immutable SHA-256 anomaly anchoring and transaction throughput synced with MongoDB</p>
           </div>
-          <button className="sync-button" onClick={fetchBlockchainData}>
-            <svg viewBox="0 0 20 20" fill="currentColor" width="16" style={{ marginRight: '8px' }}>
-              <path fillRule="evenodd" d="M4 2a1 1 0 011 1v2.101a7.002 7.002 0 0111.601 2.566 1 1 0 11-1.885.666A5.002 5.002 0 005.999 7H9a1 1 0 010 2H4a1 1 0 01-1-1V3a1 1 0 011-1zm.008 9.057a1 1 0 011.276.61A5.002 5.002 0 0014.001 13H11a1 1 0 110-2h5a1 1 0 011 1v5a1 1 0 11-2 0v-2.101a7.002 7.002 0 01-11.601-2.566 1 1 0 01.61-1.276z" clipRule="evenodd" />
-            </svg>
-            Sync Network
-          </button>
+          <div className="blockchain-header-actions">
+            <button
+              className={`sync-button verify-button${verifying ? ' loading' : ''}`}
+              onClick={handleVerifyLedger}
+              disabled={verifying}
+            >
+              {verifying ? 'Verifying...' : 'Verify Ledger Integrity'}
+            </button>
+            <button className="sync-button" onClick={fetchBlockchainData}>
+              <svg viewBox="0 0 20 20" fill="currentColor" width="16" style={{ marginRight: '8px' }}>
+                <path fillRule="evenodd" d="M4 2a1 1 0 011 1v2.101a7.002 7.002 0 0111.601 2.566 1 1 0 11-1.885.666A5.002 5.002 0 005.999 7H9a1 1 0 010 2H4a1 1 0 01-1-1V3a1 1 0 011-1zm.008 9.057a1 1 0 011.276.61A5.002 5.002 0 0014.001 13H11a1 1 0 110-2h5a1 1 0 011 1v5a1 1 0 11-2 0v-2.101a7.002 7.002 0 01-11.601-2.566 1 1 0 01.61-1.276z" clipRule="evenodd" />
+              </svg>
+              Sync Network
+            </button>
+          </div>
         </div>
+
+        {verifyResult && (
+          <div className={`verify-banner ${verifyResult.verified ? 'verify-ok' : 'verify-fail'}`}>
+            <div className="verify-banner-header">
+              <strong>
+                {verifyResult.verified ? 'Ledger Integrity Verified' : 'Ledger Verification Alert'} ({verifyResult.status || 'UNKNOWN'})
+              </strong>
+              <button className="verify-dismiss" onClick={() => setVerifyResult(null)} aria-label="Dismiss verification notice">
+                ×
+              </button>
+            </div>
+            <div className="verify-metrics">
+              <span>Checked: {verifyResult.checked_blocks ?? 0}</span>
+              <span>2-Org Signed: {verifyResult.dual_signed_blocks ?? 0}</span>
+              <span>Org 1 Only: {verifyResult.org1_only_blocks ?? 0}</span>
+              <span>Legacy: {verifyResult.legacy_unsigned_blocks ?? 0}</span>
+              {verifyResult.cross_peer_status && (
+                <span>Org 2 Cross-Check: {verifyResult.cross_peer_status} ({verifyResult.cross_peer_matched ?? 0} matched)</span>
+              )}
+            </div>
+            {Array.isArray(verifyResult.issues) && verifyResult.issues.length > 0 && (
+              <ul className="verify-issues">
+                {verifyResult.issues.slice(0, 5).map((issue, idx) => (
+                  <li key={idx}>{issue}</li>
+                ))}
+              </ul>
+            )}
+          </div>
+        )}
 
         {/* Dynamic Stats Section */}
         <div className="blockchain-stats-grid">
@@ -108,7 +181,7 @@ const BlockchainPage = () => {
                   <div className="block-header">
                     <div className="block-height">Block #{block.index ?? block.id ?? idx}</div>
                     <span className={`block-status ${getStatusClass(block.status)}`}>
-                      {block.status || 'Confirmed'}
+                      {formatStatusLabel(block.status)}
                     </span>
                   </div>
 
@@ -183,6 +256,32 @@ const BlockchainPage = () => {
                 <div className="detail-row">
                   <span className="detail-key">Consortium Org:</span>
                   <span className="detail-val">{selectedBlock.orgMSP || 'ManufacturerMSP'}</span>
+                </div>
+                <div className="detail-row">
+                  <span className="detail-key">Endorser Org:</span>
+                  <span className="detail-val">{selectedBlock.endorser_org || 'Pending / Local Fallback'}</span>
+                </div>
+                <div className="detail-row">
+                  <span className="detail-key">Ledger Mode:</span>
+                  <span className="detail-val">{selectedBlock.ledger_mode || 'sha256_hash_chain'}</span>
+                </div>
+                {selectedBlock.record_id && (
+                  <div className="detail-row">
+                    <span className="detail-key">Record ID:</span>
+                    <code className="detail-val break-all">{selectedBlock.record_id}</code>
+                  </div>
+                )}
+                <div className="detail-row">
+                  <span className="detail-key">Org 1 Sig (Ed25519):</span>
+                  <code className="detail-val break-all">
+                    {selectedBlock.mfr_signature ? `${selectedBlock.mfr_signature.slice(0, 32)}...` : 'Legacy / Unsigned'}
+                  </code>
+                </div>
+                <div className="detail-row">
+                  <span className="detail-key">Org 2 Sig (Ed25519):</span>
+                  <code className="detail-val break-all">
+                    {selectedBlock.mnt_signature ? `${selectedBlock.mnt_signature.slice(0, 32)}...` : 'Pending / Not Endorsed'}
+                  </code>
                 </div>
                 <div className="detail-row">
                   <span className="detail-key">Timestamp:</span>
