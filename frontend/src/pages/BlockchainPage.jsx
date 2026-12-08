@@ -1,5 +1,6 @@
 import { useState, useEffect, useCallback } from 'react';
 import Layout from '../components/layout/Layout';
+import PaginationBar from '../components/PaginationBar';
 import { authenticatedFetch, getRefreshIntervalMs, formatUtcTimestamp } from '../utils/api';
 import './BlockchainPage.css';
 
@@ -15,6 +16,8 @@ const BlockchainPage = () => {
   const [loading, setLoading] = useState(true);
   const [verifying, setVerifying] = useState(false);
   const [verifyResult, setVerifyResult] = useState(null);
+  const [currentPage, setCurrentPage] = useState(1);
+  const itemsPerPage = 10;
 
   const fetchBlockchainData = useCallback(async () => {
     try {
@@ -47,7 +50,11 @@ const BlockchainPage = () => {
     const intervalMs = getRefreshIntervalMs(6000);
     if (!intervalMs) return undefined;
     const interval = setInterval(fetchBlockchainData, intervalMs);
-    return () => clearInterval(interval);
+    const totalPages = Math.max(1, Math.ceil(blocks.length / itemsPerPage));
+  const safePage = Math.min(currentPage, totalPages);
+  const pagedBlocks = blocks.slice((safePage - 1) * itemsPerPage, safePage * itemsPerPage);
+
+  return () => clearInterval(interval);
   }, [fetchBlockchainData]);
 
   const handleVerifyLedger = async () => {
@@ -88,6 +95,10 @@ const BlockchainPage = () => {
     if (status === 'pending_org2_endorsement') return 'Org 1 Signed';
     return status;
   };
+
+  const totalPages = Math.max(1, Math.ceil(blocks.length / itemsPerPage));
+  const safePage = Math.min(currentPage, totalPages);
+  const pagedBlocks = blocks.slice((safePage - 1) * itemsPerPage, safePage * itemsPerPage);
 
   return (
     <Layout>
@@ -175,48 +186,59 @@ const BlockchainPage = () => {
           ) : blocks.length === 0 ? (
             <p className="empty-state">No blocks found on the network.</p>
           ) : (
-            <div className="blocks-list">
-              {blocks.map((block, idx) => (
-                <div key={block.hash || block.id || idx} className="block-card">
-                  <div className="block-header">
-                    <div className="block-height">Block #{block.index ?? block.id ?? idx}</div>
-                    <span className={`block-status ${getStatusClass(block.status)}`}>
-                      {formatStatusLabel(block.status)}
-                    </span>
-                  </div>
+            <>
+              <div className="blocks-list">
+                {pagedBlocks.map((block, idx) => (
+                  <div key={block.hash || block.id || idx} className="block-card">
+                    <div className="block-header">
+                      <div className="block-height">Block #{block.index ?? block.id ?? idx}</div>
+                      <span className={`block-status ${getStatusClass(block.status)}`}>
+                        {formatStatusLabel(block.status)}
+                      </span>
+                    </div>
 
-                  <div className="block-info-grid">
-                    <div className="info-item">
-                      <div className="info-label">Current Hash</div>
-                      <code className="info-value">
-                        {block.hash ? `${block.hash.substring(0, 12)}...${block.hash.slice(-8)}` : '—'}
-                      </code>
+                    <div className="block-info-grid">
+                      <div className="info-item">
+                        <div className="info-label">Current Hash</div>
+                        <code className="info-value">
+                          {block.hash ? `${block.hash.substring(0, 12)}...${block.hash.slice(-8)}` : '—'}
+                        </code>
+                      </div>
+                      <div className="info-item">
+                        <div className="info-label">Previous Hash</div>
+                        <code className="info-value">
+                          {block.prev_hash ? `${block.prev_hash.substring(0, 12)}...` : '—'}
+                        </code>
+                      </div>
+                      <div className="info-item">
+                        <div className="info-label">Timestamp</div>
+                        <div className="info-value">{formatUtcTimestamp(block.timestamp)}</div>
+                      </div>
+                      <div className="info-item">
+                        <div className="info-label">Target Node / Validator</div>
+                        <div className="info-value">{block.device_id || block.validator || 'Consortium-Orderer'}</div>
+                      </div>
                     </div>
-                    <div className="info-item">
-                      <div className="info-label">Previous Hash</div>
-                      <code className="info-value">
-                        {block.prev_hash ? `${block.prev_hash.substring(0, 12)}...` : '—'}
-                      </code>
-                    </div>
-                    <div className="info-item">
-                      <div className="info-label">Timestamp</div>
-                      <div className="info-value">{formatUtcTimestamp(block.timestamp)}</div>
-                    </div>
-                    <div className="info-item">
-                      <div className="info-label">Target Node / Validator</div>
-                      <div className="info-value">{block.device_id || block.validator || 'Consortium-Orderer'}</div>
-                    </div>
-                  </div>
 
-                  <button
-                    className="view-details-button"
-                    onClick={() => setSelectedBlock(block)}
-                  >
-                    View Ledger Details
-                  </button>
-                </div>
-              ))}
-            </div>
+                    <button
+                      className="view-details-button"
+                      onClick={() => setSelectedBlock(block)}
+                    >
+                      View Ledger Details
+                    </button>
+                  </div>
+                ))}
+              </div>
+              <PaginationBar
+                currentPage={safePage}
+                totalItems={blocks.length}
+                itemsPerPage={itemsPerPage}
+                noun="blocks"
+                totalInDb={stats.totalBlocks}
+                dbLabel="Total in Ledger"
+                onPageChange={setCurrentPage}
+              />
+            </>
           )}
         </div>
 
