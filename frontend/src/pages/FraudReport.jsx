@@ -9,7 +9,6 @@ export default function FraudReport() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
   const [filter, setFilter] = useState('all');
-  const [resolved, setResolved] = useState(new Set());
   const [selectedAlert, setSelected] = useState(null);
 
   const fetchAlerts = useCallback(async (isInitial = false) => {
@@ -24,7 +23,6 @@ export default function FraudReport() {
       if (data.stats) {
         setSummaryStats(data.stats);
       }
-      setResolved(new Set(alertList.filter(a => a.resolved).map(a => a.id)));
       setError(null);
     } catch {
       setError('Could not load fraud alerts. Is the backend running?');
@@ -40,25 +38,6 @@ export default function FraudReport() {
     const interval = setInterval(() => fetchAlerts(false), intervalMs);
     return () => clearInterval(interval);
   }, [fetchAlerts]);
-
-  const handleResolveAlert = async (alertId) => {
-    try {
-      const res = await authenticatedFetch(`/api/fraud-alerts/${alertId}/resolve`, { method: 'POST' });
-      if (res && res.ok) {
-        const json = await res.json();
-        if (json.stats) {
-          setSummaryStats(json.stats);
-        }
-      }
-    } catch (err) {
-      console.warn('[Fraud] Could not persist alert resolution:', err);
-    }
-    setResolved(prev => {
-      const next = new Set(prev);
-      next.has(alertId) ? next.delete(alertId) : next.add(alertId);
-      return next;
-    });
-  };
 
   const getConfidenceRatio = (confidence) => {
     let c = parseFloat(confidence || 0);
