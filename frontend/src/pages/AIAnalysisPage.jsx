@@ -1,5 +1,6 @@
 import { useState, useEffect, useCallback } from 'react';
 import Layout from '../components/layout/Layout';
+import PaginationBar from '../components/PaginationBar';
 import { authenticatedFetch, getRefreshIntervalMs, formatUtcTimestamp } from '../utils/api';
 import './AIAnalysisPage.css';
 
@@ -16,6 +17,8 @@ const AIAnalysisPage = () => {
   const [selectedAnalysis, setSelectedAnalysis] = useState(null);
   const [selectedModel, setSelectedModel] = useState('All Models');
   const [loading, setLoading] = useState(true);
+  const [currentPage, setCurrentPage] = useState(1);
+  const itemsPerPage = 10;
 
   const fetchAIData = useCallback(async () => {
     try {
@@ -73,6 +76,9 @@ const AIAnalysisPage = () => {
   const filteredResults = selectedModel === 'All Models'
     ? analysisResults
     : analysisResults.filter(a => a.aiModel === selectedModel);
+  const totalPages = Math.max(1, Math.ceil(filteredResults.length / itemsPerPage));
+  const safePage = Math.min(currentPage, totalPages);
+  const pagedResults = filteredResults.slice((safePage - 1) * itemsPerPage, safePage * itemsPerPage);
 
   const getSeverityColor = (severity) => {
     const s = (severity || '').toLowerCase();
@@ -156,11 +162,11 @@ const AIAnalysisPage = () => {
         {/* Results Section */}
         <div className="analysis-section">
           <div className="section-header">
-            <h2 className="section-title">Recent Anomaly Evaluations ({filteredResults.length} shown)</h2>
+            <h2 className="section-title">Recent Anomaly Evaluations ({pagedResults.length} of {filteredResults.length} loaded)</h2>
             <select
               className="model-filter"
               value={selectedModel}
-              onChange={e => setSelectedModel(e.target.value)}
+              onChange={e => { setSelectedModel(e.target.value); setCurrentPage(1); }}
             >
               <option>All Models</option>
               {aiModels.map(m => <option key={m} value={m}>{m}</option>)}
@@ -172,8 +178,9 @@ const AIAnalysisPage = () => {
           ) : filteredResults.length === 0 ? (
             <p className="status-message">No anomaly excursions recorded yet — all 33 machines operating within nominal thresholds.</p>
           ) : (
-            <div className="analysis-list">
-              {filteredResults.map((analysis) => (
+            <>
+              <div className="analysis-list">
+                {pagedResults.map((analysis) => (
                 <div key={analysis.id} className="analysis-card">
                   <div className="analysis-header">
                     <div className="analysis-device">
@@ -256,7 +263,16 @@ const AIAnalysisPage = () => {
                   </button>
                 </div>
               ))}
-            </div>
+              </div>
+              <PaginationBar
+                currentPage={safePage}
+                totalItems={filteredResults.length}
+                itemsPerPage={itemsPerPage}
+                noun="evaluations"
+                totalInDb={aiStats.anomaliesDetected}
+                onPageChange={setCurrentPage}
+              />
+            </>
           )}
         </div>
 
