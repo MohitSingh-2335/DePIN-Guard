@@ -98,6 +98,7 @@ async def create_indexes():
         await fraud_alerts_col.create_index("timestamp")
         await fraud_alerts_col.create_index([("timestamp", -1)])
         await fraud_alerts_col.create_index("resolved")
+        await fraud_alerts_col.create_index("anchored")
 
         blocks_col = db["blockchain_blocks"]
         await blocks_col.create_index([("index", -1)])
@@ -150,6 +151,8 @@ class FraudAlertModel(BaseModel):
     recommendation: str = "Inspect physical equipment and verify sensor calibration."
     confidence: float = 0.0
     resolved: bool = False
+    anchored: bool = True
+    anchored_block: Optional[int] = None
     sensor_doc_id: Optional[str] = None
     anomaly_data: Optional[dict] = None
     timestamp: datetime = Field(default_factory=utc_now)
@@ -185,6 +188,10 @@ async def get_canonical_stats(fallback_state: Optional[dict] = None) -> dict:
             normal_scans = max(0, total_scans - anomalies)
             raw_blocks = await db["blockchain_blocks"].count_documents({})
             total_blocks = raw_blocks if raw_blocks > 0 else 1
+            tx_agg = await db["blockchain_blocks"].aggregate([
+                {"$group": {"_id": None, "total_tx": {"$sum": {"$ifNull": ["$tx_count", 1]}}}}
+            ]).to_list(1)
+            total_transactions = max(total_blocks, int(tx_agg[0]["total_tx"])) if tx_agg else total_blocks
             return {
                 "active_devices": 33,
                 "total_scans": total_scans,
@@ -194,7 +201,7 @@ async def get_canonical_stats(fallback_state: Optional[dict] = None) -> dict:
                 "resolved_alerts": resolved_alerts,
                 "pending_alerts": pending_alerts,
                 "total_blocks": total_blocks,
-                "transactions": total_blocks,
+                "transactions": total_transactions,
                 "uptime": get_measured_uptime(),
                 "source": "mongodb",
             }
@@ -206,6 +213,7 @@ async def get_canonical_stats(fallback_state: Optional[dict] = None) -> dict:
     total_scans = int(dash.get("total_scans", 0))
     anomalies = int(dash.get("anomalies", 0))
     total_blocks = max(1, int(chain.get("total_blocks", 1)))
+    total_transactions = max(total_blocks, int(chain.get("transactions", total_blocks)))
     return {
         "active_devices": 33,
         "total_scans": total_scans,
@@ -215,7 +223,7 @@ async def get_canonical_stats(fallback_state: Optional[dict] = None) -> dict:
         "resolved_alerts": 0,
         "pending_alerts": anomalies,
         "total_blocks": total_blocks,
-        "transactions": total_blocks,
+        "transactions": total_transactions,
         "uptime": get_measured_uptime(),
         "source": "in_memory",
     }
