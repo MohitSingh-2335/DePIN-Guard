@@ -269,9 +269,15 @@ def test_backend_consortium_pipeline_and_cross_peer_verify(client, tmp_path, mon
     # Snapshot in-memory blockchain list so test remains order-independent
     orig_all = list(backend_main.system_state["blockchain"]["all_blocks"])
     orig_recent = list(backend_main.system_state["blockchain"]["recent_blocks"])
+    orig_pending = list(backend_main.system_state["blockchain"]["pending_hashes"])
+    orig_total_blocks = backend_main.system_state["blockchain"]["total_blocks"]
+    orig_transactions = backend_main.system_state["blockchain"]["transactions"]
     genesis_only = [orig_all[0]]
     backend_main.system_state["blockchain"]["all_blocks"] = list(genesis_only)
     backend_main.system_state["blockchain"]["recent_blocks"] = list(genesis_only)
+    backend_main.system_state["blockchain"]["pending_hashes"] = []
+    backend_main.system_state["blockchain"]["total_blocks"] = 1
+    backend_main.system_state["blockchain"]["transactions"] = 1
 
     try:
         now_iso = datetime.now(timezone.utc).isoformat()
@@ -329,6 +335,46 @@ def test_backend_consortium_pipeline_and_cross_peer_verify(client, tmp_path, mon
         assert r_verify_cd.json()["verified"] is True
         assert r_verify_cd.json()["dual_signed_blocks"] == 1
         assert r_verify_cd.json()["cross_peer_status"] == "SYNCED"
+        assert len(backend_main.system_state["blockchain"]["pending_hashes"]) == 1
+
+        # Next anchored anomaly batches pending alert hash into Block #2
+        batch_sensor = backend_main.SensorData(
+            device_id="Device-009",
+            temperature=99.0,
+            vibration=9.5,
+            power_usage=49.0,
+            pressure=245.0,
+            timestamp=datetime.now(timezone.utc).isoformat(),
+            signature="",
+        )
+        batch_res = asyncio.run(backend_main._execute_telemetry_pipeline(batch_sensor, anchor_ledger=True))
+        assert batch_res["ledger_anchored"] is True
+        assert backend_main.system_state["blockchain"]["pending_hashes"] == []
+        block_2 = backend_main.system_state["blockchain"]["all_blocks"][-1]
+        assert block_2["index"] == 2
+        assert block_2["tx_count"] == 2
+        assert len(block_2["batch_hashes"]) == 2
+        assert block_2["payload_hash"] == ledger.make_batch_digest(block_2["batch_hashes"])
+
+        r_chain_batch = client.get("/api/blockchain", headers=api_headers)
+        assert r_chain_batch.status_code == 200
+        assert r_chain_batch.json()["total_blocks"] == 3
+        assert r_chain_batch.json()["transactions"] == 4
+        assert r_chain_batch.json()["anomalies_anchored"] == 3
+
+        r_verify_batch = client.get("/api/blockchain/verify", headers=api_headers)
+        assert r_verify_batch.status_code == 200
+        assert r_verify_batch.json()["verified"] is True
+        assert r_verify_batch.json()["dual_signed_blocks"] == 2
+        assert r_verify_batch.json()["cross_peer_status"] == "SYNCED"
+        assert r_verify_batch.json()["cross_peer_matched"] == 2
+
+        tampered_batch = [dict(b) for b in backend_main.system_state["blockchain"]["all_blocks"]]
+        tampered_batch[2] = dict(tampered_batch[2], batch_hashes=["11" * 32, tampered_batch[2]["batch_hashes"][1]])
+        batch_chk = ledger.verify_chain(tampered_batch)
+        assert batch_chk["verified"] is False
+        assert batch_chk["status"] == "TAMPERED"
+        assert any("batch payload digest" in issue for issue in batch_chk["issues"])
 
         # Mutate Org 2 block hash to simulate split-brain or silent peer corruption
         conn = sqlite3.connect(db_file)
@@ -347,6 +393,9 @@ def test_backend_consortium_pipeline_and_cross_peer_verify(client, tmp_path, mon
     finally:
         backend_main.system_state["blockchain"]["all_blocks"] = orig_all
         backend_main.system_state["blockchain"]["recent_blocks"] = orig_recent
+        backend_main.system_state["blockchain"]["pending_hashes"] = orig_pending
+        backend_main.system_state["blockchain"]["total_blocks"] = orig_total_blocks
+        backend_main.system_state["blockchain"]["transactions"] = orig_transactions
 
 
 def test_hydrate_system_state_does_not_delete_sensor_anomalies():
