@@ -140,15 +140,27 @@ def test_org2_node_endorsement_duplicate_guard_and_sqlite_tamper_detection(tmp_p
     assert r_root.status_code == 200
     assert r_root.json()["org_msp"] == "MaintenanceMSP"
 
-    r_health = hf_client.get("/health")
+    def _fail_db(*args, **kwargs):
+        raise AssertionError("GET /health must not query Org 2 database")
+
+    with monkeypatch.context() as mp:
+        mp.setattr(hf_mod, "_db_cursor", _fail_db)
+        r_health = hf_client.get("/health")
     assert r_health.status_code == 200
     assert r_health.json()["org_msp"] == "MaintenanceMSP"
     assert r_health.json()["storage_backend"] == "sqlite_fallback"
-    assert r_health.json()["total_blocks"] == 1
+    assert r_health.json()["db_queried"] is False
+    assert r_health.json()["total_blocks"] is None
+
+    r_health_live = hf_client.get("/health?live=true")
+    assert r_health_live.status_code == 200
+    assert r_health_live.json()["db_queried"] is True
+    assert r_health_live.json()["total_blocks"] == 1
 
     r_net = hf_client.get("/api/network-status")
     assert r_net.status_code == 200
     assert "ManufacturerMSP" in r_net.json()["endorsement_policy"]
+    assert r_net.json()["total_committed_blocks"] == 1
 
     mfr_priv, mfr_pub, _ = ledger.get_org1_identity("org1-hf-test")
     ts = datetime.now(timezone.utc).isoformat()
@@ -179,6 +191,14 @@ def test_org2_node_endorsement_duplicate_guard_and_sqlite_tamper_detection(tmp_p
     assert commit_json["status"] == "COMMITTED"
     assert commit_json["index"] == 1
     assert commit_json["mnt_signature"]
+
+    # Subsequent /health reads cached summary with zero DB queries
+    with monkeypatch.context() as mp:
+        mp.setattr(hf_mod, "_db_cursor", _fail_db)
+        r_health_cached = hf_client.get("/health")
+    assert r_health_cached.status_code == 200
+    assert r_health_cached.json()["db_queried"] is False
+    assert r_health_cached.json()["total_blocks"] == 2
 
     # Reject duplicate record_id in world_state (409 Conflict)
     r_dup = hf_client.post("/api/endorse-and-commit", json=proposal_body)
@@ -288,6 +308,28 @@ def test_backend_consortium_pipeline_and_cross_peer_verify(client, tmp_path, mon
         assert v_body["cross_peer_status"] == "SYNCED"
         assert v_body["cross_peer_matched"] == 1
 
+        # Autonomous cooldown skip (anchor_ledger=False) keeps Org 1 and Org 2 1:1 synced
+        import asyncio
+        cooldown_sensor = backend_main.SensorData(
+            device_id="Device-008",
+            temperature=97.0,
+            vibration=9.1,
+            power_usage=45.0,
+            pressure=235.0,
+            timestamp=datetime.now(timezone.utc).isoformat(),
+            signature="",
+        )
+        cd_res = asyncio.run(backend_main._execute_telemetry_pipeline(cooldown_sensor, anchor_ledger=False))
+        assert cd_res["anomaly"] is True
+        assert cd_res["ledger_anchored"] is False
+        assert cd_res["tx_hash"] is None
+
+        r_verify_cd = client.get("/api/blockchain/verify", headers=api_headers)
+        assert r_verify_cd.status_code == 200
+        assert r_verify_cd.json()["verified"] is True
+        assert r_verify_cd.json()["dual_signed_blocks"] == 1
+        assert r_verify_cd.json()["cross_peer_status"] == "SYNCED"
+
         # Mutate Org 2 block hash to simulate split-brain or silent peer corruption
         conn = sqlite3.connect(db_file)
         try:
@@ -311,3 +353,20 @@ def test_hydrate_system_state_does_not_delete_sensor_anomalies():
     src = inspect.getsource(backend_main._hydrate_system_state)
     assert "delete_many" not in src
     assert "delete_one" not in src
+
+
+def test_viewer_activity_ignores_health_pings(client):
+    from routes import stream as stream_mod
+
+    orig_ts = stream_mod.last_viewer_activity
+    try:
+        stream_mod.last_viewer_activity = 0.0
+        assert client.get("/").status_code == 200
+        assert client.get("/health").status_code == 200
+        assert client.get("/api/health").status_code == 200
+        assert stream_mod.is_viewer_active(300.0) is False
+
+        assert client.get("/api/public/stats").status_code == 200
+        assert stream_mod.is_viewer_active(300.0) is True
+    finally:
+        stream_mod.last_viewer_activity = orig_ts
