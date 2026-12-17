@@ -35,9 +35,9 @@ flowchart LR
 - **Role & Ownership:** Built in a 4-person college capstone team (Team Lead & AI Layer: LSTM Autoencoder, DeviceGCN, dataset fusion), then maintained solo (unified FastAPI canonical stats, autonomous feeder, security hardening, and React dashboard fixes). *Teammates built initial Fabric Go chaincode (Priyanshu Sahu), initial React views (Vineet Singh), and auth routes (Prateek).*
 
 ### Scope & Documentation Index
-- **Included:** 33-machine industrial SCADA monitoring, 6-channel PyTorch LSTM + DeviceGCN scoring, MongoDB Atlas persistence, 2-Org Ed25519 consortium ledger (`ManufacturerMSP` + `MaintenanceMSP` with SHA-256 fallback), and 16 automated tests.
+- **Included:** 33-machine industrial SCADA monitoring, 6-channel PyTorch LSTM + DeviceGCN scoring, MongoDB Atlas persistence, 2-Org Ed25519 consortium ledger (`ManufacturerMSP` + `MaintenanceMSP` with SHA-256 fallback), and 17 automated tests.
 - **Excluded:** Physical PLC hardware streaming, hardware MQTT broker, multi-container Docker Fabric orderers, and per-machine adaptive anomaly thresholds.
-- **Reports:** [`AI Evaluation Report`](docs/reports/ai_evaluation.md) · [`Consortium Ledger & Hydration Incident`](docs/incidents/2026-12-08-consortium-ledger-and-hydration-fix.md) · [`Security & Threshold Incident`](docs/incidents/2026-12-04-security-and-threshold-alignment.md) · [`CHANGELOG.md`](CHANGELOG.md).
+- **Reports:** [`AI Evaluation Report`](docs/reports/ai_evaluation.md) · [`Neon Compute & Batching Incident`](docs/incidents/2026-12-17-neon-compute-and-batch-anchoring.md) · [`Consortium Ledger & Hydration Incident`](docs/incidents/2026-12-08-consortium-ledger-and-hydration-fix.md) · [`Security & Threshold Incident`](docs/incidents/2026-12-04-security-and-threshold-alignment.md) · [`CHANGELOG.md`](CHANGELOG.md).
 
 ---
 
@@ -48,9 +48,9 @@ flowchart LR
 | **6-Ch LSTM Autoencoder** | Held-out 20% split (`3,426` sequences; threshold `0.163046`) | `78.72%` Acc · `51.16%` Prec · `17.96%` Rec · `26.59%` F1 | [`ai-service/metrics.json`](ai-service/metrics.json) |
 | **6-Ch LSTM (Fault Injection)** | `200` samples (`150` normal + `50` synthetic spikes) | `94.00%` Acc · `83.93%` Prec · `94.00%` Rec (`TP=47, FP=9`) | [`ai-service/validate_retrained_model.py`](ai-service/validate_retrained_model.py) |
 | **DeviceGCN (33 Nodes)** | Held-out 20% graph snapshots (`3,465` nodes) | `89.61%` Acc · `86.29%` Prec · `61.13%` Rec · `71.56%` F1 | [`ai-service/validate_retrained_model.py`](ai-service/validate_retrained_model.py) |
-| **Automated Test Suite** | AI engine, GNN scheduler, JWT/HMAC/SlowAPI, 2-org ledger tamper checks | `16 passed` (offline MongoDB & SQLite peer) | [`tests/`](tests/) (`pytest tests/ -v`) |
+| **Automated Test Suite** | AI engine, GNN scheduler, JWT/HMAC/SlowAPI, 2-org ledger & batch tamper checks | `17 passed` (offline MongoDB & SQLite peer) | [`tests/`](tests/) (`pytest tests/ -v`) |
 
-- **Documentation & Reports:** [`AI Evaluation Report`](docs/reports/ai_evaluation.md) · [`Consortium Ledger & Hydration Incident`](docs/incidents/2026-12-08-consortium-ledger-and-hydration-fix.md) · [`Security & Threshold Incident`](docs/incidents/2026-12-04-security-and-threshold-alignment.md) · [`CHANGELOG.md`](CHANGELOG.md)
+- **Documentation & Reports:** [`AI Evaluation Report`](docs/reports/ai_evaluation.md) · [`Neon Compute & Batching Incident`](docs/incidents/2026-12-17-neon-compute-and-batch-anchoring.md) · [`Consortium Ledger & Hydration Incident`](docs/incidents/2026-12-08-consortium-ledger-and-hydration-fix.md) · [`Security & Threshold Incident`](docs/incidents/2026-12-04-security-and-threshold-alignment.md) · [`CHANGELOG.md`](CHANGELOG.md)
 
 ---
 
@@ -63,7 +63,7 @@ cd DePIN-Guard
 cp .env.example .env                 # Add MONGODB_URI, JWT_SECRET_KEY, and DEPIN_API_KEY
 
 pip install -r backend/requirements.txt pytest httpx
-pytest tests/ -v                     # 16 unit, security, and consortium ledger tests
+pytest tests/ -v                     # 17 unit, security, and consortium ledger tests
 python ai-service/validate_retrained_model.py
 
 cd backend && uvicorn main:app --host 0.0.0.0 --port 8000
