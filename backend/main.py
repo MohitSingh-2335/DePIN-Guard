@@ -61,7 +61,13 @@ from database import (
     get_database_size, get_collection_stats, export_all_data,
     record_request_health, get_measured_uptime,
 )
-from routes.stream import broadcast_data, router as stream_router
+from routes.stream import (
+    broadcast_data,
+    is_viewer_active,
+    mark_viewer_activity,
+    register_feeder_wakeup,
+    router as stream_router,
+)
 from routes.fraud import router as fraud_router
 from routes.security import router as security_router
 from routes.auth import router as auth_router
@@ -498,6 +504,8 @@ AUDIT_LOG_PATH = os.path.join(tempfile.gettempdir(), "depin_audit.log")
 async def audit_logger(request: Request, call_next):
     start = _time.time()
     response = await call_next(request)
+    if request.url.path not in ("/", "/health", "/api/health", "/favicon.ico"):
+        mark_viewer_activity()
     record_request_health(response.status_code)
     duration = (_time.time() - start) * 1000
     log_line = (
@@ -693,7 +701,7 @@ async def get_blockchain():
             return {
                 "total_blocks": c_stats["total_blocks"],
                 "transactions": c_stats["transactions"],
-                "anomalies_anchored": c_stats["anomalies"],
+                "anomalies_anchored": max(0, c_stats["total_blocks"] - 1),
                 "net_status": net_label,
                 "gateway_status": gateway_status,
                 "org1_public_key": ORG1_PUB_HEX,
@@ -705,7 +713,7 @@ async def get_blockchain():
     return {
         "total_blocks": c_stats["total_blocks"],
         "transactions": c_stats["transactions"],
-        "anomalies_anchored": c_stats["anomalies"],
+        "anomalies_anchored": max(0, c_stats["total_blocks"] - 1),
         "net_status": net_label,
         "gateway_status": gateway_status,
         "org1_public_key": ORG1_PUB_HEX,
@@ -956,7 +964,7 @@ async def get_all_history(limit: int = 200):
     return await get_history(limit=limit)
 
 
-async def _execute_telemetry_pipeline(data: SensorData) -> dict:
+async def _execute_telemetry_pipeline(data: SensorData, anchor_ledger: bool = True) -> dict:
     # 1. Real 6-channel PyTorch LSTM Autoencoder inference
     ai_result = anomaly_detector.predict(
         device_id=data.device_id,
@@ -1005,7 +1013,7 @@ async def _execute_telemetry_pipeline(data: SensorData) -> dict:
     )
     inserted_sensor_id = await save_sensor_data(sensor_doc)
 
-    # 3. If anomaly, save to fraud_alerts and blockchain_blocks before computing canonical stats
+    # 3. If anomaly, save alert to fraud_alerts; anchor consortium block unless cooldown skipped it
     if is_anomaly:
         fraud_alert = FraudAlertModel(
             device_id=data.device_id,
@@ -1033,6 +1041,7 @@ async def _execute_telemetry_pipeline(data: SensorData) -> dict:
         )
         await save_fraud_alert(fraud_alert)
 
+    if is_anomaly and anchor_ledger:
         import database as db_mod
         mongo_db = db_mod.db
         if mongo_db is not None:
@@ -1147,8 +1156,9 @@ async def _execute_telemetry_pipeline(data: SensorData) -> dict:
     if is_anomaly:
         system_state["dashboard"]["anomalies"] += 1
         system_state["ai"]["anomalies_found"] += 1
-        system_state["blockchain"]["total_blocks"] += 1
-        system_state["blockchain"]["transactions"] += 1
+        if anchor_ledger:
+            system_state["blockchain"]["total_blocks"] += 1
+            system_state["blockchain"]["transactions"] += 1
 
     c_stats = await get_canonical_stats(system_state)
     system_state["dashboard"].update({
@@ -1238,6 +1248,7 @@ async def _execute_telemetry_pipeline(data: SensorData) -> dict:
     if len(system_state["history"]) > 100:
         system_state["history"].pop(0)
 
+    anchored = bool(is_anomaly and anchor_ledger)
     return {
         "status": "Processed",
         "anomaly": is_anomaly,
@@ -1247,16 +1258,24 @@ async def _execute_telemetry_pipeline(data: SensorData) -> dict:
         "total_scans": c_stats["total_scans"],
         "anomalies": c_stats["anomalies"],
         "ai_source": ai_source,
-        "tx_hash": tx_hash if is_anomaly else None,
+        "ledger_anchored": anchored,
+        "tx_hash": tx_hash if anchored else None,
     }
 
 
+_last_ledger_anchor_ts: float = 0.0
+
+
 async def autonomous_feeder_loop():
+    global _last_ledger_anchor_ts
     if os.getenv("AUTONOMOUS_FEEDER", "true").lower() not in ("true", "1", "yes"):
         print("[AutonomousFeeder] Feeder disabled via AUTONOMOUS_FEEDER=false")
         return
 
     interval = float(os.getenv("FEEDER_INTERVAL_SECONDS", "5.0"))
+    idle_interval = float(os.getenv("FEEDER_IDLE_INTERVAL_SECONDS", "3600.0"))
+    active_window = float(os.getenv("FEEDER_ACTIVE_WINDOW_SECONDS", "300.0"))
+    anchor_cooldown = float(os.getenv("LEDGER_ANCHOR_COOLDOWN_SECONDS", "1800.0"))
     try:
         from iot.data_ingestor import load_industrial_datasets, DEVICES, format_status
         records = load_industrial_datasets(start_ts_offset=275, max_timestamps=300)
@@ -1268,54 +1287,80 @@ async def autonomous_feeder_loop():
         print("[AutonomousFeeder] Critical: No industrial dataset records available.")
         return
 
-    print(f"[AutonomousFeeder] Continuous 24/7 autonomous loop online ({len(records)} records, {interval}s interval)")
+    print(
+        f"[AutonomousFeeder] Idle-aware loop online ({len(records)} records | "
+        f"active={interval}s, idle={idle_interval}s, anchor_cooldown={anchor_cooldown}s)"
+    )
     rec_idx = 0
     dev_idx = 0
+    wakeup_event = asyncio.Event()
+    register_feeder_wakeup(asyncio.get_running_loop(), wakeup_event)
 
-    while True:
-        try:
-            await asyncio.sleep(interval)
-            rec = records[rec_idx]
-            device_id = DEVICES[dev_idx % len(DEVICES)]
-            rec_idx = (rec_idx + 1) % len(records)
-            dev_idx += 1
+    try:
+        while True:
+            try:
+                wakeup_event.clear()
+                if is_viewer_active(active_window):
+                    await asyncio.sleep(interval)
+                else:
+                    try:
+                        await asyncio.wait_for(wakeup_event.wait(), timeout=idle_interval)
+                    except asyncio.TimeoutError:
+                        pass
 
-            meta = format_status(
-                device_id,
-                rec["temperature"],
-                rec["vibration"],
-                rec["power_usage"],
-                rec.get("pressure", 0.0),
-                rec.get("fault_type", "none"),
-            )
-            sensor_obj = SensorData(
-                device_id=device_id,
-                temperature=rec["temperature"],
-                vibration=rec["vibration"],
-                power_usage=rec["power_usage"],
-                pressure=rec.get("pressure", 0.0),
-                current_avg=rec.get("current_avg", 0.12),
-                voltage_avg=rec.get("voltage_avg", 217.5),
-                timestamp=datetime.now(timezone.utc).isoformat(),
-                machine_name=meta.get("machine_name", "Industrial Machine"),
-                status_short=meta.get("status_short", "Machine operating within safe parameters"),
-                recommendations=meta.get("recommendations", ["Continue standard operation"]),
-                signature="",
-            )
-            result = await _execute_telemetry_pipeline(sensor_obj)
-            if result.get("anomaly"):
-                print(
-                    f"[AutonomousFeeder] ANOMALY on {device_id} (conf={result.get('confidence')}%, "
-                    f"loss={result.get('loss')}) -> Block: {str(result.get('tx_hash'))[:16]}..."
+                rec = records[rec_idx]
+                device_id = DEVICES[dev_idx % len(DEVICES)]
+                rec_idx = (rec_idx + 1) % len(records)
+                dev_idx += 1
+
+                meta = format_status(
+                    device_id,
+                    rec["temperature"],
+                    rec["vibration"],
+                    rec["power_usage"],
+                    rec.get("pressure", 0.0),
+                    rec.get("fault_type", "none"),
                 )
-            if dev_idx % 30 == 0:
-                print(f"[AutonomousFeeder] Pulse | total_scans={result.get('total_scans')} | anomalies={result.get('anomalies')}")
-        except asyncio.CancelledError:
-            print("[AutonomousFeeder] Stopped cleanly.")
-            break
-        except Exception as exc:
-            print(f"[AutonomousFeeder] Stream notice: {exc}")
-            await asyncio.sleep(interval)
+                sensor_obj = SensorData(
+                    device_id=device_id,
+                    temperature=rec["temperature"],
+                    vibration=rec["vibration"],
+                    power_usage=rec["power_usage"],
+                    pressure=rec.get("pressure", 0.0),
+                    current_avg=rec.get("current_avg", 0.12),
+                    voltage_avg=rec.get("voltage_avg", 217.5),
+                    timestamp=datetime.now(timezone.utc).isoformat(),
+                    machine_name=meta.get("machine_name", "Industrial Machine"),
+                    status_short=meta.get("status_short", "Machine operating within safe parameters"),
+                    recommendations=meta.get("recommendations", ["Continue standard operation"]),
+                    signature="",
+                )
+                now_mono = _time.monotonic()
+                should_anchor = (_last_ledger_anchor_ts == 0.0) or ((now_mono - _last_ledger_anchor_ts) >= anchor_cooldown)
+                result = await _execute_telemetry_pipeline(sensor_obj, anchor_ledger=should_anchor)
+                if result.get("ledger_anchored"):
+                    _last_ledger_anchor_ts = _time.monotonic()
+                if result.get("anomaly"):
+                    if result.get("ledger_anchored"):
+                        print(
+                            f"[AutonomousFeeder] ANOMALY on {device_id} (conf={result.get('confidence')}%, "
+                            f"loss={result.get('loss')}) -> Block: {str(result.get('tx_hash'))[:16]}..."
+                        )
+                    else:
+                        print(
+                            f"[AutonomousFeeder] ANOMALY on {device_id} (conf={result.get('confidence')}%, "
+                            f"loss={result.get('loss')}) [alert logged; ledger cooldown active]"
+                        )
+                if dev_idx % 30 == 0:
+                    print(f"[AutonomousFeeder] Pulse | total_scans={result.get('total_scans')} | anomalies={result.get('anomalies')}")
+            except asyncio.CancelledError:
+                print("[AutonomousFeeder] Stopped cleanly.")
+                break
+            except Exception as exc:
+                print(f"[AutonomousFeeder] Stream notice: {exc}")
+                await asyncio.sleep(interval)
+    finally:
+        register_feeder_wakeup(None, None)
 
 
 @app.post("/api/process_data", dependencies=[Depends(verify_api_key)])
@@ -1337,6 +1382,8 @@ async def process_data(request: Request, data: SensorData):
 @app.post("/api/data/reset", dependencies=[Depends(verify_api_key)])
 async def reset_telemetry_data():
     """Reset sensor_data, fraud_alerts, and blockchain_blocks in MongoDB and re-seed genesis block."""
+    global _last_ledger_anchor_ts
+    _last_ledger_anchor_ts = 0.0
     import database as db_mod
     mongo_db = db_mod.db
     if mongo_db is not None:
