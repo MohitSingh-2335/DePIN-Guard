@@ -13,7 +13,7 @@ class ConsortiumClient:
         self.timeout_seconds = float(os.getenv("FABRIC_GATEWAY_TIMEOUT", "6.0"))
         self._status_cache: Optional[Dict[str, Any]] = None
         self._status_cache_ts: float = 0.0
-        self._status_ttl: float = 15.0
+        self._status_ttl: float = float(os.getenv("FABRIC_STATUS_CACHE_SECONDS", "300.0"))
 
     def gateway_url(self) -> str:
         return os.getenv("FABRIC_GATEWAY_URL", "").strip().rstrip("/")
@@ -42,8 +42,9 @@ class ConsortiumClient:
         now = time.monotonic()
         if not force_refresh and self._status_cache is not None and (now - self._status_cache_ts) < self._status_ttl:
             return self._status_cache
+        health_url = f"{url}/health?live=true" if force_refresh else f"{url}/health"
         try:
-            res = requests.get(f"{url}/health", timeout=self.timeout_seconds)
+            res = requests.get(health_url, timeout=self.timeout_seconds)
             if res.status_code == 200:
                 data = res.json()
                 if data.get("status") == "healthy" and data.get("org_msp") == "MaintenanceMSP":
@@ -51,7 +52,9 @@ class ConsortiumClient:
                         "ready": True, "mode": "consortium_2org", "url": url,
                         "storage_backend": data.get("storage_backend", "unknown"),
                         "mnt_public_key": data.get("mnt_public_key", ""),
-                        "remote_blocks": data.get("total_blocks", 0), "checks": {"gateway": True},
+                        "remote_blocks": data.get("total_blocks"),
+                        "db_queried": data.get("db_queried", False),
+                        "checks": {"gateway": True},
                     }, now)
             return self._cache_status(self._offline_status(f"Gateway /health returned HTTP {res.status_code}", url), now)
         except Exception as exc:
