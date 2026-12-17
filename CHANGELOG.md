@@ -4,6 +4,14 @@ Notable milestones and fixes for `DePIN-Guard`. Small formatting and chore edits
 
 ---
 
+## [1.3.0] - 2026-12-17
+
+### Changed
+- Made Org 2 `GET /health` in [deployment/hf-fabric-space/app.py](deployment/hf-fabric-space/app.py) skip SQL queries by default (`db_queried: false`, `GET /health?live=true` for live checks) and raised `ConsortiumClient` status cache TTL in [backend/fabric_manager.py](backend/fabric_manager.py) to `300s` so health pings never wake Neon PostgreSQL ([Neon Compute & Batch Anchoring Incident](docs/incidents/2026-12-17-neon-compute-and-batch-anchoring.md)).
+- Added idle-aware feeder scheduling (`5s` active / `3600s` idle, waking on dashboard/WebSocket activity) and 30-minute consortium batch anchoring (`LEDGER_ANCHOR_COOLDOWN_SECONDS=1800`) across [backend/main.py](backend/main.py), [backend/ledger.py](backend/ledger.py), [backend/database.py](backend/database.py), [backend/routes/stream.py](backend/routes/stream.py), and [BlockchainPage.jsx](frontend/src/pages/BlockchainPage.jsx) so all pending alerts are hashed together (`make_batch_digest`) and counted in `Anchored Transactions` while Org 2 Neon sleeps between commits (`17` tests in [tests/test_consortium_ledger.py](tests/test_consortium_ledger.py)).
+
+---
+
 ## [1.2.0] - 2026-12-08
 
 ### Added
