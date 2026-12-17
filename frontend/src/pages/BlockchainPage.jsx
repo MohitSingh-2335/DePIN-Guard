@@ -216,7 +216,10 @@ const BlockchainPage = () => {
                       </div>
                       <div className="info-item">
                         <div className="info-label">Target Node / Validator</div>
-                        <div className="info-value">{block.device_id || block.validator || 'Consortium-Orderer'}</div>
+                        <div className="info-value">
+                          {block.device_id || block.validator || 'Consortium-Orderer'}
+                          {(block.tx_count || 1) > 1 ? ` (${block.tx_count} alerts)` : ''}
+                        </div>
                       </div>
                     </div>
 
