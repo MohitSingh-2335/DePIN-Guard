@@ -102,6 +102,16 @@ def make_merkle_root(device_id: str, payload_hash: str, anomaly_score: float) ->
     return hashlib.sha256(raw.encode("utf-8")).hexdigest()
 
 
+def make_batch_digest(hashes: List[str]) -> str:
+    """Compute deterministic SHA-256 digest over a list of anomaly payload hashes."""
+    cleaned = [str(h).strip() for h in hashes if str(h).strip()]
+    if not cleaned:
+        return GENESIS_HASH
+    if len(cleaned) == 1:
+        return cleaned[0]
+    return hashlib.sha256(_canonical_json({"batch_hashes": sorted(cleaned)}).encode("utf-8")).hexdigest()
+
+
 def make_endorse_message(proposal_msg: str, index: int, prev_hash: str) -> str:
     return _canonical_json({"proposal": proposal_msg, "index": int(index), "prev_hash": prev_hash})
 
@@ -164,6 +174,10 @@ def verify_chain(
 
         ts, device_id = str(blk.get("timestamp", "")), str(blk.get("device_id", ""))
         payload_hash, merkle_root = blk.get("payload_hash", ""), blk.get("merkle_root", "")
+        batch_hashes = blk.get("batch_hashes")
+        if isinstance(batch_hashes, list) and batch_hashes:
+            if make_batch_digest(batch_hashes) != payload_hash:
+                issues.append(f"Block #{idx} batch payload digest mismatch")
         record_id = blk.get("record_id") or make_record_id(device_id, ts)
         proposal_msg = make_proposal_message(
             record_id, device_id, payload_hash, bool(blk.get("is_anomaly", True)),
