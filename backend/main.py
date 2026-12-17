@@ -75,6 +75,7 @@ from ledger import (
     GENESIS_HASH,
     compute_block_hash,
     get_org1_identity,
+    make_batch_digest,
     make_genesis_block,
     make_merkle_root,
     make_proposal_message,
@@ -151,6 +152,7 @@ system_state = {
         "transactions": 1,
         "recent_blocks": [],
         "all_blocks": [make_genesis_block("2026-01-01T00:00:00+00:00")],
+        "pending_hashes": [],
     },
     "ai": {
         "total_analyses": 0,
@@ -701,7 +703,7 @@ async def get_blockchain():
             return {
                 "total_blocks": c_stats["total_blocks"],
                 "transactions": c_stats["transactions"],
-                "anomalies_anchored": max(0, c_stats["total_blocks"] - 1),
+                "anomalies_anchored": max(0, c_stats["transactions"] - 1),
                 "net_status": net_label,
                 "gateway_status": gateway_status,
                 "org1_public_key": ORG1_PUB_HEX,
@@ -713,7 +715,7 @@ async def get_blockchain():
     return {
         "total_blocks": c_stats["total_blocks"],
         "transactions": c_stats["transactions"],
-        "anomalies_anchored": max(0, c_stats["total_blocks"] - 1),
+        "anomalies_anchored": max(0, c_stats["transactions"] - 1),
         "net_status": net_label,
         "gateway_status": gateway_status,
         "org1_public_key": ORG1_PUB_HEX,
@@ -1013,7 +1015,8 @@ async def _execute_telemetry_pipeline(data: SensorData, anchor_ledger: bool = Tr
     )
     inserted_sensor_id = await save_sensor_data(sensor_doc)
 
-    # 3. If anomaly, save alert to fraud_alerts; anchor consortium block unless cooldown skipped it
+    # 3. If anomaly, save alert to fraud_alerts; anchor batched consortium block unless cooldown skipped it
+    tx_count = 1
     if is_anomaly:
         fraud_alert = FraudAlertModel(
             device_id=data.device_id,
@@ -1023,6 +1026,8 @@ async def _execute_telemetry_pipeline(data: SensorData, anchor_ledger: bool = Tr
             recommendation=recommendation,
             confidence=confidence_val,
             resolved=False,
+            anchored=False,
+            anchored_block=None,
             sensor_doc_id=inserted_sensor_id,
             anomaly_data={
                 "temperature": data.temperature,
@@ -1040,10 +1045,16 @@ async def _execute_telemetry_pipeline(data: SensorData, anchor_ledger: bool = Tr
             timestamp=now_dt,
         )
         await save_fraud_alert(fraud_alert)
+        if not anchor_ledger:
+            import database as db_mod
+            if db_mod.db is None:
+                system_state["blockchain"]["pending_hashes"].append(tx_hash)
 
     if is_anomaly and anchor_ledger:
         import database as db_mod
         mongo_db = db_mod.db
+        pending_ids = []
+        batch_hashes = []
         if mongo_db is not None:
             latest_blk = await mongo_db["blockchain_blocks"].find_one({}, {"_id": 0, "index": 1, "hash": 1}, sort=[("index", -1)])
             if latest_blk:
@@ -1052,15 +1063,29 @@ async def _execute_telemetry_pipeline(data: SensorData, anchor_ledger: bool = Tr
             else:
                 next_block_idx = 1
                 previous_hash = GENESIS_HASH
+            pending_docs = await mongo_db["fraud_alerts"].find(
+                {"anchored": False}, {"_id": 1, "anomaly_data.hash": 1}
+            ).to_list(length=5000)
+            for pdoc in pending_docs:
+                pending_ids.append(pdoc["_id"])
+                p_hash = (pdoc.get("anomaly_data") or {}).get("hash")
+                if p_hash and p_hash not in batch_hashes:
+                    batch_hashes.append(p_hash)
+            if tx_hash not in batch_hashes:
+                batch_hashes.append(tx_hash)
         else:
             last_mem = system_state["blockchain"]["all_blocks"][-1] if system_state["blockchain"]["all_blocks"] else {"index": 0, "hash": GENESIS_HASH}
             next_block_idx = int(last_mem.get("index", 0)) + 1
             previous_hash = str(last_mem.get("hash", GENESIS_HASH))
+            batch_hashes = list(dict.fromkeys([*system_state["blockchain"]["pending_hashes"], tx_hash]))
+
+        batch_payload_hash = make_batch_digest(batch_hashes)
+        tx_count = len(batch_hashes)
 
         record_id = make_record_id(data.device_id, now_iso)
-        merkle_root = make_merkle_root(data.device_id, tx_hash, loss_val)
+        merkle_root = make_merkle_root(data.device_id, batch_payload_hash, loss_val)
         proposal_msg = make_proposal_message(
-            record_id, data.device_id, tx_hash, is_anomaly, loss_val, threshold_val, now_iso
+            record_id, data.device_id, batch_payload_hash, is_anomaly, loss_val, threshold_val, now_iso
         )
         mfr_signature = sign_message(ORG1_PRIV_KEY, proposal_msg)
 
@@ -1078,7 +1103,7 @@ async def _execute_telemetry_pipeline(data: SensorData, anchor_ledger: bool = Tr
                     fabric_client.endorse_and_commit,
                     record_id,
                     data.device_id,
-                    tx_hash,
+                    batch_payload_hash,
                     is_anomaly,
                     loss_val,
                     threshold_val,
@@ -1110,7 +1135,7 @@ async def _execute_telemetry_pipeline(data: SensorData, anchor_ledger: bool = Tr
 
         if ledger_mode != "consortium_2org":
             block_hash = compute_block_hash(
-                next_block_idx, previous_hash, merkle_root, tx_hash, now_iso, mfr_signature, ""
+                next_block_idx, previous_hash, merkle_root, batch_payload_hash, now_iso, mfr_signature, ""
             )
 
         block_record = {
@@ -1119,7 +1144,8 @@ async def _execute_telemetry_pipeline(data: SensorData, anchor_ledger: bool = Tr
             "hash": block_hash,
             "prev_hash": previous_hash,
             "merkle_root": merkle_root,
-            "payload_hash": tx_hash,
+            "payload_hash": batch_payload_hash,
+            "batch_hashes": batch_hashes,
             "record_id": record_id,
             "device_id": data.device_id,
             "machine_name": data.machine_name or data.device_id,
@@ -1136,17 +1162,23 @@ async def _execute_telemetry_pipeline(data: SensorData, anchor_ledger: bool = Tr
             "timestamp": now_iso,
             "status": block_status,
             "validator": validator_name,
-            "transactions": 1,
-            "tx_count": 1,
+            "transactions": tx_count,
+            "tx_count": tx_count,
             **org2_extra,
         }
         system_state["blockchain"]["all_blocks"].append(block_record)
         system_state["blockchain"]["recent_blocks"].insert(0, block_record)
         system_state["blockchain"]["recent_blocks"] = system_state["blockchain"]["recent_blocks"][:20]
+        system_state["blockchain"]["pending_hashes"].clear()
 
         if mongo_db is not None:
             try:
                 await mongo_db["blockchain_blocks"].insert_one(dict(block_record))
+                if pending_ids:
+                    await mongo_db["fraud_alerts"].update_many(
+                        {"_id": {"$in": pending_ids}},
+                        {"$set": {"anchored": True, "anchored_block": next_block_idx}},
+                    )
             except Exception as exc:
                 print(f"MongoDB block insert notice: {exc}")
 
@@ -1158,7 +1190,7 @@ async def _execute_telemetry_pipeline(data: SensorData, anchor_ledger: bool = Tr
         system_state["ai"]["anomalies_found"] += 1
         if anchor_ledger:
             system_state["blockchain"]["total_blocks"] += 1
-            system_state["blockchain"]["transactions"] += 1
+            system_state["blockchain"]["transactions"] += tx_count
 
     c_stats = await get_canonical_stats(system_state)
     system_state["dashboard"].update({
@@ -1401,6 +1433,7 @@ async def reset_telemetry_data():
         "transactions": 1,
         "recent_blocks": [],
         "all_blocks": [make_genesis_block()],
+        "pending_hashes": [],
     })
     system_state["history"].clear()
     await _setup_system_state()
