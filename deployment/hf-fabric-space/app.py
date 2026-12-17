@@ -29,6 +29,7 @@ BLOCK_COLS = (
 )
 _db_lock = threading.Lock()
 _db_ready = False
+_cached_summary: Optional[Tuple[int, str]] = None
 
 
 def _canonical_json(payload: Dict[str, Any]) -> str:
@@ -122,6 +123,12 @@ def _db_cursor(commit: bool = False):
 
 def init_db():
     global _db_ready
+    now_iso = datetime.now(timezone.utc).isoformat()
+    p = _ph()
+    genesis_vals = (
+        0, "0", GENESIS_MERKLE, GENESIS_HASH, GENESIS_HASH, GENESIS_HASH, "Fleet-Genesis",
+        0, 0.0, 0.0, "OrdererMSP", "", "", "", MNT_PUB_HEX, now_iso, now_iso,
+    )
     with _db_cursor(commit=True) as cur:
         cur.execute("""
             CREATE TABLE IF NOT EXISTS ledger_blocks (
@@ -144,20 +151,13 @@ def init_db():
             cur.execute("CREATE OR REPLACE RULE prevent_block_update AS ON UPDATE TO ledger_blocks DO INSTEAD NOTHING")
             cur.execute("CREATE OR REPLACE RULE prevent_block_delete AS ON DELETE TO ledger_blocks DO INSTEAD NOTHING")
 
-    now_iso = datetime.now(timezone.utc).isoformat()
-    p = _ph()
-    genesis_vals = (
-        0, "0", GENESIS_MERKLE, GENESIS_HASH, GENESIS_HASH, GENESIS_HASH, "Fleet-Genesis",
-        0, 0.0, 0.0, "OrdererMSP", "", "", "", MNT_PUB_HEX, now_iso, now_iso,
-    )
-    try:
-        with _db_cursor(commit=True) as cur:
-            cur.execute("SELECT 1 FROM ledger_blocks WHERE block_index = 0")
-            if cur.fetchone() is None:
+        cur.execute("SELECT 1 FROM ledger_blocks WHERE block_index = 0")
+        if cur.fetchone() is None:
+            try:
                 cur.execute(f"INSERT INTO ledger_blocks ({BLOCK_COLS}) VALUES ({', '.join([p] * 17)})", genesis_vals)
-    except Exception as exc:
-        if "duplicate key" not in str(exc).lower() and "unique constraint" not in str(exc).lower():
-            raise
+            except Exception as exc:
+                if "duplicate key" not in str(exc).lower() and "unique constraint" not in str(exc).lower():
+                    raise
     _db_ready = True
 
 
@@ -186,13 +186,16 @@ def fetch_blocks(limit: int = 20, ascending: bool = False) -> List[Dict[str, Any
 
 
 def fetch_summary() -> Tuple[int, str]:
+    global _cached_summary
     _ensure_db()
     with _db_cursor() as cur:
         cur.execute("SELECT COUNT(*), COALESCE(MAX(block_index), 0) FROM ledger_blocks")
         cnt, max_idx = cur.fetchone()
         cur.execute(f"SELECT block_hash FROM ledger_blocks WHERE block_index = {_ph()}", (max_idx,))
         row = cur.fetchone()
-        return int(cnt), (row[0] if row else GENESIS_HASH)
+        summary = (int(cnt), (row[0] if row else GENESIS_HASH))
+        _cached_summary = summary
+        return summary
 
 
 app = FastAPI(title="DePIN-Guard MaintenanceMSP Consortium Validator", version="2.0.0")
@@ -222,12 +225,24 @@ def root_overview():
 
 
 @app.get("/health")
-def health_check():
-    total, latest_hash = fetch_summary()
+def health_check(live: bool = False):
+    if live:
+        total, latest_hash = fetch_summary()
+        db_queried = True
+        stats_source = "database"
+    elif _cached_summary is not None:
+        total, latest_hash = _cached_summary
+        db_queried = False
+        stats_source = "memory_cache"
+    else:
+        total, latest_hash = None, None
+        db_queried = False
+        stats_source = "skipped_lightweight"
     return {
         "status": "healthy", "org_msp": "MaintenanceMSP", "channel": "mychannel",
         "storage_backend": _storage_backend(), "key_mode": MNT_KEY_MODE,
         "mnt_public_key": MNT_PUB_HEX, "total_blocks": total, "latest_hash": latest_hash,
+        "db_queried": db_queried, "stats_source": stats_source,
         "timestamp": datetime.now(timezone.utc).isoformat(),
     }
 
@@ -252,6 +267,7 @@ def network_status():
 
 @app.post("/api/endorse-and-commit")
 def endorse_and_commit(req: EndorseRequest):
+    global _cached_summary
     if not req.device_id.strip() or not req.payload_hash.strip() or not req.timestamp.strip():
         raise HTTPException(status_code=422, detail="device_id, payload_hash, and timestamp are required")
     pinned_mfr = os.getenv("MANUFACTURER_PUBLIC_KEY", "").strip().lower()
@@ -291,6 +307,7 @@ def endorse_and_commit(req: EndorseRequest):
             f"INSERT INTO world_state (record_id, device_id, is_anomaly, anomaly_score, data_hash, block_index, committed_at) VALUES ({', '.join([p] * 7)})",
             (record_id, req.device_id, int(req.is_anomaly), float(req.anomaly_score), req.payload_hash, next_idx, committed_at),
         )
+    _cached_summary = (next_idx + 1, block_hash)
 
     return {
         "status": "COMMITTED", "index": next_idx, "hash": block_hash, "prev_hash": prev_hash,
