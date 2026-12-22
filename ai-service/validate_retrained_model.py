@@ -112,11 +112,12 @@ def validate():
     val_preds = (combined_val_errors > threshold).astype(int)
 
     acc = float(accuracy_score(y_val, val_preds))
+    maj_acc = float(max((y_val == 0).mean(), (y_val == 1).mean()))
     prec, rec, f1, _ = precision_recall_fscore_support(y_val, val_preds, average="binary", zero_division=0)
     tn, fp, fn, tp = confusion_matrix(y_val, val_preds).ravel()
     print("\n1. LSTM Autoencoder (Held-Out 20% Split):")
     print(f"   Sequences: {len(y_val)} | TP={tp}, FP={fp}, TN={tn}, FN={fn}")
-    print(f"   Accuracy:  {acc * 100:.2f}% | Precision: {prec * 100:.2f}% | Recall: {rec * 100:.2f}% | F1: {f1 * 100:.2f}%")
+    print(f"   Accuracy:  {acc * 100:.2f}% (Majority baseline: {maj_acc * 100:.2f}%) | Precision: {prec * 100:.2f}% | Recall: {rec * 100:.2f}% | F1: {f1 * 100:.2f}%")
 
     # 2. Controlled 200-sample synthetic fault injection check
     normal_df = fused_df[fused_df["is_anomaly"] == 0]
@@ -153,9 +154,25 @@ def validate():
     s_fn = 50 - s_tp
     s_prec = s_tp / max(1, s_tp + s_fp)
     s_rec = s_tp / 50.0
-    print("\n2. LSTM Autoencoder (200-Sample Synthetic Fault Check):")
+    print("\n2. LSTM Autoencoder (200-Sample Synthetic Fault Check, raw MSE):")
     print(f"   Samples: 200 (150 normal + 50 injected) | TP={s_tp}, FP={s_fp}, TN={s_tn}, FN={s_fn}")
     print(f"   Accuracy: {(s_tp + s_tn) / 200.0 * 100:.2f}% | Precision: {s_prec * 100:.2f}% | Recall: {s_rec * 100:.2f}%")
+
+    # Also evaluate with serving penalty formula (bound_dev * threshold * 2.0)
+    n_last = X_n[:, -1, :].numpy()
+    a_last = X_a[:, -1, :].numpy()
+    n_dev = np.max(np.maximum(0.0, np.maximum(-n_last, n_last - 1.0)), axis=1)
+    a_dev = np.max(np.maximum(0.0, np.maximum(-a_last, a_last - 1.0)), axis=1)
+    pen_n = err_n + (n_dev * threshold * 2.0)
+    pen_a = err_a + (a_dev * threshold * 2.0)
+    p_fp = int((pen_n > threshold).sum())
+    p_tn = 150 - p_fp
+    p_tp = int((pen_a > threshold).sum())
+    p_fn = 50 - p_tp
+    p_prec = p_tp / max(1, p_tp + p_fp)
+    p_rec = p_tp / 50.0
+    print("   Serving Formula (+ bound_dev * threshold * 2.0):")
+    print(f"   TP={p_tp}, FP={p_fp}, TN={p_tn}, FN={p_fn} | Acc: {(p_tp + p_tn) / 200.0 * 100:.2f}% | Prec: {p_prec * 100:.2f}% | Rec: {p_rec * 100:.2f}%")
 
     # 3. DeviceGCN held-out snapshot evaluation
     scaled_all = scale_matrix(fused_df[FEATURE_COLS].values)
