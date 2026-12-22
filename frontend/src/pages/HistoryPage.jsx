@@ -12,11 +12,13 @@ const HistoryPage = () => {
   const [filterStatus, setFilterStatus] = useState('all');
   const [currentPage, setCurrentPage] = useState(1);
   const [selectedItem, setSelectedItem] = useState(null);
+  const [serverOffset, setServerOffset] = useState(0);
+  const serverPageSize = 200;
   const itemsPerPage = 12;
 
-  const fetchHistory = useCallback(async () => {
+  const fetchHistory = useCallback(async (offset = serverOffset) => {
     try {
-      const res = await authenticatedFetch('/api/history/all');
+      const res = await authenticatedFetch(`/api/history/all?limit=${serverPageSize}&offset=${offset}`);
       if (res?.ok) {
         const data = await res.json();
         if (data && Array.isArray(data.history)) {
@@ -33,15 +35,15 @@ const HistoryPage = () => {
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [serverOffset]);
 
   useEffect(() => {
-    fetchHistory();
+    fetchHistory(serverOffset);
     const intervalMs = getRefreshIntervalMs(6000);
-    if (!intervalMs) return undefined;
-    const interval = setInterval(fetchHistory, intervalMs);
+    if (!intervalMs || serverOffset > 0) return undefined;
+    const interval = setInterval(() => fetchHistory(0), intervalMs);
     return () => clearInterval(interval);
-  }, [fetchHistory]);
+  }, [fetchHistory, serverOffset]);
 
   const getStatusClass = (status) => {
     const s = status?.toLowerCase();
@@ -92,8 +94,8 @@ const HistoryPage = () => {
             <h1 className="page-title">Network Audit &amp; Telemetry Logs</h1>
             <p className="page-subtitle">Cryptographic ledger and sensor telemetry history verified across consortium nodes (MongoDB)</p>
           </div>
-          <button className="export-button" onClick={handleExportCSV}>
-            Export Audit CSV
+          <button className="export-button" onClick={handleExportCSV} title="Exports only the currently loaded batch of records">
+            Export Loaded CSV ({filteredData.length})
           </button>
         </div>
 
@@ -218,6 +220,25 @@ const HistoryPage = () => {
           totalInDb={totals.scans ?? filteredData.length}
           onPageChange={setCurrentPage}
         />
+        {(totals.scans ?? 0) > serverPageSize && (
+          <div style={{ display: 'flex', justifyContent: 'center', gap: '10px', marginTop: '10px', fontSize: '0.8rem', color: '#94a3b8', alignItems: 'center' }}>
+            <button
+              className="details-link"
+              disabled={serverOffset === 0}
+              onClick={() => { setServerOffset(o => Math.max(0, o - serverPageSize)); setCurrentPage(1); }}
+            >
+              Newer {serverPageSize}
+            </button>
+            <span>Window: {serverOffset + 1}–{serverOffset + historyData.length} of {totals.scans}</span>
+            <button
+              className="details-link"
+              disabled={serverOffset + serverPageSize >= (totals.scans ?? 0)}
+              onClick={() => { setServerOffset(o => o + serverPageSize); setCurrentPage(1); }}
+            >
+              Older {serverPageSize}
+            </button>
+          </div>
+        )}
 
         {/* View Details Popup */}
         {selectedItem && (
