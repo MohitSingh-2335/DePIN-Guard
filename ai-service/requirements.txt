@@ -1,11 +1,8 @@
-# Install torch with CUDA (GPU) support for RTX 4050
---extra-index-url https://download.pytorch.org/whl/cu121
-torch==2.2.2+cu121
-
-# Core dependencies
-joblib
-flask==3.0.0
+# Offline training and evaluation dependencies (not needed in 512MB serving container)
+--index-url https://download.pytorch.org/whl/cpu
+--extra-index-url https://pypi.org/simple
+torch>=2.2.0
+joblib>=1.3.0
 numpy>=1.26.0
 pandas>=2.1.4
 scikit-learn>=1.3.2
-torch-geometric
