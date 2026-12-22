@@ -10,7 +10,6 @@ from dotenv import load_dotenv
 # Load central environment configuration from root .env
 ROOT_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 load_dotenv(os.path.join(ROOT_DIR, ".env"))
-load_dotenv()
 
 BACKEND_URL = os.getenv("BACKEND_URL", "http://localhost:8000").rstrip("/") + "/api/process_data"
 API_KEY = os.getenv("DEPIN_API_KEY", "")
