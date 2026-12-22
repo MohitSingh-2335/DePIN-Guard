@@ -5,8 +5,19 @@ import os
 
 
 def _sign(payload: dict) -> str:
+    import json
     secret = os.environ["DEPIN_API_KEY"].encode("utf-8")
-    msg = f"{payload['device_id']}|{payload['temperature']}|{payload['vibration']}|{payload['power_usage']}|{payload['timestamp']}"
+    msg = json.dumps({
+        "v": 1,
+        "device_id": str(payload["device_id"]),
+        "temperature": float(payload["temperature"]),
+        "vibration": float(payload["vibration"]),
+        "power_usage": float(payload["power_usage"]),
+        "pressure": float(payload.get("pressure", 0.0)),
+        "current_avg": float(payload.get("current_avg", 0.12)),
+        "voltage_avg": float(payload.get("voltage_avg", 217.5)),
+        "timestamp": str(payload["timestamp"]),
+    }, sort_keys=True, separators=(",", ":"))
     return hmac.new(secret, msg.encode("utf-8"), hashlib.sha256).hexdigest()
 
 
@@ -220,4 +231,79 @@ def test_login_rate_limit_enforced(client):
     finally:
         if hasattr(backend_main.limiter, "reset"):
             backend_main.limiter.reset()
+
+
+def test_hmac_rejects_mutation_of_every_telemetry_field(client):
+    headers = {"X-API-Key": os.environ["DEPIN_API_KEY"]}
+    now_iso = datetime.now(timezone.utc).isoformat()
+    base = {
+        "device_id": "Device-000",
+        "temperature": 22.5,
+        "vibration": 0.25,
+        "power_usage": 2.5,
+        "pressure": 110.0,
+        "current_avg": 0.12,
+        "voltage_avg": 217.5,
+        "timestamp": now_iso,
+    }
+    sig = _sign(base)
+    mutations = [
+        ("device_id", "Device-001"),
+        ("temperature", 23.5),
+        ("vibration", 0.55),
+        ("power_usage", 3.5),
+        ("pressure", 190.0),
+        ("current_avg", 4.5),
+        ("voltage_avg", 230.0),
+        ("timestamp", (datetime.now(timezone.utc) - timedelta(seconds=5)).isoformat()),
+    ]
+    for field, new_val in mutations:
+        tampered = dict(base, **{field: new_val}, signature=sig)
+        resp = client.post("/api/process_data", json=tampered, headers=headers)
+        assert resp.status_code == 403, f"Mutating {field} was not rejected (got {resp.status_code})"
+
+
+def test_internal_telemetry_pipeline_rejects_unsigned_payload():
+    import asyncio
+    import pytest
+    from fastapi import HTTPException
+    import main as backend_main
+
+    unsigned = backend_main.SensorData(
+        device_id="Device-000",
+        temperature=22.5,
+        vibration=0.25,
+        power_usage=2.5,
+        pressure=110.0,
+        timestamp=datetime.now(timezone.utc).isoformat(),
+        signature="",
+    )
+    with pytest.raises(HTTPException) as exc_info:
+        asyncio.run(backend_main._execute_telemetry_pipeline(unsigned))
+    assert exc_info.value.status_code == 403
+
+
+def test_websocket_requires_valid_access_token(client):
+    import pytest
+    from starlette.websockets import WebSocketDisconnect
+
+    email = "ws.auth@example.com"
+    password = "TestPassword123"
+    client.post("/api/signup", json={"email": email, "password": password, "full_name": "WS Auth"})
+    r_login = client.post("/api/login", json={"email": email, "password": password})
+    assert r_login.status_code == 200
+    access_tok = r_login.json()["access_token"]
+    refresh_tok = r_login.json()["refresh_token"]
+
+    with pytest.raises(WebSocketDisconnect):
+        with client.websocket_connect("/ws/live"):
+            pass
+
+    with pytest.raises(WebSocketDisconnect):
+        with client.websocket_connect(f"/ws/live?token={refresh_tok}"):
+            pass
+
+    with client.websocket_connect(f"/ws/live?token={access_tok}") as ws:
+        assert ws is not None
+
 
