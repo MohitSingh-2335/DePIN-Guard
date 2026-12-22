@@ -87,14 +87,14 @@ async def execute_attack_test(request: Request, payload: AttackTestRequest):
     # 2. Ingestion Flood & Replay Defense Test (Real SlowAPI Rate Limiter + Timestamp Check)
     if target in ("flood", "all"):
         t0 = time.perf_counter()
-        from main import HAS_SLOWAPI, limiter, SensorData, _verify_sensor_payload, _sensor_signature
+        from main import limiter, SensorData, _verify_sensor_payload, _sensor_signature
         from datetime import timedelta
 
         flood_blocked = False
         replay_blocked = False
         probe_detail_parts = []
 
-        if HAS_SLOWAPI and hasattr(limiter, "limiter"):
+        if hasattr(limiter, "limiter"):
             try:
                 from limits import parse
                 rate_item = parse("60/minute")
