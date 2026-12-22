@@ -5,9 +5,11 @@ from typing import Optional
 import jwt
 import bcrypt
 from dotenv import load_dotenv
-from fastapi import APIRouter, HTTPException, Depends
+from fastapi import APIRouter, HTTPException, Depends, Request
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 from pydantic import BaseModel
+from slowapi import Limiter
+from slowapi.util import get_remote_address
 
 ROOT_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 load_dotenv(os.path.join(ROOT_DIR, ".env"))
@@ -20,6 +22,7 @@ except ImportError:
 
 router = APIRouter(tags=["Authentication"])
 bearer_scheme = HTTPBearer(auto_error=True)
+limiter = Limiter(key_func=get_remote_address)
 
 SECRET_KEY = os.getenv("JWT_SECRET_KEY")
 if not SECRET_KEY:
@@ -84,19 +87,47 @@ def create_refresh_token(email: str) -> str:
     return jwt.encode(payload, SECRET_KEY, algorithm="HS256")
 
 
-def verify_jwt_token(token: str) -> str:
+def verify_access_token_payload(token: str) -> dict:
     try:
-        payload = jwt.decode(token, SECRET_KEY, algorithms=["HS256"])
-        return payload.get("sub")
+        payload = jwt.decode(
+            token,
+            SECRET_KEY,
+            algorithms=["HS256"],
+            options={"require": ["exp", "sub", "type"]},
+        )
     except jwt.ExpiredSignatureError:
         raise HTTPException(status_code=401, detail="Token expired")
     except jwt.InvalidTokenError:
         raise HTTPException(status_code=401, detail="Invalid token")
 
+    if payload.get("type") != "access" or not payload.get("sub"):
+        raise HTTPException(status_code=401, detail="Access token required")
+    return payload
+
+
+def verify_jwt_token(token: str) -> str:
+    return verify_access_token_payload(token)["sub"]
+
+
+async def get_user_record(email: str) -> Optional[dict]:
+    email_clean = email.lower().strip()
+    mongo_db = db_module.db
+    if mongo_db is not None:
+        return await mongo_db["users"].find_one({"email": email_clean})
+    return fallback_users.get(email_clean)
+
+
+async def get_user_role(email: str) -> str:
+    db_user = await get_user_record(email)
+    if not db_user:
+        return ""
+    return str(db_user.get("role", "user")).strip().lower()
+
 
 @router.post("/signup")
 @router.post("/register")
-async def signup(user: UserSignup):
+@limiter.limit("10/minute")
+async def signup(request: Request, user: UserSignup):
     if "@" not in user.email:
         raise HTTPException(status_code=400, detail="Invalid email format")
     if len(user.password) < 8:
@@ -118,6 +149,7 @@ async def signup(user: UserSignup):
             "full_name": full_name,
             "phone": user.phone,
             "bio": "",
+            "role": "user",
             "created_at": datetime.now(timezone.utc).isoformat(),
             "last_login": None,
             "settings": {}
@@ -133,6 +165,7 @@ async def signup(user: UserSignup):
             "full_name": full_name,
             "phone": user.phone,
             "bio": "",
+            "role": "user",
             "created_at": datetime.now(timezone.utc).isoformat(),
             "last_login": None,
             "settings": {}
@@ -147,7 +180,8 @@ async def signup(user: UserSignup):
 
 
 @router.post("/login")
-async def login(user: UserLogin):
+@limiter.limit("10/minute")
+async def login(request: Request, user: UserLogin):
     email_clean = user.email.lower().strip()
 
     mongo_db = db_module.db
@@ -180,7 +214,8 @@ async def login(user: UserLogin):
         "token_type": "bearer",
         "expires_in": ACCESS_TOKEN_EXPIRE_MINUTES * 60,
         "user_email": email_clean,
-        "full_name": db_user.get("full_name") or email_clean
+        "full_name": db_user.get("full_name") or email_clean,
+        "role": db_user.get("role", "user"),
     }
 
 
@@ -205,6 +240,7 @@ async def get_profile(credentials: HTTPAuthorizationCredentials = Depends(bearer
             "bio": db_user.get("bio", ""),
             "created_at": db_user.get("created_at"),
             "last_login": db_user.get("last_login"),
+            "role": db_user.get("role", "user"),
             "settings": db_user.get("settings", {})
         }
     }
@@ -271,7 +307,8 @@ class ChangePassword(BaseModel):
 
 @router.post("/change-password")
 @router.post("/api/change-password")
-async def change_password(data: ChangePassword, credentials: HTTPAuthorizationCredentials = Depends(bearer_scheme)):
+@limiter.limit("10/minute")
+async def change_password(request: Request, data: ChangePassword, credentials: HTTPAuthorizationCredentials = Depends(bearer_scheme)):
     email = verify_jwt_token(credentials.credentials)
     if len(data.new_password) < 8:
         raise HTTPException(status_code=400, detail="New password must be at least 8 characters")
