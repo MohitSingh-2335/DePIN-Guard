@@ -29,7 +29,7 @@ flowchart LR
     DB --> UI["React 18 + Vite Dashboard (Vercel)\nWebSocket /ws/live?token=... · /api/blockchain/verify"]
 ```
 
-- **Datasets:** `data/sensor_data.csv` (10 sensors, `2026-09-01` to `2026-09-06`) positionally joined with `data/plc_industrial_control_dataset (1).csv` (no timestamp column). Details and caveats in [`docs/data-card.md`](docs/data-card.md).
+- **Datasets:** `data/sensor_data.csv` (10 sensors, `2026-09-01` to `2026-09-06`) positionally joined with `data/plc_industrial_control_dataset.csv` (no timestamp column). Details and caveats in [`docs/data-card.md`](docs/data-card.md).
 - **Security Controls:** Access-only JWTs (`type="access"`), `admin` role checks on `/api/data/reset` and `/api/data/export`, canonical full-payload HMAC-SHA256 across all 6 channels on every ingestion path (including internal feeder), authenticated WebSocket handshake, fail-closed Ed25519/API-key checks outside `APP_ENV=dev`, and explicit CORS allowlist (no wildcard `*.vercel.app`).
 - **Role & Ownership:** 4-person college capstone team (Team Lead & AI Layer: LSTM Autoencoder, DeviceGCN, dataset pipeline), then maintained solo (API security hardening, unified stats, 2-service signed audit log, tests, and React honesty fixes). *Teammates built reference Go chaincode (Priyanshu Sahu), initial React views (Vineet Singh), and initial auth routes (Prateek).*
 
@@ -45,8 +45,8 @@ flowchart LR
 | Benchmark / Check | Scope & Split | Result | Source / Command |
 |---|---|---|---:|
 | **6-Ch LSTM Autoencoder** | Held-out 20% split (`3,426` sequences; threshold `0.163046`) | `78.72%` Acc (vs `78.55%` majority) · `51.16%` Prec · `17.96%` Rec · `26.59%` F1 | [`ai-service/metrics.json`](ai-service/metrics.json) |
-| **6-Ch LSTM (Fault Injection)** | `200` samples (`150` normal + `50` synthetic spikes; raw & serving formula) | `94.00%` Acc · `83.93%` Prec · `94.00%` Rec (`TP=47, FP=9`) | [`ai-service/validate_retrained_model.py`](ai-service/validate_retrained_model.py) |
-| **DeviceGCN (33 Nodes, Offline)** | Held-out 20% snapshots (`3,465` nodes; `146` params) | `89.61%` Acc · `86.29%` Prec · `61.13%` Rec · `71.56%` F1 | [`ai-service/validate_retrained_model.py`](ai-service/validate_retrained_model.py) |
+| **6-Ch LSTM (Fault Injection)** | `200` samples (`150` normal + `50` synthetic spikes; raw & serving formula) | `94.00%` Acc · `83.93%` Prec · `94.00%` Rec (`TP=47, FP=9`) | [`ai-service/evaluate_models.py`](ai-service/evaluate_models.py) |
+| **DeviceGCN (33 Nodes, Offline)** | Held-out 20% snapshots (`3,465` nodes; `146` params) | `89.61%` Acc · `86.29%` Prec · `61.13%` Rec · `71.56%` F1 | [`ai-service/evaluate_models.py`](ai-service/evaluate_models.py) |
 | **Automated Test Suite** | AI parity/fail-loud, RBAC, HMAC, WS auth, CORS, 2-service ledger & tamper checks | `34 passed` (`2` Starlette warnings) | [`tests/`](tests/) (`pytest tests/ -v`) |
 | **Frontend Lint & Build** | ESLint baseline rules + Vite production bundle | Exit `0` (`770` modules) | `cd frontend && npm run lint && npm run build` |
 
@@ -64,7 +64,7 @@ pytest tests/ -v                     # 34 offline unit, security, and audit-log 
 
 # Optional: offline training / model validation (adds pandas, scikit-learn, joblib)
 pip install -r ai-service/requirements.txt
-python ai-service/validate_retrained_model.py
+python ai-service/evaluate_models.py
 
 cd backend && uvicorn main:app --host 0.0.0.0 --port 8000
 # In a second terminal:
@@ -82,7 +82,7 @@ DePIN-Guard/
 ├── backend/                         # FastAPI service, Ed25519 ledger, AI engine, routes
 ├── blockchain/                      # Reference Hyperledger Fabric v2.5 Go chaincode (not deployed)
 ├── data/                            # Dual industrial CSV datasets
-├── deployment/hf-fabric-space/      # Org 2 peer service (Vercel FastAPI + Neon PostgreSQL)
+├── deployment/org2-audit-peer/      # Org 2 peer service (Vercel FastAPI + Neon PostgreSQL)
 ├── docs/                            # Data card, AI report, incident notes & UI screenshots
 ├── frontend/                        # React 18 + Vite dashboard (Vercel)
 ├── iot/data_ingestor.py             # Standalone HMAC-signed telemetry streamer
@@ -93,7 +93,7 @@ DePIN-Guard/
 
 ## 4. Known Limitations & License
 
-- **Dataset & Model Limits:** `plc_industrial_control_dataset (1).csv` has no timestamp column and is aligned by row position. A single shared MSE threshold (`0.163046`) keeps gradual-drift recall at `17.96%` (`+0.17%` accuracy over majority baseline); synthetic spike recall (`94.00%`) is not field accuracy.
+- **Dataset & Model Limits:** `plc_industrial_control_dataset.csv` has no timestamp column and is aligned by row position. A single shared MSE threshold (`0.163046`) keeps gradual-drift recall at `17.96%` (`+0.17%` accuracy over majority baseline); synthetic spike recall (`94.00%`) is not field accuracy.
 - **Audit Log vs Hyperledger Fabric:** The live free-tier stack runs a two-service Ed25519 + SHA-256 append-only audit log (`ManufacturerMSP` Render/MongoDB Atlas + `MaintenanceMSP` Vercel/Neon PostgreSQL), not full multi-container Hyperledger Fabric orderers.
 
 Licensed under the [MIT License](LICENSE). Contact: `2335mohitsingh@gmail.com` · [GitHub](https://github.com/MohitSingh-2335) · [LinkedIn](https://www.linkedin.com/in/mohit-singh-172548253/)
