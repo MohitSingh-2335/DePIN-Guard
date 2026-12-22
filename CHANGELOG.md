@@ -4,6 +4,20 @@ Notable milestones and fixes for `DePIN-Guard`. Small formatting and chore edits
 
 ---
 
+## [1.4.0] - 2026-12-22
+
+### Security
+- Enforced `admin` role on `/api/data/reset` and `/api/data/export`, restricted JWT auth to `type="access"` tokens across HTTP and `/ws/live`, added `10/min` auth rate limits, and removed bare ancestor `load_dotenv()` lookups (`backend/routes/auth.py`, `backend/routes/stream.py`, `iot/data_ingestor.py`).
+- Required explicit Ed25519/API keys outside `APP_ENV=dev` (`backend/ledger.py`, `backend/main.py`, `deployment/hf-fabric-space/app.py`), tightened CORS to explicit origins (dropping wildcard `*.vercel.app`/`*.onrender.com`), and enforced canonical full-payload HMAC-SHA256 verification on both API and internal feeder paths.
+- Replaced Org 2 PostgreSQL no-op `RULE` statements with `BEFORE UPDATE OR DELETE` triggers blocking mutations, added unique MongoDB index on `blockchain_blocks.index` with duplicate-key handling, and verified payload digests (`merkle_root`) on both peers.
+
+### Fixed
+- Failed loudly in `backend/ai_engine.py` on missing/invalid model, scaler, or threshold files, exported `scaler_params.json` from `ai-service/train.py`, aligned serving out-of-bounds penalty formula to `train.py` (`bound_dev * threshold * 2.0`), and added majority-baseline (`78.55%`) comparison to `ai-service/validate_retrained_model.py`.
+- Removed fake sensor fallbacks, hardcoded uptime/STRIDE/Fabric claims, broken `/terms` link, dead pagination code, and unconnected settings toggles across React pages; added `offset` window pagination to `/api/history` and enabled baseline ESLint rules (`frontend/eslint.config.js`).
+- Added `COPY iot/ ./iot/` in `backend/Dockerfile`, cleaned unused dependencies (`pandas` from `iot/requirements.txt`, `torch-geometric`/`flask`/CUDA pin from `ai-service/requirements.txt`), switched HTTP audit logging to stdout `logging`, removed deprecated Pydantic v1 `Config` blocks, deleted unused Hugging Face sync workflow, and added [`docs/data-card.md`](docs/data-card.md) plus corrected model param counts in [`docs/reports/ai_evaluation.md`](docs/reports/ai_evaluation.md).
+
+---
+
 ## [1.3.0] - 2026-12-17
 
 ### Changed
