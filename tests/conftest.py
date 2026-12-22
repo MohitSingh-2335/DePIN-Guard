@@ -17,6 +17,8 @@ os.environ["JWT_SECRET_KEY"] = "test-jwt-secret-key-0123456789abcdef"
 os.environ["AUTONOMOUS_FEEDER"] = "false"
 os.environ["MONGODB_URI"] = "mongodb://127.0.0.1:29999/depin_test_offline"
 os.environ["FABRIC_GATEWAY_URL"] = ""
+os.environ["CORS_ALLOWED_ORIGINS"] = ""
+os.environ["CORS_ALLOWED_ORIGIN_REGEX"] = ""
 
 
 @pytest.fixture(scope="module")
