@@ -11,7 +11,7 @@ env/
 depin_env
 data/*
 !data/sensor_data.csv
-!data/plc_industrial_control_dataset (1).csv
+!data/plc_industrial_control_dataset.csv
 !data/requirements.txt
 Final_Report/
 
