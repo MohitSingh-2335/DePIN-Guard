@@ -328,7 +328,7 @@ async def _setup_system_state():
 # Consortium Ledger Integration (Org 1 ManufacturerMSP + Org 2 MaintenanceMSP)
 # ---------------------------------------------------------------------------
 try:
-    from fabric_manager import fabric_client
+    from org2_peer_client import fabric_client
     BLOCKCHAIN_ACTIVE = True
     print(f"Consortium Ledger active | Org1 ManufacturerMSP pub={ORG1_PUB_HEX[:16]}... ({ORG1_KEY_MODE})")
 except ImportError as e:
