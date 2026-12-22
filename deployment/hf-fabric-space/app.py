@@ -151,8 +151,19 @@ def init_db():
             )
         """)
         if _use_postgres():
-            cur.execute("CREATE OR REPLACE RULE prevent_block_update AS ON UPDATE TO ledger_blocks DO INSTEAD NOTHING")
-            cur.execute("CREATE OR REPLACE RULE prevent_block_delete AS ON DELETE TO ledger_blocks DO INSTEAD NOTHING")
+            # Enforce append-only rows with real triggers; /api/reset uses TRUNCATE with API key auth.
+            cur.execute("""
+                CREATE OR REPLACE FUNCTION prevent_ledger_mutation()
+                RETURNS trigger AS $$
+                BEGIN
+                    RAISE EXCEPTION 'ledger_blocks is append-only; % is blocked', TG_OP;
+                END;
+                $$ LANGUAGE plpgsql;
+            """)
+            cur.execute("DROP TRIGGER IF EXISTS trg_prevent_ledger_update ON ledger_blocks")
+            cur.execute("DROP TRIGGER IF EXISTS trg_prevent_ledger_delete ON ledger_blocks")
+            cur.execute("CREATE TRIGGER trg_prevent_ledger_update BEFORE UPDATE ON ledger_blocks FOR EACH ROW EXECUTE FUNCTION prevent_ledger_mutation()")
+            cur.execute("CREATE TRIGGER trg_prevent_ledger_delete BEFORE DELETE ON ledger_blocks FOR EACH ROW EXECUTE FUNCTION prevent_ledger_mutation()")
 
         cur.execute("SELECT 1 FROM ledger_blocks WHERE block_index = 0")
         if cur.fetchone() is None:
@@ -350,6 +361,13 @@ def verify_org2_ledger(limit: int = 2000):
             issues.append(f"Invalid ManufacturerMSP signature at block #{idx}")
         if not _verify_sig(MNT_PUB_HEX, make_endorse_message(proposal_msg, idx, blk["prev_hash"]), blk["mnt_signature"]):
             issues.append(f"Invalid MaintenanceMSP signature at block #{idx}")
+        expected_merkle = _sha256_json({
+            "device_id": blk["device_id"],
+            "payload_hash": blk["payload_hash"],
+            "anomaly_score": round(float(blk["anomaly_score"]), 6),
+        })
+        if blk["merkle_root"] != expected_merkle:
+            issues.append(f"Payload digest mismatch at block #{idx}")
         if blk["hash"] != compute_block_hash(idx, blk["prev_hash"], blk["merkle_root"], blk["payload_hash"], blk["timestamp"], blk["mfr_signature"], blk["mnt_signature"]):
             issues.append(f"Block hash mismatch at block #{idx}")
 
