@@ -19,7 +19,7 @@ def ensure_models_trained():
 
     if not all(os.path.exists(os.path.join(ai_dir, name)) for name in required):
         print("Model artifacts missing. Training LSTM Autoencoder on industrial dataset...")
-        subprocess.run([PYTHON_EXE, "train.py"], cwd=ai_dir, check=True)
+        subprocess.run([PYTHON_EXE, "train_lstm.py"], cwd=ai_dir, check=True)
         print("LSTM Autoencoder trained successfully.")
 
 
