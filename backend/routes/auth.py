@@ -13,7 +13,6 @@ from slowapi.util import get_remote_address
 
 ROOT_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 load_dotenv(os.path.join(ROOT_DIR, ".env"))
-load_dotenv()
 
 try:
     import database as db_module
