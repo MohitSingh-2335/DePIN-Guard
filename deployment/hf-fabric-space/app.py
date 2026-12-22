@@ -1,4 +1,5 @@
 import hashlib
+import hmac
 import json
 import os
 import sqlite3
@@ -47,9 +48,11 @@ def _load_org2_identity() -> Tuple[Ed25519PrivateKey, str, str]:
             raise ValueError("MAINTENANCE_PRIVATE_KEY must be 64 hex characters (32-byte seed)")
         priv = Ed25519PrivateKey.from_private_bytes(bytes.fromhex(raw_hex))
         source = "env_key"
-    else:
+    elif os.getenv("APP_ENV", "production").strip().lower() == "dev":
         priv = Ed25519PrivateKey.from_private_bytes(hashlib.sha256(b"depin-org2-dev:maintenance-msp").digest())
         source = "derived_dev_key"
+    else:
+        raise RuntimeError("MAINTENANCE_PRIVATE_KEY is required when APP_ENV is not 'dev'")
     return priv, priv.public_key().public_bytes(Encoding.Raw, PublicFormat.Raw).hex(), source
 
 
@@ -271,6 +274,8 @@ def endorse_and_commit(req: EndorseRequest):
     if not req.device_id.strip() or not req.payload_hash.strip() or not req.timestamp.strip():
         raise HTTPException(status_code=422, detail="device_id, payload_hash, and timestamp are required")
     pinned_mfr = os.getenv("MANUFACTURER_PUBLIC_KEY", "").strip().lower()
+    if not pinned_mfr and os.getenv("APP_ENV", "production").strip().lower() != "dev":
+        raise HTTPException(status_code=503, detail="MANUFACTURER_PUBLIC_KEY is not configured")
     if pinned_mfr and req.mfr_public_key.strip().lower() != pinned_mfr:
         raise HTTPException(status_code=403, detail="Unauthorized ManufacturerMSP public key")
 
@@ -354,7 +359,9 @@ def verify_org2_ledger(limit: int = 2000):
 @app.post("/api/reset")
 def reset_org2_ledger(x_api_key: Optional[str] = Header(default=None)):
     expected_key = os.getenv("DEPIN_API_KEY", "").strip()
-    if expected_key and x_api_key != expected_key:
+    if not expected_key:
+        raise HTTPException(status_code=503, detail="DEPIN_API_KEY is not configured")
+    if not x_api_key or not hmac.compare_digest(x_api_key, expected_key):
         raise HTTPException(status_code=403, detail="Valid X-API-Key required to reset Org 2 ledger")
     _ensure_db()
     with _db_cursor(commit=True) as cur:
