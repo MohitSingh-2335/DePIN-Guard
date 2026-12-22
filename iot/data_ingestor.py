@@ -104,7 +104,7 @@ def format_status(device_id: str, temp: float, vib: float, power: float, pressur
 
 def load_industrial_datasets(start_ts_offset: int = 275, max_timestamps: int = 1200):
     path_sensors = find_data_file("sensor_data.csv")
-    path_plc = find_data_file("plc_industrial_control_dataset (1).csv")
+    path_plc = find_data_file("plc_industrial_control_dataset.csv")
 
     timestamps = {}
     seen_ts_order = []
