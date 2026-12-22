@@ -1,6 +1,7 @@
 import csv
 import hashlib
 import hmac
+import json
 import os
 import time
 from datetime import datetime, timezone
@@ -51,7 +52,17 @@ def find_data_file(filename: str) -> str:
 
 
 def sign_payload(payload: dict) -> str:
-    message = f"{payload['device_id']}|{payload['temperature']}|{payload['vibration']}|{payload['power_usage']}|{payload['timestamp']}"
+    message = json.dumps({
+        "v": 1,
+        "device_id": str(payload["device_id"]),
+        "temperature": float(payload["temperature"]),
+        "vibration": float(payload["vibration"]),
+        "power_usage": float(payload["power_usage"]),
+        "pressure": float(payload.get("pressure", 0.0)),
+        "current_avg": float(payload.get("current_avg", 0.12)),
+        "voltage_avg": float(payload.get("voltage_avg", 217.5)),
+        "timestamp": str(payload["timestamp"]),
+    }, sort_keys=True, separators=(",", ":"))
     return hmac.new(
         API_KEY.encode("utf-8"),
         message.encode("utf-8"),
