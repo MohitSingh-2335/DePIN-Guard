@@ -938,17 +938,25 @@ def _transform_history_docs(raw_history: list) -> list:
 
 
 @app.get("/api/history", dependencies=[Depends(verify_api_key)])
-async def get_history(limit: int = 100):
-    """Get recent sensor readings from MongoDB with canonical totals."""
+async def get_history(limit: int = 100, offset: int = 0):
+    """Get sensor readings from MongoDB with server-side pagination and canonical totals."""
     import database as db_mod
     mongo_db = db_mod.db
     mongodb_client = db_mod.mongodb_client
     c_stats = await get_canonical_stats(system_state)
+    capped_limit = max(1, min(limit, 250))
+    safe_offset = max(0, offset)
 
     if mongo_db is not None and mongodb_client is not None:
         try:
-            capped_limit = max(1, min(limit, 250))
-            raw_history = await mongo_db["sensor_data"].find({}).sort("timestamp", -1).limit(capped_limit).to_list(length=capped_limit)
+            raw_history = (
+                await mongo_db["sensor_data"]
+                .find({})
+                .sort("timestamp", -1)
+                .skip(safe_offset)
+                .limit(capped_limit)
+                .to_list(length=capped_limit)
+            )
             history = _transform_history_docs(raw_history)
             return {
                 "history": history,
@@ -956,25 +964,31 @@ async def get_history(limit: int = 100):
                 "total_anomalies": c_stats["anomalies"],
                 "total_normal": c_stats["normal_scans"],
                 "count": len(history),
+                "offset": safe_offset,
+                "limit": capped_limit,
                 "source": "mongodb",
             }
         except Exception as e:
             print(f"[History] Error: {e}")
 
+    rev_mem = list(reversed(system_state["history"]))
+    sliced = rev_mem[safe_offset : safe_offset + capped_limit]
     return {
-        "history": list(reversed(system_state["history"][-limit:])),
+        "history": sliced,
         "total_scans": c_stats["total_scans"],
         "total_anomalies": c_stats["anomalies"],
         "total_normal": c_stats["normal_scans"],
-        "count": len(system_state["history"]),
+        "count": len(sliced),
+        "offset": safe_offset,
+        "limit": capped_limit,
         "source": "in_memory",
     }
 
 
 @app.get("/api/history/all", dependencies=[Depends(verify_api_key)])
-async def get_all_history(limit: int = 200):
-    """Get sensor readings for History table and charts with canonical MongoDB totals."""
-    return await get_history(limit=limit)
+async def get_all_history(limit: int = 200, offset: int = 0):
+    """Get paginated sensor readings for History table with canonical MongoDB totals."""
+    return await get_history(limit=limit, offset=offset)
 
 
 async def _execute_telemetry_pipeline(data: SensorData, anchor_ledger: bool = True) -> dict:
