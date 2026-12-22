@@ -307,3 +307,17 @@ def test_websocket_requires_valid_access_token(client):
         assert ws is not None
 
 
+def test_cors_blocks_arbitrary_vercel_and_render_origins(client):
+    for bad_origin in ("https://evil.vercel.app", "https://attacker.onrender.com"):
+        resp = client.get("/api/health", headers={"Origin": bad_origin})
+        assert resp.status_code == 200
+        assert resp.headers.get("access-control-allow-origin") != bad_origin
+
+    ok = client.get(
+        "/api/health",
+        headers={"Origin": "https://frontend-zeta-seven-1vermysdae.vercel.app"},
+    )
+    assert ok.status_code == 200
+    assert ok.headers.get("access-control-allow-origin") == "https://frontend-zeta-seven-1vermysdae.vercel.app"
+
+
