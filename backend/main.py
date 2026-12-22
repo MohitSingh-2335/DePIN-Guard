@@ -547,7 +547,17 @@ class SensorData(BaseModel):
 
 def _sensor_signature(data: SensorData) -> str:
     secret = (API_KEY or "").encode("utf-8")
-    message = f"{data.device_id}|{data.temperature}|{data.vibration}|{data.power_usage}|{data.timestamp}"
+    message = json.dumps({
+        "v": 1,
+        "device_id": str(data.device_id),
+        "temperature": float(data.temperature),
+        "vibration": float(data.vibration),
+        "power_usage": float(data.power_usage),
+        "pressure": float(data.pressure),
+        "current_avg": float(data.current_avg),
+        "voltage_avg": float(data.voltage_avg),
+        "timestamp": str(data.timestamp),
+    }, sort_keys=True, separators=(",", ":"))
     return hmac.new(secret, message.encode("utf-8"), hashlib.sha256).hexdigest()
 
 
@@ -968,6 +978,9 @@ async def get_all_history(limit: int = 200):
 
 
 async def _execute_telemetry_pipeline(data: SensorData, anchor_ledger: bool = True) -> dict:
+    # 0. Enforce full-payload HMAC signature and freshness on every ingestion path
+    _verify_sensor_payload(data)
+
     # 1. Real 6-channel PyTorch LSTM Autoencoder inference
     ai_result = anomaly_detector.predict(
         device_id=data.device_id,
@@ -1368,6 +1381,7 @@ async def autonomous_feeder_loop():
                     recommendations=meta.get("recommendations", ["Continue standard operation"]),
                     signature="",
                 )
+                sensor_obj.signature = _sensor_signature(sensor_obj)
                 now_mono = _time.monotonic()
                 should_anchor = (_last_ledger_anchor_ts == 0.0) or ((now_mono - _last_ledger_anchor_ts) >= anchor_cooldown)
                 result = await _execute_telemetry_pipeline(sensor_obj, anchor_ledger=should_anchor)
