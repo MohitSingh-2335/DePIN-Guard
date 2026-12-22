@@ -61,3 +61,68 @@ def test_backend_gnn_scheduler_function_runs_cleanly():
     if backend_main.GNN_ACTIVE:
         assert backend_main.system_state["ai"]["gnn_last_run"] is not None
         assert 0 <= backend_main.system_state["ai"]["gnn_flagged_nodes"] <= 33
+
+
+def test_detector_fails_loudly_when_artifacts_missing(tmp_path):
+    import pytest
+
+    with pytest.raises(FileNotFoundError):
+        AnomalyDetector(
+            model_path=str(tmp_path / "missing.pth"),
+            scaler_path=str(tmp_path / "missing.save"),
+            threshold_path=str(tmp_path / "missing.txt"),
+        )
+
+
+def test_scaler_json_matches_sklearn_scaler():
+    import json
+    import os
+    import numpy as np
+    import pytest
+
+    joblib = pytest.importorskip("joblib")
+    pytest.importorskip("sklearn")
+
+    ai_dir = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "ai-service"))
+    scaler = joblib.load(os.path.join(ai_dir, "scaler.save"))
+    with open(os.path.join(ai_dir, "scaler_params.json"), "r", encoding="utf-8") as f:
+        sp = json.load(f)
+
+    samples = np.array([
+        [20.91, 0.11, 0.0, 0.0, 214.15, 19.47],
+        [22.5, 1.0, 2.5, 5.0, 217.5, 100.0],
+        [24.9, 2.94, 4.85, 12.718, 219.36, 180.65],
+        [30.0, 5.0, 8.0, 18.0, 230.0, 220.0],
+    ], dtype=np.float32)
+    expected = scaler.transform(samples)
+    actual = samples * np.array(sp["scale"], dtype=np.float32) + np.array(sp["min"], dtype=np.float32)
+    assert np.allclose(actual, expected, atol=1e-5)
+
+
+def test_detector_scoring_matches_train_penalty_formula():
+    import numpy as np
+
+    detector = AnomalyDetector()
+    # Out-of-bounds reading where MSE vs threshold*2.0*bound_dev differs from bound_dev*1.0
+    res = detector.predict(
+        device_id="Parity-Device",
+        temperature=26.9,  # ~0.5 above 24.9 max on range 3.99
+        vibration=0.5,
+        power_usage=2.5,
+        pressure=100.0,
+        current_avg=0.12,
+        voltage_avg=217.5,
+    )
+    raw = np.array([26.9, 0.5, 2.5, 0.12, 217.5, 100.0], dtype=np.float32)
+    scaled = raw * detector.scale + detector.min_val
+    bound_dev = float(np.max(np.maximum(0.0, np.maximum(-scaled, scaled - 1.0))))
+    buf = list(detector.buffers["Parity-Device"])
+    while len(buf) < 30:
+        buf.insert(0, buf[0])
+    tensor_seq = torch.tensor(np.array(buf), dtype=torch.float32).unsqueeze(0)
+    with torch.inference_mode():
+        recon = detector.model(tensor_seq)
+        step_mse = torch.mean((tensor_seq[:, -1, :] - recon[:, -1, :]) ** 2).item()
+    expected_train_loss = round(step_mse + (bound_dev * detector.threshold * 2.0), 6)
+    assert abs(res["loss"] - expected_train_loss) < 1e-5
+

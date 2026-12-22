@@ -16,7 +16,7 @@ def _load_hf_org2_module(sqlite_path: str = ""):
     if sqlite_path:
         os.environ["ORG2_SQLITE_PATH"] = sqlite_path
     root_dir = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
-    hf_path = os.path.join(root_dir, "deployment", "hf-fabric-space", "app.py")
+    hf_path = os.path.join(root_dir, "deployment", "org2-audit-peer", "app.py")
     spec = importlib.util.spec_from_file_location("hf_org2_app_test", hf_path)
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
@@ -239,8 +239,7 @@ def test_org2_node_endorsement_duplicate_guard_and_sqlite_tamper_detection(tmp_p
 
 
 def test_backend_consortium_pipeline_and_cross_peer_verify(client, tmp_path, monkeypatch):
-    import hmac
-    import fabric_manager
+    import org2_peer_client as fabric_manager
 
     db_file = str(tmp_path / "org2_e2e.db")
     monkeypatch.setenv("ORG2_DATABASE_URL", "")
@@ -289,9 +288,7 @@ def test_backend_consortium_pipeline_and_cross_peer_verify(client, tmp_path, mon
             "pressure": 240.0,
             "timestamp": now_iso,
         }
-        secret = os.environ["DEPIN_API_KEY"].encode("utf-8")
-        msg = f"{payload['device_id']}|{payload['temperature']}|{payload['vibration']}|{payload['power_usage']}|{payload['timestamp']}"
-        payload["signature"] = hmac.new(secret, msg.encode("utf-8"), hashlib.sha256).hexdigest()
+        payload["signature"] = backend_main._sensor_signature(backend_main.SensorData(**payload))
 
         api_headers = {"X-API-Key": os.environ["DEPIN_API_KEY"]}
         r_proc = client.post("/api/process_data", json=payload, headers=api_headers)
@@ -325,6 +322,7 @@ def test_backend_consortium_pipeline_and_cross_peer_verify(client, tmp_path, mon
             timestamp=datetime.now(timezone.utc).isoformat(),
             signature="",
         )
+        cooldown_sensor.signature = backend_main._sensor_signature(cooldown_sensor)
         cd_res = asyncio.run(backend_main._execute_telemetry_pipeline(cooldown_sensor, anchor_ledger=False))
         assert cd_res["anomaly"] is True
         assert cd_res["ledger_anchored"] is False
@@ -347,6 +345,7 @@ def test_backend_consortium_pipeline_and_cross_peer_verify(client, tmp_path, mon
             timestamp=datetime.now(timezone.utc).isoformat(),
             signature="",
         )
+        batch_sensor.signature = backend_main._sensor_signature(batch_sensor)
         batch_res = asyncio.run(backend_main._execute_telemetry_pipeline(batch_sensor, anchor_ledger=True))
         assert batch_res["ledger_anchored"] is True
         assert backend_main.system_state["blockchain"]["pending_hashes"] == []
@@ -419,3 +418,90 @@ def test_viewer_activity_ignores_health_pings(client):
         assert stream_mod.is_viewer_active(300.0) is True
     finally:
         stream_mod.last_viewer_activity = orig_ts
+
+
+def test_org1_and_org2_fail_closed_without_keys_outside_dev(tmp_path, monkeypatch):
+    import pytest
+
+    monkeypatch.setenv("APP_ENV", "production")
+    monkeypatch.delenv("MANUFACTURER_PRIVATE_KEY", raising=False)
+    with pytest.raises(RuntimeError, match="MANUFACTURER_PRIVATE_KEY"):
+        ledger.get_org1_identity("some-secret")
+
+    monkeypatch.delenv("MAINTENANCE_PRIVATE_KEY", raising=False)
+    with pytest.raises(RuntimeError, match="MAINTENANCE_PRIVATE_KEY"):
+        _load_hf_org2_module(str(tmp_path / "org2_prod.db"))
+
+
+def test_org2_reset_and_endorse_fail_closed_when_env_missing(tmp_path, monkeypatch):
+    db_file = str(tmp_path / "org2_fail_closed.db")
+    monkeypatch.setenv("APP_ENV", "production")
+    monkeypatch.setenv("ORG2_DATABASE_URL", "")
+    monkeypatch.setenv("ORG2_SQLITE_PATH", db_file)
+    monkeypatch.setenv("DEPIN_API_KEY", "")
+    monkeypatch.delenv("MANUFACTURER_PUBLIC_KEY", raising=False)
+
+    from cryptography.hazmat.primitives.serialization import Encoding, NoEncryption, PrivateFormat
+
+    mnt_priv = Ed25519PrivateKey.generate()
+    mnt_hex = mnt_priv.private_bytes(Encoding.Raw, PrivateFormat.Raw, NoEncryption()).hex()
+    monkeypatch.setenv("MAINTENANCE_PRIVATE_KEY", mnt_hex)
+    hf_mod = _load_hf_org2_module(db_file)
+    hf_mod.SQLITE_FALLBACK_PATH = db_file
+    hf_mod.init_db()
+    hf_client = TestClient(hf_mod.app)
+
+    r_reset = hf_client.post("/api/reset")
+    assert r_reset.status_code == 503
+
+    r_endorse = hf_client.post(
+        "/api/endorse-and-commit",
+        json={
+            "device_id": "Device-001",
+            "payload_hash": "aa" * 32,
+            "timestamp": datetime.now(timezone.utc).isoformat(),
+            "mfr_signature": "00" * 64,
+            "mfr_public_key": "11" * 32,
+        },
+    )
+    assert r_endorse.status_code == 503
+
+
+def test_auth_and_ingestor_do_not_load_ancestor_dotenv(tmp_path):
+    import ast
+    from pathlib import Path
+
+    root_dir = Path(__file__).resolve().parent.parent
+    for rel in ("backend/routes/auth.py", "iot/data_ingestor.py"):
+        tree = ast.parse((root_dir / rel).read_text(encoding="utf-8"))
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "load_dotenv":
+                assert node.args or node.keywords, f"{rel}:{node.lineno} calls bare load_dotenv()"
+
+
+def test_verify_chain_rejects_mismatched_merkle_root():
+    blocks, mfr_pub, mnt_pub = _make_signed_chain(count=1)
+    bad = [dict(b) for b in blocks]
+    bad[1]["merkle_root"] = "ab" * 32
+    bad[1]["hash"] = ledger.compute_block_hash(
+        bad[1]["index"],
+        bad[1]["prev_hash"],
+        bad[1]["merkle_root"],
+        bad[1]["payload_hash"],
+        bad[1]["timestamp"],
+        bad[1]["mfr_signature"],
+        bad[1]["mnt_signature"],
+    )
+    res = ledger.verify_chain(bad, pinned_mfr_pub=mfr_pub, pinned_mnt_pub=mnt_pub)
+    assert res["verified"] is False
+    assert res["status"] == "TAMPERED"
+    assert any("digest" in issue.lower() or "merkle" in issue.lower() for issue in res["issues"])
+
+
+def test_fraud_alerts_stats_includes_total_blocks(client):
+    api_headers = {"X-API-Key": os.environ["DEPIN_API_KEY"]}
+    resp = client.get("/api/fraud-alerts", headers=api_headers)
+    assert resp.status_code == 200
+    assert "total_blocks" in resp.json()["stats"]
+
+

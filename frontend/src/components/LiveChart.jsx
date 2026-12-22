@@ -11,6 +11,7 @@ import {
   CartesianGrid,
 } from 'recharts';
 import { authenticatedFetch, formatUtcTimestamp } from '../utils/api';
+import { getStoredToken } from '../utils/sessionAuth';
 import './LiveChart.css';
 
 const MAX_POINTS = 20;
@@ -69,13 +70,14 @@ export default function LiveChart({ onConnect, onData, initialData = [] }) {
         const parsed = JSON.parse(cached);
         if (Array.isArray(parsed) && parsed.length > 0) return parsed;
       }
-    } catch {}
+    } catch {
+      return [];
+    }
     return [];
   });
   const [streamMode, setStreamMode] = useState('connecting');
   const [expanded, setExpanded] = useState(false);
   const [chartMetric, setChartMetric] = useState('temp');
-  const [packetCount, setPacketCount] = useState(0);
 
   const wsRef = useRef(null);
   const lastPacketTimeRef = useRef(0);
@@ -112,12 +114,12 @@ export default function LiveChart({ onConnect, onData, initialData = [] }) {
       id: rawItem.id || uniqueKey,
       device_id: devId,
       machine_name: rawItem.machine_name || devId,
-      temperature: Number(rawItem.temperature ?? rawItem.temp ?? rawItem.value ?? 22.5),
-      vibration: Number(rawItem.vibration ?? rawItem.vib ?? 0.25),
-      power_usage: Number(rawItem.power_usage ?? rawItem.pwr ?? 2.5),
-      pressure: Number(rawItem.pressure ?? 100.0),
-      current_avg: Number(rawItem.current_avg ?? 0.12),
-      voltage_avg: Number(rawItem.voltage_avg ?? 217.5),
+      temperature: rawItem.temperature != null ? Number(rawItem.temperature) : (rawItem.temp != null ? Number(rawItem.temp) : (rawItem.value != null ? Number(rawItem.value) : null)),
+      vibration: rawItem.vibration != null ? Number(rawItem.vibration) : (rawItem.vib != null ? Number(rawItem.vib) : null),
+      power_usage: rawItem.power_usage != null ? Number(rawItem.power_usage) : (rawItem.pwr != null ? Number(rawItem.pwr) : null),
+      pressure: rawItem.pressure != null ? Number(rawItem.pressure) : null,
+      current_avg: rawItem.current_avg != null ? Number(rawItem.current_avg) : null,
+      voltage_avg: rawItem.voltage_avg != null ? Number(rawItem.voltage_avg) : null,
       loss: rawItem.loss,
       threshold: rawItem.threshold ?? 0.163046,
       confidence: rawItem.confidence,
@@ -131,7 +133,6 @@ export default function LiveChart({ onConnect, onData, initialData = [] }) {
     };
 
     setData((prev) => [...prev.slice(-(MAX_POINTS - 1)), normalized]);
-    setPacketCount((c) => c + 1);
     onDataRef.current?.(normalized);
   }, []);
 
@@ -145,12 +146,12 @@ export default function LiveChart({ onConnect, onData, initialData = [] }) {
           id: r.id || `seed-${i}`,
           device_id: r.device || `Device-${String(i).padStart(3, '0')}`,
           machine_name: r.machine_name || r.device || 'Machine',
-          temperature: Number(r.temp ?? r.value ?? 22.5),
-          vibration: Number(r.vib ?? 0.25),
-          power_usage: Number(r.pwr ?? 2.5),
-          pressure: Number(r.pressure ?? 100.0),
-          current_avg: Number(r.current_avg ?? 0.12),
-          voltage_avg: Number(r.voltage_avg ?? 217.5),
+          temperature: r.temp != null ? Number(r.temp) : (r.value != null ? Number(r.value) : null),
+          vibration: r.vib != null ? Number(r.vib) : null,
+          power_usage: r.pwr != null ? Number(r.pwr) : null,
+          pressure: r.pressure != null ? Number(r.pressure) : null,
+          current_avg: r.current_avg != null ? Number(r.current_avg) : null,
+          voltage_avg: r.voltage_avg != null ? Number(r.voltage_avg) : null,
           loss: r.loss,
           threshold: r.threshold ?? 0.163046,
           confidence: r.confidence,
@@ -167,7 +168,9 @@ export default function LiveChart({ onConnect, onData, initialData = [] }) {
     if (data.length > 0) {
       try {
         localStorage.setItem('depin_recent_frames', JSON.stringify(data.slice(-MAX_POINTS)));
-      } catch {}
+      } catch {
+        // Ignore storage quota errors
+      }
     }
   }, [data]);
 
@@ -177,7 +180,10 @@ export default function LiveChart({ onConnect, onData, initialData = [] }) {
 
     const connectWs = () => {
       try {
-        const url = getWsUrl();
+        const token = getStoredToken();
+        if (!token) return;
+        const baseUrl = getWsUrl();
+        const url = `${baseUrl}?token=${encodeURIComponent(token)}`;
         const ws = new WebSocket(url);
 
         ws.onopen = () => {
@@ -248,13 +254,15 @@ export default function LiveChart({ onConnect, onData, initialData = [] }) {
   const visibleRows = expanded ? reversed : reversed.slice(0, PREVIEW_COUNT);
   const hiddenCount = reversed.length - PREVIEW_COUNT;
 
-  const currentMeanTemp = data.length > 0
-    ? (data.reduce((acc, d) => acc + (d.temperature || 0), 0) / data.length).toFixed(2)
-    : '22.50';
+  const validTemps = data.filter((d) => d.temperature != null);
+  const currentMeanTemp = validTemps.length > 0
+    ? (validTemps.reduce((acc, d) => acc + d.temperature, 0) / validTemps.length).toFixed(2)
+    : '—';
 
-  const currentPeakVib = data.length > 0
-    ? Math.max(...data.map((d) => d.vibration || 0)).toFixed(2)
-    : '0.25';
+  const validVibs = data.filter((d) => d.vibration != null);
+  const currentPeakVib = validVibs.length > 0
+    ? Math.max(...validVibs.map((d) => d.vibration)).toFixed(2)
+    : '—';
 
   return (
     <div className="live-scada-container">
@@ -480,8 +488,11 @@ export default function LiveChart({ onConnect, onData, initialData = [] }) {
                           </span>
                         </td>
                         <td className="provenance-cell">
-                          <span className="sha-pill" title="Cryptographically committed to MongoDB &amp; Hyperledger Fabric">
-                            SHA-256 Verified
+                          <span
+                            className="sha-pill"
+                            title={isAlert ? 'See Signed Audit-Log Explorer for block anchoring status' : 'Routine telemetry stored in MongoDB (only anomalies are written to signed audit blocks)'}
+                          >
+                            {isAlert ? 'Alert Logged' : 'Telemetry Logged'}
                           </span>
                         </td>
                       </tr>

@@ -101,7 +101,7 @@ async def create_indexes():
         await fraud_alerts_col.create_index("anchored")
 
         blocks_col = db["blockchain_blocks"]
-        await blocks_col.create_index([("index", -1)])
+        await blocks_col.create_index([("index", -1)], unique=True)
     except Exception as exc:
         print(f"Index creation notice: {exc}")
 
@@ -128,9 +128,6 @@ class SensorDataModel(BaseModel):
     hash: str = ""
     timestamp: datetime = Field(default_factory=utc_now)
 
-    class Config:
-        json_encoders = {datetime: lambda v: v.isoformat()}
-
 
 class AnomalyResultModel(BaseModel):
     device_id: str
@@ -156,9 +153,6 @@ class FraudAlertModel(BaseModel):
     sensor_doc_id: Optional[str] = None
     anomaly_data: Optional[dict] = None
     timestamp: datetime = Field(default_factory=utc_now)
-
-    class Config:
-        json_encoders = {datetime: lambda v: v.isoformat()}
 
 
 async def get_canonical_stats(fallback_state: Optional[dict] = None) -> dict:

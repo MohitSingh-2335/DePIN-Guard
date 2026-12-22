@@ -2,7 +2,7 @@
 
 - **Date:** 2026-12-17
 - **Status:** Code & Tests Verified Locally (Ready for Push & Live Check)
-- **Scope:** [backend/main.py](../../backend/main.py), [backend/ledger.py](../../backend/ledger.py), [backend/database.py](../../backend/database.py), [backend/fabric_manager.py](../../backend/fabric_manager.py), [backend/routes/stream.py](../../backend/routes/stream.py), [deployment/hf-fabric-space/app.py](../../deployment/hf-fabric-space/app.py), [frontend/src/pages/BlockchainPage.jsx](../../frontend/src/pages/BlockchainPage.jsx)
+- **Scope:** [backend/main.py](../../backend/main.py), [backend/ledger.py](../../backend/ledger.py), [backend/database.py](../../backend/database.py), [backend/org2_peer_client.py](../../backend/org2_peer_client.py), [backend/routes/stream.py](../../backend/routes/stream.py), [deployment/org2-audit-peer/app.py](../../deployment/org2-audit-peer/app.py), [frontend/src/pages/BlockchainPage.jsx](../../frontend/src/pages/BlockchainPage.jsx)
 
 ## Problem
 Neon triggered an 80% monthly compute usage alert (`100 CU-hours/month` Free Plan limit). Inspection showed `depin_ledger_org2` (DePIN-Guard Org 2) and `neondb` (Mudra) shared one Neon Free Plan project (`54 MB`, `67,808` committed transactions, and `33,722` blocks committed every 24–49 seconds since Dec 8), preventing Neon's 5-minute auto-suspend from firing.
@@ -10,7 +10,7 @@ Neon triggered an 80% monthly compute usage alert (`100 CU-hours/month` Free Pla
 ## Root Cause
 1. **Shared Project Budget:** DePIN-Guard Org 2 and Mudra shared a single `100 CU-hours/month` budget and auto-suspend timer.
 2. **24/7 Simulator Commits:** `autonomous_feeder_loop()` in [backend/main.py](../../backend/main.py) replayed `300` dataset rows (`76` anomalies = `25.3%`) every `5.0s` around the clock, committing to Neon every ~20–49 seconds (`~180 CU-hours/month` at `0.25 CU` even in an isolated project).
-3. **Database Queries on `/health`:** UptimeRobot 5-minute pings to Render `/health` called Org 2 `GET /health` ([deployment/hf-fabric-space/app.py](../../deployment/hf-fabric-space/app.py)), which ran two SQL queries on `ledger_blocks` every 5 minutes and reset Neon's auto-suspend timer even with no writes.
+3. **Database Queries on `/health`:** UptimeRobot 5-minute pings to Render `/health` called Org 2 `GET /health` ([deployment/org2-audit-peer/app.py](../../deployment/org2-audit-peer/app.py)), which ran two SQL queries on `ledger_blocks` every 5 minutes and reset Neon's auto-suspend timer even with no writes.
 
 ## Fix & Result (Before vs After)
 

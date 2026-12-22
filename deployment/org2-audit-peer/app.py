@@ -1,4 +1,5 @@
 import hashlib
+import hmac
 import json
 import os
 import sqlite3
@@ -47,9 +48,11 @@ def _load_org2_identity() -> Tuple[Ed25519PrivateKey, str, str]:
             raise ValueError("MAINTENANCE_PRIVATE_KEY must be 64 hex characters (32-byte seed)")
         priv = Ed25519PrivateKey.from_private_bytes(bytes.fromhex(raw_hex))
         source = "env_key"
-    else:
+    elif os.getenv("APP_ENV", "production").strip().lower() == "dev":
         priv = Ed25519PrivateKey.from_private_bytes(hashlib.sha256(b"depin-org2-dev:maintenance-msp").digest())
         source = "derived_dev_key"
+    else:
+        raise RuntimeError("MAINTENANCE_PRIVATE_KEY is required when APP_ENV is not 'dev'")
     return priv, priv.public_key().public_bytes(Encoding.Raw, PublicFormat.Raw).hex(), source
 
 
@@ -148,8 +151,22 @@ def init_db():
             )
         """)
         if _use_postgres():
-            cur.execute("CREATE OR REPLACE RULE prevent_block_update AS ON UPDATE TO ledger_blocks DO INSTEAD NOTHING")
-            cur.execute("CREATE OR REPLACE RULE prevent_block_delete AS ON DELETE TO ledger_blocks DO INSTEAD NOTHING")
+            # Drop legacy no-op rules so row triggers raise errors on UPDATE/DELETE.
+            # /api/reset still uses TRUNCATE behind API key auth.
+            cur.execute("DROP RULE IF EXISTS prevent_block_update ON ledger_blocks")
+            cur.execute("DROP RULE IF EXISTS prevent_block_delete ON ledger_blocks")
+            cur.execute("""
+                CREATE OR REPLACE FUNCTION prevent_ledger_mutation()
+                RETURNS trigger AS $$
+                BEGIN
+                    RAISE EXCEPTION 'ledger_blocks is append-only; % is blocked', TG_OP;
+                END;
+                $$ LANGUAGE plpgsql;
+            """)
+            cur.execute("DROP TRIGGER IF EXISTS trg_prevent_ledger_update ON ledger_blocks")
+            cur.execute("DROP TRIGGER IF EXISTS trg_prevent_ledger_delete ON ledger_blocks")
+            cur.execute("CREATE TRIGGER trg_prevent_ledger_update BEFORE UPDATE ON ledger_blocks FOR EACH ROW EXECUTE FUNCTION prevent_ledger_mutation()")
+            cur.execute("CREATE TRIGGER trg_prevent_ledger_delete BEFORE DELETE ON ledger_blocks FOR EACH ROW EXECUTE FUNCTION prevent_ledger_mutation()")
 
         cur.execute("SELECT 1 FROM ledger_blocks WHERE block_index = 0")
         if cur.fetchone() is None:
@@ -271,6 +288,8 @@ def endorse_and_commit(req: EndorseRequest):
     if not req.device_id.strip() or not req.payload_hash.strip() or not req.timestamp.strip():
         raise HTTPException(status_code=422, detail="device_id, payload_hash, and timestamp are required")
     pinned_mfr = os.getenv("MANUFACTURER_PUBLIC_KEY", "").strip().lower()
+    if not pinned_mfr and os.getenv("APP_ENV", "production").strip().lower() != "dev":
+        raise HTTPException(status_code=503, detail="MANUFACTURER_PUBLIC_KEY is not configured")
     if pinned_mfr and req.mfr_public_key.strip().lower() != pinned_mfr:
         raise HTTPException(status_code=403, detail="Unauthorized ManufacturerMSP public key")
 
@@ -345,6 +364,13 @@ def verify_org2_ledger(limit: int = 2000):
             issues.append(f"Invalid ManufacturerMSP signature at block #{idx}")
         if not _verify_sig(MNT_PUB_HEX, make_endorse_message(proposal_msg, idx, blk["prev_hash"]), blk["mnt_signature"]):
             issues.append(f"Invalid MaintenanceMSP signature at block #{idx}")
+        expected_merkle = _sha256_json({
+            "device_id": blk["device_id"],
+            "payload_hash": blk["payload_hash"],
+            "anomaly_score": round(float(blk["anomaly_score"]), 6),
+        })
+        if blk["merkle_root"] != expected_merkle:
+            issues.append(f"Payload digest mismatch at block #{idx}")
         if blk["hash"] != compute_block_hash(idx, blk["prev_hash"], blk["merkle_root"], blk["payload_hash"], blk["timestamp"], blk["mfr_signature"], blk["mnt_signature"]):
             issues.append(f"Block hash mismatch at block #{idx}")
 
@@ -354,7 +380,9 @@ def verify_org2_ledger(limit: int = 2000):
 @app.post("/api/reset")
 def reset_org2_ledger(x_api_key: Optional[str] = Header(default=None)):
     expected_key = os.getenv("DEPIN_API_KEY", "").strip()
-    if expected_key and x_api_key != expected_key:
+    if not expected_key:
+        raise HTTPException(status_code=503, detail="DEPIN_API_KEY is not configured")
+    if not x_api_key or not hmac.compare_digest(x_api_key, expected_key):
         raise HTTPException(status_code=403, detail="Valid X-API-Key required to reset Org 2 ledger")
     _ensure_db()
     with _db_cursor(commit=True) as cur:

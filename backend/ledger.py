@@ -19,14 +19,19 @@ def public_key_hex(priv_key: Ed25519PrivateKey) -> str:
     return priv_key.public_key().public_bytes(Encoding.Raw, PublicFormat.Raw).hex()
 
 
-def get_org1_identity(fallback_secret: str = "") -> Tuple[Ed25519PrivateKey, str, str]:
-    """Load ManufacturerMSP Ed25519 key from env or derive a deterministic dev key."""
+def get_org1_identity(fallback_secret: str = "", allow_dev_key: Optional[bool] = None) -> Tuple[Ed25519PrivateKey, str, str]:
+    """Load ManufacturerMSP Ed25519 key from env, allowing derived dev keys only when APP_ENV=dev."""
     env_hex = os.getenv("MANUFACTURER_PRIVATE_KEY", "").strip().lower()
     if env_hex:
         if len(env_hex) != 64:
             raise ValueError("Ed25519 private seed must be 64 hex characters (32 bytes)")
         priv = Ed25519PrivateKey.from_private_bytes(bytes.fromhex(env_hex))
         return priv, public_key_hex(priv), "env_key"
+
+    if allow_dev_key is None:
+        allow_dev_key = os.getenv("APP_ENV", "production").strip().lower() == "dev"
+    if not allow_dev_key:
+        raise RuntimeError("MANUFACTURER_PRIVATE_KEY is required when APP_ENV is not 'dev'")
 
     seed = hashlib.sha256(f"{fallback_secret or 'depin-dev'}:manufacturer-msp".encode("utf-8")).digest()
     priv = Ed25519PrivateKey.from_private_bytes(seed)
@@ -178,6 +183,11 @@ def verify_chain(
         if isinstance(batch_hashes, list) and batch_hashes:
             if make_batch_digest(batch_hashes) != payload_hash:
                 issues.append(f"Block #{idx} batch payload digest mismatch")
+        expected_merkle = make_merkle_root(
+            device_id, payload_hash, float(blk.get("anomaly_score", 0.0) or 0.0)
+        )
+        if merkle_root != expected_merkle:
+            issues.append(f"Block #{idx} payload digest (merkle_root) mismatch")
         record_id = blk.get("record_id") or make_record_id(device_id, ts)
         proposal_msg = make_proposal_message(
             record_id, device_id, payload_hash, bool(blk.get("is_anomaly", True)),

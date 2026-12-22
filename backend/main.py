@@ -12,8 +12,8 @@ import asyncio
 import hashlib
 import hmac
 import json
+import logging
 import math
-import tempfile
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from typing import Optional
@@ -28,32 +28,14 @@ from fastapi.security import APIKeyHeader, HTTPAuthorizationCredentials, HTTPBea
 from pydantic import BaseModel
 from dotenv import load_dotenv
 
-try:
-    from slowapi import Limiter, _rate_limit_exceeded_handler
-    from slowapi.util import get_remote_address
-    from slowapi.errors import RateLimitExceeded
-    limiter = Limiter(key_func=get_remote_address)
-    HAS_SLOWAPI = True
-except ImportError:
-    class DummyLimiter:
-        def limit(self, *args, **kwargs):
-            def decorator(func):
-                return func
-            return decorator
-    limiter = DummyLimiter()
-    _rate_limit_exceeded_handler = None
-    RateLimitExceeded = Exception
-    HAS_SLOWAPI = False
+import jwt
+from slowapi import _rate_limit_exceeded_handler
+from slowapi.errors import RateLimitExceeded
 
 try:
     from apscheduler.schedulers.background import BackgroundScheduler
 except ImportError:
     BackgroundScheduler = None
-
-try:
-    import jwt
-except ImportError:
-    jwt = None
 
 from database import (
     connect_to_mongo, close_mongo_connection, SensorDataModel, FraudAlertModel,
@@ -70,7 +52,12 @@ from routes.stream import (
 )
 from routes.fraud import router as fraud_router
 from routes.security import router as security_router
-from routes.auth import router as auth_router
+from routes.auth import (
+    get_user_role,
+    limiter,
+    router as auth_router,
+    verify_access_token_payload,
+)
 from ledger import (
     GENESIS_HASH,
     compute_block_hash,
@@ -96,14 +83,19 @@ API_KEY = os.getenv("DEPIN_API_KEY")
 SECRET_KEY = os.getenv("JWT_SECRET_KEY")
 SENSOR_PAYLOAD_MAX_AGE_SECONDS = int(os.getenv("SENSOR_PAYLOAD_MAX_AGE_SECONDS", "86400"))
 
+APP_ENV = os.getenv("APP_ENV", "production").strip().lower()
+IS_DEV = APP_ENV == "dev"
+
 if not SECRET_KEY:
     raise RuntimeError("JWT_SECRET_KEY is required in .env before starting")
 if not API_KEY:
     raise RuntimeError("DEPIN_API_KEY is required in root .env before starting")
+if os.getenv("FABRIC_GATEWAY_URL", "").strip() and not os.getenv("MAINTENANCE_PUBLIC_KEY", "").strip() and not IS_DEV:
+    raise RuntimeError("MAINTENANCE_PUBLIC_KEY is required when FABRIC_GATEWAY_URL is set outside APP_ENV=dev")
 
-ORG1_PRIV_KEY, ORG1_PUB_HEX, ORG1_KEY_MODE = get_org1_identity(SECRET_KEY)
+ORG1_PRIV_KEY, ORG1_PUB_HEX, ORG1_KEY_MODE = get_org1_identity(SECRET_KEY, allow_dev_key=IS_DEV)
 if ORG1_KEY_MODE != "env_key":
-    print("Notice: Using derived ManufacturerMSP Ed25519 key; set MANUFACTURER_PRIVATE_KEY in production.")
+    print("Notice: Using derived dev ManufacturerMSP Ed25519 key (APP_ENV=dev).")
 
 # Initialize in-memory AI engine
 from ai_engine import AnomalyDetector
@@ -336,7 +328,7 @@ async def _setup_system_state():
 # Consortium Ledger Integration (Org 1 ManufacturerMSP + Org 2 MaintenanceMSP)
 # ---------------------------------------------------------------------------
 try:
-    from fabric_manager import fabric_client
+    from org2_peer_client import fabric_client
     BLOCKCHAIN_ACTIVE = True
     print(f"Consortium Ledger active | Org1 ManufacturerMSP pub={ORG1_PUB_HEX[:16]}... ({ORG1_KEY_MODE})")
 except ImportError as e:
@@ -423,9 +415,8 @@ async def lifespan(app: FastAPI):
 # App & rate limiting
 # ---------------------------------------------------------------------------
 app = FastAPI(title="DePIN-Guard API", version="1.0.0", lifespan=lifespan)
-if HAS_SLOWAPI and _rate_limit_exceeded_handler is not None:
-    app.state.limiter = limiter
-    app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
+app.state.limiter = limiter
+app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
 app.include_router(stream_router)
 app.include_router(auth_router)
 app.include_router(auth_router, prefix="/api")
@@ -442,7 +433,7 @@ async def verify_auth_or_api_key(
     api_key: Optional[str] = Security(api_key_header),
     auth: Optional[HTTPAuthorizationCredentials] = Depends(bearer_scheme),
 ):
-    if api_key and API_KEY and api_key == API_KEY:
+    if api_key and API_KEY and hmac.compare_digest(api_key, API_KEY):
         return {"auth": "api_key"}
 
     token = None
@@ -453,19 +444,29 @@ async def verify_auth_or_api_key(
         if auth_header.startswith("Bearer "):
             token = auth_header.split(" ", 1)[1].strip()
 
-    if token and jwt and SECRET_KEY:
-        try:
-            payload = jwt.decode(token, SECRET_KEY, algorithms=["HS256"])
-            user = payload.get("sub")
-            if user:
-                return {"auth": "jwt", "user": user}
-        except Exception:
-            pass
+    if token:
+        payload = verify_access_token_payload(token)
+        return {"auth": "jwt", "user": payload["sub"]}
 
     raise HTTPException(
         status_code=status.HTTP_401_UNAUTHORIZED,
         detail="Valid API key or authorization token required",
     )
+
+
+async def require_admin_or_api_key(
+    identity: dict = Depends(verify_auth_or_api_key),
+):
+    if identity.get("auth") == "api_key":
+        return identity
+
+    role = await get_user_role(identity["user"])
+    if role != "admin":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Admin role required",
+        )
+    return {**identity, "role": role}
 
 
 verify_api_key = verify_auth_or_api_key
@@ -481,10 +482,10 @@ default_origins = [
     "http://localhost:5173",
     "http://127.0.0.1:3000",
     "http://127.0.0.1:5173",
+    "https://frontend-zeta-seven-1vermysdae.vercel.app",
 ]
 cors_env = os.getenv("CORS_ALLOWED_ORIGINS", "")
-cors_regex_default = r"^https?:\/\/(localhost|127\.0\.0\.1|.*\.vercel\.app|.*\.onrender\.com)(:\d+)?$"
-cors_regex_env = os.getenv("CORS_ALLOWED_ORIGIN_REGEX", cors_regex_default).strip()
+cors_regex_env = os.getenv("CORS_ALLOWED_ORIGIN_REGEX", "").strip() or None
 trusted_origins = (
     [o.strip() for o in cors_env.split(",") if o.strip()]
     or default_origins
@@ -499,7 +500,13 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-AUDIT_LOG_PATH = os.path.join(tempfile.gettempdir(), "depin_audit.log")
+http_logger = logging.getLogger("depin.http")
+if not http_logger.handlers:
+    _handler = logging.StreamHandler(sys.stdout)
+    _handler.setFormatter(logging.Formatter("%(message)s"))
+    http_logger.addHandler(_handler)
+    http_logger.setLevel(logging.INFO)
+    http_logger.propagate = False
 
 
 @app.middleware("http")
@@ -510,18 +517,14 @@ async def audit_logger(request: Request, call_next):
         mark_viewer_activity()
     record_request_health(response.status_code)
     duration = (_time.time() - start) * 1000
-    log_line = (
-        f"{datetime.now(timezone.utc).isoformat()}"
-        f"|{request.method}"
-        f"|{request.url.path}"
-        f"|{response.status_code}"
-        f"|{duration:.1f}ms\n"
+    http_logger.info(
+        "%s|%s|%s|%s|%.1fms",
+        datetime.now(timezone.utc).isoformat(),
+        request.method,
+        request.url.path,
+        response.status_code,
+        duration,
     )
-    try:
-        with open(AUDIT_LOG_PATH, "a", encoding="utf-8") as log_f:
-            log_f.write(log_line)
-    except Exception:
-        pass
     return response
 
 
@@ -546,7 +549,17 @@ class SensorData(BaseModel):
 
 def _sensor_signature(data: SensorData) -> str:
     secret = (API_KEY or "").encode("utf-8")
-    message = f"{data.device_id}|{data.temperature}|{data.vibration}|{data.power_usage}|{data.timestamp}"
+    message = json.dumps({
+        "v": 1,
+        "device_id": str(data.device_id),
+        "temperature": float(data.temperature),
+        "vibration": float(data.vibration),
+        "power_usage": float(data.power_usage),
+        "pressure": float(data.pressure),
+        "current_avg": float(data.current_avg),
+        "voltage_avg": float(data.voltage_avg),
+        "timestamp": str(data.timestamp),
+    }, sort_keys=True, separators=(",", ":"))
     return hmac.new(secret, message.encode("utf-8"), hashlib.sha256).hexdigest()
 
 
@@ -927,17 +940,25 @@ def _transform_history_docs(raw_history: list) -> list:
 
 
 @app.get("/api/history", dependencies=[Depends(verify_api_key)])
-async def get_history(limit: int = 100):
-    """Get recent sensor readings from MongoDB with canonical totals."""
+async def get_history(limit: int = 100, offset: int = 0):
+    """Get sensor readings from MongoDB with server-side pagination and canonical totals."""
     import database as db_mod
     mongo_db = db_mod.db
     mongodb_client = db_mod.mongodb_client
     c_stats = await get_canonical_stats(system_state)
+    capped_limit = max(1, min(limit, 250))
+    safe_offset = max(0, offset)
 
     if mongo_db is not None and mongodb_client is not None:
         try:
-            capped_limit = max(1, min(limit, 250))
-            raw_history = await mongo_db["sensor_data"].find({}).sort("timestamp", -1).limit(capped_limit).to_list(length=capped_limit)
+            raw_history = (
+                await mongo_db["sensor_data"]
+                .find({})
+                .sort("timestamp", -1)
+                .skip(safe_offset)
+                .limit(capped_limit)
+                .to_list(length=capped_limit)
+            )
             history = _transform_history_docs(raw_history)
             return {
                 "history": history,
@@ -945,28 +966,37 @@ async def get_history(limit: int = 100):
                 "total_anomalies": c_stats["anomalies"],
                 "total_normal": c_stats["normal_scans"],
                 "count": len(history),
+                "offset": safe_offset,
+                "limit": capped_limit,
                 "source": "mongodb",
             }
         except Exception as e:
             print(f"[History] Error: {e}")
 
+    rev_mem = list(reversed(system_state["history"]))
+    sliced = rev_mem[safe_offset : safe_offset + capped_limit]
     return {
-        "history": list(reversed(system_state["history"][-limit:])),
+        "history": sliced,
         "total_scans": c_stats["total_scans"],
         "total_anomalies": c_stats["anomalies"],
         "total_normal": c_stats["normal_scans"],
-        "count": len(system_state["history"]),
+        "count": len(sliced),
+        "offset": safe_offset,
+        "limit": capped_limit,
         "source": "in_memory",
     }
 
 
 @app.get("/api/history/all", dependencies=[Depends(verify_api_key)])
-async def get_all_history(limit: int = 200):
-    """Get sensor readings for History table and charts with canonical MongoDB totals."""
-    return await get_history(limit=limit)
+async def get_all_history(limit: int = 200, offset: int = 0):
+    """Get paginated sensor readings for History table with canonical MongoDB totals."""
+    return await get_history(limit=limit, offset=offset)
 
 
 async def _execute_telemetry_pipeline(data: SensorData, anchor_ledger: bool = True) -> dict:
+    # 0. Enforce full-payload HMAC signature and freshness on every ingestion path
+    _verify_sensor_payload(data)
+
     # 1. Real 6-channel PyTorch LSTM Autoencoder inference
     ai_result = anomaly_detector.predict(
         device_id=data.device_id,
@@ -1180,7 +1210,10 @@ async def _execute_telemetry_pipeline(data: SensorData, anchor_ledger: bool = Tr
                         {"$set": {"anchored": True, "anchored_block": next_block_idx}},
                     )
             except Exception as exc:
-                print(f"MongoDB block insert notice: {exc}")
+                if getattr(exc, "code", None) == 11000:
+                    print(f"MongoDB duplicate block index #{next_block_idx} rejected; resyncing from DB")
+                else:
+                    print(f"MongoDB block insert notice: {exc}")
 
     # 4. Update in-memory fallback counters and synchronize with canonical MongoDB counts
     system_state["dashboard"]["total_scans"] += 1
@@ -1367,6 +1400,7 @@ async def autonomous_feeder_loop():
                     recommendations=meta.get("recommendations", ["Continue standard operation"]),
                     signature="",
                 )
+                sensor_obj.signature = _sensor_signature(sensor_obj)
                 now_mono = _time.monotonic()
                 should_anchor = (_last_ledger_anchor_ts == 0.0) or ((now_mono - _last_ledger_anchor_ts) >= anchor_cooldown)
                 result = await _execute_telemetry_pipeline(sensor_obj, anchor_ledger=should_anchor)
@@ -1411,8 +1445,9 @@ async def process_data(request: Request, data: SensorData):
         raise HTTPException(status_code=500, detail=f"Error: {error_msg or 'Unknown error'}")
 
 
-@app.post("/api/data/reset", dependencies=[Depends(verify_api_key)])
-async def reset_telemetry_data():
+@app.post("/api/data/reset", dependencies=[Depends(require_admin_or_api_key)])
+@limiter.limit("10/minute")
+async def reset_telemetry_data(request: Request):
     """Reset sensor_data, fraud_alerts, and blockchain_blocks in MongoDB and re-seed genesis block."""
     global _last_ledger_anchor_ts
     _last_ledger_anchor_ts = 0.0
@@ -1450,13 +1485,9 @@ async def reset_telemetry_data():
 
 
 def verify_token(credentials: HTTPAuthorizationCredentials = Depends(bearer_scheme)):
-    if jwt is None:
-        return {"sub": "authenticated_user"}
-    try:
-        payload = jwt.decode(credentials.credentials, SECRET_KEY, algorithms=["HS256"])
-        return payload
-    except Exception:
-        raise HTTPException(status_code=401, detail="Invalid or expired token")
+    if not credentials or not credentials.credentials:
+        raise HTTPException(status_code=401, detail="Access token required")
+    return verify_access_token_payload(credentials.credentials)
 
 
 @app.post("/submit-data")
@@ -1504,8 +1535,9 @@ async def get_storage_status():
         return {"status": "ERROR", "message": str(e), "error": True}
 
 
-@app.get("/api/data/export", dependencies=[Depends(verify_api_key)])
-async def export_data():
+@app.get("/api/data/export", dependencies=[Depends(require_admin_or_api_key)])
+@limiter.limit("10/minute")
+async def export_data(request: Request):
     try:
         export_data_dict = await export_all_data()
         return {

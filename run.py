@@ -14,13 +14,12 @@ PYTHON_EXE = sys.executable
 
 
 def ensure_models_trained():
-    model_path = os.path.join(ROOT_DIR, "ai-service", "lstm_autoencoder.pth")
-    scaler_path = os.path.join(ROOT_DIR, "ai-service", "scaler.save")
-    metrics_path = os.path.join(ROOT_DIR, "ai-service", "metrics.json")
+    ai_dir = os.path.join(ROOT_DIR, "ai-service")
+    required = ("lstm_autoencoder.pth", "scaler.save", "scaler_params.json", "threshold.txt", "metrics.json")
 
-    if not (os.path.exists(model_path) and os.path.exists(scaler_path) and os.path.exists(metrics_path)):
+    if not all(os.path.exists(os.path.join(ai_dir, name)) for name in required):
         print("Model artifacts missing. Training LSTM Autoencoder on industrial dataset...")
-        subprocess.run([PYTHON_EXE, "train.py"], cwd=os.path.join(ROOT_DIR, "ai-service"), check=True)
+        subprocess.run([PYTHON_EXE, "train_lstm.py"], cwd=ai_dir, check=True)
         print("LSTM Autoencoder trained successfully.")
 
 

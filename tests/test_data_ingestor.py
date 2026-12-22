@@ -16,11 +16,21 @@ def test_ingestor_signature_matches_backend_verifier():
         "temperature": 23.1,
         "vibration": 0.4,
         "power_usage": 2.9,
+        "pressure": 115.2,
+        "current_avg": 0.14,
+        "voltage_avg": 218.0,
         "timestamp": "2026-12-04T00:00:00+00:00",
     }
     sig = sign_payload(sample)
     sensor_obj = backend_main.SensorData(**sample, signature=sig)
     assert sig == backend_main._sensor_signature(sensor_obj)
+
+    mutated = dict(sample, pressure=999.0)
+    assert sign_payload(mutated) != sig
+    mutated_curr = dict(sample, current_avg=9.9)
+    assert sign_payload(mutated_curr) != sig
+    mutated_volt = dict(sample, voltage_avg=250.0)
+    assert sign_payload(mutated_volt) != sig
 
 
 def test_fleet_devices_and_status_formatter():

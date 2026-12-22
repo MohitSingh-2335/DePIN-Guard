@@ -86,9 +86,11 @@ export default function FraudReport() {
     return true;
   });
 
-  // Use canonical MongoDB counts so Fraud Alerts matches Dashboard, AI Analysis, and History 100%
+  // Use canonical MongoDB counts so Fraud Alerts matches Dashboard, AI Analysis, and History
   const totalAlertsCount = summaryStats?.total_alerts ?? alerts.length;
   const criticalCount = summaryStats?.critical_alerts ?? alerts.filter(a => getConfidenceRatio(a.confidence) > 0.8).length;
+  const pendingCount = summaryStats?.pending_alerts;
+  const totalBlocksCount = summaryStats?.total_blocks;
   const totalPages = Math.max(1, Math.ceil(filtered.length / itemsPerPage));
   const safePage = Math.min(currentPage, totalPages);
   const pagedAlerts = filtered.slice((safePage - 1) * itemsPerPage, safePage * itemsPerPage);
@@ -128,12 +130,16 @@ export default function FraudReport() {
             <div className="fraud-stat-lbl">Critical / High Severity</div>
           </div>
           <div className="fraud-stat-card">
-            <div className="fraud-stat-num" style={{ color: '#38bdf8' }}>{Number(totalAlertsCount).toLocaleString()}</div>
-            <div className="fraud-stat-lbl">Ledger Anchored (100%)</div>
+            <div className="fraud-stat-num" style={{ color: '#38bdf8' }}>
+              {pendingCount != null ? Number(pendingCount).toLocaleString() : '—'}
+            </div>
+            <div className="fraud-stat-lbl">Pending Alerts</div>
           </div>
           <div className="fraud-stat-card">
-            <div className="fraud-stat-num" style={{ color: '#10b981' }}>{summaryStats?.total_blocks || totalAlertsCount}</div>
-            <div className="fraud-stat-lbl">Consortium Blocks</div>
+            <div className="fraud-stat-num" style={{ color: '#10b981' }}>
+              {totalBlocksCount != null ? Number(totalBlocksCount).toLocaleString() : '—'}
+            </div>
+            <div className="fraud-stat-lbl">Audit Log Blocks</div>
           </div>
         </div>
 
@@ -186,7 +192,7 @@ export default function FraudReport() {
                     <tr>
                       <th>Detection Type &amp; Rationale</th>
                       <th>Target Asset</th>
-                      <th>Dynamic Confidence</th>
+                      <th>Severity Score</th>
                       <th>Time Detected</th>
                       <th>Severity</th>
                       <th>Actions</th>
@@ -294,7 +300,7 @@ export default function FraudReport() {
                       </span>
                     </div>
                     <div className="fraud-detail-item">
-                      <span className="fraud-detail-label">Confidence</span>
+                      <span className="fraud-detail-label">Severity Score</span>
                       <span className="fraud-detail-value" style={{ color: getConfidenceColor(selectedAlert.confidence) }}>
                         {(getConfidenceRatio(selectedAlert.confidence) * 100).toFixed(1)}%
                       </span>
@@ -311,8 +317,8 @@ export default function FraudReport() {
                     </div>
                     <div className="fraud-detail-item">
                       <span className="fraud-detail-label">Status</span>
-                      <span className="fraud-detail-value" style={{ color: '#10b981' }}>
-                        Ledger Committed (SHA-256)
+                      <span className="fraud-detail-value" style={{ color: selectedAlert.resolved ? '#10b981' : '#f59e0b' }}>
+                        {selectedAlert.resolved ? 'Resolved' : 'Open'}
                       </span>
                     </div>
                   </div>
@@ -322,8 +328,8 @@ export default function FraudReport() {
                   <div className="fraud-modal-section">
                     <div className="fraud-modal-section-title">Diagnostic Telemetry &amp; Sensor Rationale</div>
                     <p style={{ color: '#cbd5e1', lineHeight: 1.5 }}>{selectedAlert.message}</p>
-                    <div style={{ marginTop: '8px', padding: '8px 10px', background: 'rgba(15,23,42,0.6)', borderRadius: '6px', fontSize: '0.74rem', color: '#38bdf8' }}>
-                      Cryptographic Record: Event hash committed to consortium block ledger. Immutable provenance.
+                    <div style={{ marginTop: '8px', padding: '8px 10px', background: 'rgba(15,23,42,0.6)', borderRadius: '6px', fontSize: '0.74rem', color: '#94a3b8' }}>
+                      Check the Signed Audit-Log Explorer to verify block anchoring and Ed25519 signature status.
                     </div>
                   </div>
                 )}

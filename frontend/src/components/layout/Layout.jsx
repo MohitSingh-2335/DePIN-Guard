@@ -1,5 +1,6 @@
 import { useState, useEffect, useRef } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
+import { clearAuthStorage } from '../../utils/sessionAuth';
 import Footer from './Footer';
 import './Layout.css';
 
@@ -22,7 +23,7 @@ const Layout = ({ children }) => {
   const [searchOpen, setSearchOpen]     = useState(false);
   const [searchQuery, setSearchQuery]   = useState('');
   const [searchResult, setSearchResult] = useState('');
-  const [theme, setTheme]               = useState(savedTheme);
+  const [theme]                         = useState(savedTheme);
   const [isOnline, setIsOnline]         = useState(navigator.onLine);
 
   const location   = useLocation();
@@ -98,11 +99,8 @@ const Layout = ({ children }) => {
 
   const handleLogout = () => {
     if (window.confirm('Are you sure you want to logout?')) {
-      localStorage.removeItem('token');
-      localStorage.removeItem('isAuthenticated');
+      clearAuthStorage();
       localStorage.removeItem('security_unlocked');
-      localStorage.removeItem('userName');
-      localStorage.removeItem('userEmail');
       navigate('/login');
     }
   };

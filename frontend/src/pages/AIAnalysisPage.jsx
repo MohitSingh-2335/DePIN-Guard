@@ -9,9 +9,12 @@ const AIAnalysisPage = () => {
   const [aiStats, setAiStats] = useState({
     totalAnalyses: 0,
     anomaliesDetected: 0,
-    accuracy: 78.72,
-    gnnAccuracy: 89.52,
-    modelsActive: 2,
+    accuracy: null,
+    precision: null,
+    recall: null,
+    f1: null,
+    gnnAccuracy: null,
+    modelsActive: null,
   });
   const [aiModels, setAiModels] = useState([]);
   const [selectedAnalysis, setSelectedAnalysis] = useState(null);
@@ -31,9 +34,12 @@ const AIAnalysisPage = () => {
       setAiStats({
         totalAnalyses: Number(data.total_analyses ?? 0),
         anomaliesDetected: Number(data.anomalies_found ?? 0),
-        accuracy: data.accuracy ?? 78.72,
-        gnnAccuracy: data.gnn_accuracy ?? 89.52,
-        modelsActive: data.active_models_count ?? 2,
+        accuracy: data.lstm_accuracy ?? data.accuracy ?? null,
+        precision: data.lstm_precision ?? null,
+        recall: data.lstm_recall ?? null,
+        f1: data.lstm_f1 ?? null,
+        gnnAccuracy: data.gnn_accuracy ?? null,
+        modelsActive: data.active_models_count ?? null,
       });
 
       if (data.available_models && Array.isArray(data.available_models)) {
@@ -142,8 +148,8 @@ const AIAnalysisPage = () => {
           {[
             { bg: 'linear-gradient(135deg,#0ea5e9,#0284c7)', value: loading ? '...' : aiStats.totalAnalyses.toLocaleString(), label: 'Total Telemetry Scans (MongoDB)', icon: 'M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z' },
             { bg: 'linear-gradient(135deg,#ef4444,#dc2626)', value: loading ? '...' : aiStats.anomaliesDetected.toLocaleString(), label: 'Flagged Anomalies (MongoDB)', icon: 'M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z' },
-            { bg: 'linear-gradient(135deg,#22c55e,#16a34a)', value: loading ? '...' : `${aiStats.accuracy}% / ${aiStats.gnnAccuracy}%`, label: 'LSTM / DeviceGCN Val. Accuracy', icon: 'M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z' },
-            { bg: 'linear-gradient(135deg,#8b5cf6,#7c3aed)', value: loading ? '...' : aiStats.modelsActive, label: 'Active PyTorch Engines', icon: 'M19.428 15.428a2 2 0 00-1.022-.547l-2.387-.477a6 6 0 00-3.86.517l-.318.158a6 6 0 01-3.86.517L6.05 15.21a2 2 0 00-1.806.547M8 4h8l-1 1v5.172a2 2 0 00.586 1.414l5 5c1.26 1.26.367 3.414-1.415 3.414H4.828c-1.782 0-2.674-2.154-1.414-3.414l5-5A2 2 0 009 10.172V5L8 4z' },
+            { bg: 'linear-gradient(135deg,#22c55e,#16a34a)', value: loading || aiStats.accuracy === null ? '...' : `${aiStats.accuracy}% / ${aiStats.recall ?? '—'}%`, label: 'LSTM Val. Acc / Recall (F1: ' + (aiStats.f1 ?? '—') + '%)', icon: 'M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z' },
+            { bg: 'linear-gradient(135deg,#8b5cf6,#7c3aed)', value: loading || aiStats.modelsActive === null ? '...' : aiStats.modelsActive, label: 'Configured PyTorch Models', icon: 'M19.428 15.428a2 2 0 00-1.022-.547l-2.387-.477a6 6 0 00-3.86.517l-.318.158a6 6 0 01-3.86.517L6.05 15.21a2 2 0 00-1.806.547M8 4h8l-1 1v5.172a2 2 0 00.586 1.414l5 5c1.26 1.26.367 3.414-1.415 3.414H4.828c-1.782 0-2.674-2.154-1.414-3.414l5-5A2 2 0 009 10.172V5L8 4z' },
           ].map((stat, i) => (
             <div key={i} className="ai-stat-card">
               <div className="ai-stat-icon" style={{ background: stat.bg }}>
@@ -209,7 +215,7 @@ const AIAnalysisPage = () => {
 
                   <div className="confidence-bar-container">
                     <div className="confidence-label">
-                      <span>Dynamic Model Confidence</span>
+                      <span>Heuristic Severity Score</span>
                       <span className="confidence-value">
                         {Number(analysis.confidence).toFixed(1)}%
                         {analysis.loss !== undefined && (
@@ -245,7 +251,7 @@ const AIAnalysisPage = () => {
                         color: '#94a3b8',
                       }}>
                         <strong style={{ color: getConfidenceRationale(analysis.confidence, analysis.loss, analysis.threshold).color }}>
-                          Confidence Rationale ({getConfidenceRationale(analysis.confidence, analysis.loss, analysis.threshold).tier}):
+                          Severity Score Rationale ({getConfidenceRationale(analysis.confidence, analysis.loss, analysis.threshold).tier}):
                         </strong>{' '}
                         {getConfidenceRationale(analysis.confidence, analysis.loss, analysis.threshold).text}
                       </div>
@@ -288,11 +294,11 @@ const AIAnalysisPage = () => {
                 <p><strong>Device:</strong> {selectedAnalysis.device} ({selectedAnalysis.machine_name})</p>
                 <p><strong>Model:</strong> {selectedAnalysis.aiModel}</p>
                 <p><strong>Severity:</strong> {selectedAnalysis.severity.toUpperCase()}</p>
-                <p><strong>Dynamic Confidence:</strong> {Number(selectedAnalysis.confidence).toFixed(1)}%</p>
+                <p><strong>Heuristic Severity Score:</strong> {Number(selectedAnalysis.confidence).toFixed(1)}%</p>
                 <div style={{ margin: '8px 0', padding: '10px', background: 'rgba(15,23,42,0.6)', borderRadius: '6px', fontSize: '0.8rem', color: '#cbd5e1', border: '1px solid rgba(255,255,255,0.06)' }}>
-                  <strong style={{ color: '#38bdf8' }}>Confidence Calculation Rationale:</strong>
+                  <strong style={{ color: '#38bdf8' }}>Score Calculation Note:</strong>
                   <p style={{ margin: '4px 0 0', fontSize: '0.76rem', color: '#94a3b8', lineHeight: 1.45 }}>
-                    Confidence is determined by the ratio of actual reconstruction MSE loss to baseline threshold. Ratios near 1.0 (loss ≈ threshold) yield ~55–65% confidence indicating early-onset pattern drift, while severe outliers (&gt;1.5x) trigger &gt;80% confidence with critical severity.
+                    This is a heuristic mapping from the ratio of reconstruction loss to threshold (not a calibrated probability). Precision: {aiStats.precision ?? '—'}%, Recall: {aiStats.recall ?? '—'}%, F1: {aiStats.f1 ?? '—'}% on the held-out 20% validation split.
                   </p>
                 </div>
                 <p><strong>Reconstruction MSE Loss:</strong> {Number(selectedAnalysis.loss).toFixed(6)} (Threshold: {Number(selectedAnalysis.threshold).toFixed(6)})</p>

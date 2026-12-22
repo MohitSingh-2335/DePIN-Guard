@@ -14,8 +14,6 @@ const SignupPage = () => {
 
   const isValidEmail = (email) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email);
 
-  // Strength calculation functions ko hata diya gaya hai
-
   const handleChange = (e) => {
     const { name, value, type, checked } = e.target;
     setFormData(prev => ({ ...prev, [name]: type === 'checkbox' ? checked : value }));
@@ -150,9 +148,9 @@ const SignupPage = () => {
             </div>
 
             <div className="form-group">
-              <label className="checkbox-label">
+              <label className="form-label">
                 <input type="checkbox" name="agreeToTerms" checked={formData.agreeToTerms} onChange={handleChange} />
-                <span>I agree to the <Link to="/terms" className="forgot-link">Terms</Link></span>
+                <span>I understand this is a college capstone demo environment.</span>
               </label>
               {fieldErrors.agreeToTerms && <span className="field-error">{fieldErrors.agreeToTerms}</span>}
             </div>

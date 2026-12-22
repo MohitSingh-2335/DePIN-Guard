@@ -6,9 +6,10 @@ WORKDIR /app
 COPY backend/requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 
-# Copy application code, ai-service models, and datasets
+# Copy application code, ai-service models, IoT helpers, and datasets
 COPY backend/ ./backend/
 COPY ai-service/ ./ai-service/
+COPY iot/ ./iot/
 COPY data/ ./data/
 
 # Create non-root user for security

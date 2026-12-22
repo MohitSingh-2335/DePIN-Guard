@@ -80,6 +80,7 @@ async def get_all_fraud_alerts(device_id: Optional[str] = None, limit: int = 100
                 "critical_alerts": c_stats["critical_anomalies"],
                 "pending_alerts": c_stats["pending_alerts"],
                 "resolved_alerts": c_stats["resolved_alerts"],
+                "total_blocks": c_stats["total_blocks"],
             },
             "source": "none",
         }
@@ -138,6 +139,7 @@ async def get_all_fraud_alerts(device_id: Optional[str] = None, limit: int = 100
                 "critical_alerts": c_stats["critical_anomalies"],
                 "pending_alerts": c_stats["pending_alerts"],
                 "resolved_alerts": c_stats["resolved_alerts"],
+                "total_blocks": c_stats["total_blocks"],
             },
             "source": "mongodb",
         }
@@ -150,6 +152,7 @@ async def get_all_fraud_alerts(device_id: Optional[str] = None, limit: int = 100
                 "critical_alerts": c_stats["critical_anomalies"],
                 "pending_alerts": c_stats["pending_alerts"],
                 "resolved_alerts": c_stats["resolved_alerts"],
+                "total_blocks": c_stats["total_blocks"],
             },
             "error": str(exc),
         }
@@ -187,6 +190,7 @@ async def resolve_fraud_alert(alert_id: str):
                 "critical_alerts": c_stats["critical_anomalies"],
                 "pending_alerts": c_stats["pending_alerts"],
                 "resolved_alerts": c_stats["resolved_alerts"],
+                "total_blocks": c_stats["total_blocks"],
             },
         }
     except Exception as exc:

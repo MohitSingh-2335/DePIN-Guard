@@ -4,10 +4,25 @@ Notable milestones and fixes for `DePIN-Guard`. Small formatting and chore edits
 
 ---
 
+## [1.4.0] - 2026-12-22
+
+### Security
+- Enforced `admin` role on `/api/data/reset` and `/api/data/export`, restricted JWT auth to `type="access"` tokens across HTTP and `/ws/live`, added `10/min` auth rate limits, and removed bare ancestor `load_dotenv()` lookups (`backend/routes/auth.py`, `backend/routes/stream.py`, `iot/data_ingestor.py`).
+- Required explicit Ed25519/API keys outside `APP_ENV=dev` (`backend/ledger.py`, `backend/main.py`, `deployment/org2-audit-peer/app.py`), tightened CORS to explicit origins (dropping wildcard `*.vercel.app`/`*.onrender.com`), and enforced canonical full-payload HMAC-SHA256 verification on both API and internal feeder paths.
+- Replaced Org 2 PostgreSQL no-op `RULE` statements with `BEFORE UPDATE OR DELETE` triggers blocking mutations, added unique MongoDB index on `blockchain_blocks.index` with duplicate-key handling, and verified payload digests (`merkle_root`) on both peers.
+
+### Fixed
+- Failed loudly in `backend/ai_engine.py` on missing/invalid model, scaler, or threshold files, exported `scaler_params.json` from `ai-service/train_lstm.py`, aligned serving out-of-bounds penalty formula to `train_lstm.py` (`bound_dev * threshold * 2.0`), and added majority-baseline (`78.55%`) comparison to `ai-service/evaluate_models.py`.
+- Removed fake sensor fallbacks, hardcoded uptime/STRIDE/Fabric claims, broken `/terms` link, dead pagination code, and unconnected settings toggles across React pages; added `offset` window pagination to `/api/history` and enabled baseline ESLint rules (`frontend/eslint.config.js`).
+- Renamed unclear paths to match what they do: `deployment/hf-fabric-space/` -> `deployment/org2-audit-peer/`, `backend/fabric_manager.py` -> `backend/org2_peer_client.py`, `data/plc_industrial_control_dataset (1).csv` -> `data/plc_industrial_control_dataset.csv`, `ai-service/validate_retrained_model.py` -> `ai-service/evaluate_models.py`, and `ai-service/train.py` -> `ai-service/train_lstm.py`.
+- Added `COPY iot/ ./iot/` in `backend/Dockerfile`, cleaned unused dependencies (`pandas` from `iot/requirements.txt`, `torch-geometric`/`flask`/CUDA pin from `ai-service/requirements.txt`), switched HTTP audit logging to stdout `logging`, removed deprecated Pydantic v1 `Config` blocks, deleted unused Hugging Face sync workflow, and added [`docs/data-card.md`](docs/data-card.md) plus corrected model param counts in [`docs/reports/ai_evaluation.md`](docs/reports/ai_evaluation.md).
+
+---
+
 ## [1.3.0] - 2026-12-17
 
 ### Changed
-- Made Org 2 `GET /health` in [deployment/hf-fabric-space/app.py](deployment/hf-fabric-space/app.py) skip SQL queries by default (`db_queried: false`, `GET /health?live=true` for live checks) and raised `ConsortiumClient` status cache TTL in [backend/fabric_manager.py](backend/fabric_manager.py) to `300s` so health pings never wake Neon PostgreSQL ([Neon Compute & Batch Anchoring Incident](docs/incidents/2026-12-17-neon-compute-and-batch-anchoring.md)).
+- Made Org 2 `GET /health` in [deployment/org2-audit-peer/app.py](deployment/org2-audit-peer/app.py) skip SQL queries by default (`db_queried: false`, `GET /health?live=true` for live checks) and raised `ConsortiumClient` status cache TTL in [backend/org2_peer_client.py](backend/org2_peer_client.py) to `300s` so health pings never wake Neon PostgreSQL ([Neon Compute & Batch Anchoring Incident](docs/incidents/2026-12-17-neon-compute-and-batch-anchoring.md)).
 - Added idle-aware feeder scheduling (`5s` active / `3600s` idle, waking on dashboard/WebSocket activity) and 30-minute consortium batch anchoring (`LEDGER_ANCHOR_COOLDOWN_SECONDS=1800`) across [backend/main.py](backend/main.py), [backend/ledger.py](backend/ledger.py), [backend/database.py](backend/database.py), [backend/routes/stream.py](backend/routes/stream.py), and [BlockchainPage.jsx](frontend/src/pages/BlockchainPage.jsx) so all pending alerts are hashed together (`make_batch_digest`) and counted in `Anchored Transactions` while Org 2 Neon sleeps between commits (`17` tests in [tests/test_consortium_ledger.py](tests/test_consortium_ledger.py)).
 
 ---
@@ -15,7 +30,7 @@ Notable milestones and fixes for `DePIN-Guard`. Small formatting and chore edits
 ## [1.2.0] - 2026-12-08
 
 ### Added
-- Implemented 2-organization Ed25519 + chained SHA-256 consortium ledger between Org 1 (`ManufacturerMSP` in [backend/ledger.py](backend/ledger.py) and [backend/fabric_manager.py](backend/fabric_manager.py)) and Org 2 (`MaintenanceMSP` Vercel FastAPI peer in [deployment/hf-fabric-space/app.py](deployment/hf-fabric-space/app.py)) with append-only Neon PostgreSQL rules and duplicate `record_id` (`409`) protection ([Consortium Ledger & Hydration Incident](docs/incidents/2026-12-08-consortium-ledger-and-hydration-fix.md)).
+- Implemented 2-organization Ed25519 + chained SHA-256 consortium ledger between Org 1 (`ManufacturerMSP` in [backend/ledger.py](backend/ledger.py) and [backend/org2_peer_client.py](backend/org2_peer_client.py)) and Org 2 (`MaintenanceMSP` Vercel FastAPI peer in [deployment/org2-audit-peer/app.py](deployment/org2-audit-peer/app.py)) with append-only Neon PostgreSQL rules and duplicate `record_id` (`409`) protection ([Consortium Ledger & Hydration Incident](docs/incidents/2026-12-08-consortium-ledger-and-hydration-fix.md)).
 - Added full hash-chain and cross-peer verification endpoint (`GET /api/blockchain/verify`), integrated **Verify Ledger Integrity** banner, Ed25519 signature fields, and shared `PaginationBar` across [BlockchainPage.jsx](frontend/src/pages/BlockchainPage.jsx), [FraudReport.jsx](frontend/src/pages/FraudReport.jsx), [AIAnalysisPage.jsx](frontend/src/pages/AIAnalysisPage.jsx), and [HistoryPage.jsx](frontend/src/pages/HistoryPage.jsx), plus 4 automated tamper/cross-peer tests in [tests/test_consortium_ledger.py](tests/test_consortium_ledger.py).
 
 ### Fixed
@@ -32,7 +47,7 @@ Notable milestones and fixes for `DePIN-Guard`. Small formatting and chore edits
 ### Fixed
 - Unified anomaly threshold (`0.163046`) and held-out model metrics across [backend/ai_engine.py](backend/ai_engine.py), [backend/main.py](backend/main.py), [backend/routes/fraud.py](backend/routes/fraud.py), and React pages.
 - Fixed `TypeError` in `run_gnn_analysis()` (`np.ndarray` -> `torch.Tensor`), replaced hardcoded `99.9` uptime with measured HTTP request health in [backend/database.py](backend/database.py), and wired real SlowAPI + timestamp replay verification into [backend/routes/security.py](backend/routes/security.py).
-- Updated [ai-service/validate_retrained_model.py](ai-service/validate_retrained_model.py) for the 6-channel model, removed fake contact/MQTT UI cards in `LandingPage.jsx` and `SecurityPage.jsx`, and removed dead scripts (`blockchain_control.py`, `docker/`, `scripts/`).
+- Updated [ai-service/evaluate_models.py](ai-service/evaluate_models.py) for the 6-channel model, removed fake contact/MQTT UI cards in `LandingPage.jsx` and `SecurityPage.jsx`, and removed dead scripts (`blockchain_control.py`, `docker/`, `scripts/`).
 - Added automated `pytest` suite in [tests/](tests/) and updated CI in [.github/workflows/ci.yml](.github/workflows/ci.yml).
 
 ---

@@ -29,9 +29,6 @@ const DEFAULT_SETTINGS = {
   emailNotifications: true,
   smsNotifications: false,
   alertNotifications: true,
-  alertLevel: 'all',
-  weeklyDigest: true,
-  securityAlerts: true,
   autoRefresh: true,
   refreshInterval: '6',
   dataRetention: '90',
@@ -101,6 +98,7 @@ export default function SettingsPage() {
   const [lastLogin, setLastLogin] = useState(null);
   const [isSaving, setIsSaving] = useState(false);
   const [isLoading, setIsLoading] = useState(true);
+  const [userRole, setUserRole] = useState('user');
   const [pw, setPw] = useState({ current: '', newPass: '', confirm: '', show: false });
   const [pwMsg, setPwMsg] = useState(null);
 
@@ -120,6 +118,7 @@ export default function SettingsPage() {
           profileData = profile;
           storeUserProfile(profile);
           if (profile.last_login) setLastLogin(profile.last_login);
+          if (profile.role) setUserRole(String(profile.role).toLowerCase());
         }
       } catch {
         // Fallback to localStorage if offline
@@ -170,16 +169,11 @@ export default function SettingsPage() {
 
   const handleSave = async () => {
     setIsSaving(true);
-    localStorage.setItem('iot-settings', JSON.stringify(settings));
-    if (settings.fullName) localStorage.setItem('userName', settings.fullName);
-    if (settings.email) localStorage.setItem('userEmail', settings.email);
-
     try {
       const res = await authFetch('/profile', {
         method: 'POST',
         body: JSON.stringify({
           full_name: settings.fullName,
-          email: settings.email,
           phone: settings.phone,
           bio: settings.bio,
           email_notifications: settings.emailNotifications,
@@ -192,14 +186,18 @@ export default function SettingsPage() {
           language: settings.language,
         }),
       });
-      if (!res.ok) throw new Error('Server error');
+      if (!res || !res.ok) {
+        const errData = res ? await res.json().catch(() => ({})) : {};
+        throw new Error(errData.detail || 'Server rejected profile update');
+      }
       const data = await res.json();
+      localStorage.setItem('iot-settings', JSON.stringify(settings));
+      if (settings.fullName) localStorage.setItem('userName', settings.fullName);
       storeUserProfile(data.profile || {});
       setOriginal({ ...settings });
-      toast.success('Settings saved to MongoDB!');
-    } catch {
-      setOriginal({ ...settings });
-      toast('Saved locally — will sync when backend is online.');
+      toast.success('Settings saved to MongoDB.');
+    } catch (err) {
+      toast.error(err.message || 'Could not save settings to server.');
     } finally {
       setIsSaving(false);
     }
@@ -249,11 +247,20 @@ export default function SettingsPage() {
   };
 
   const handleResetDeviceData = async () => {
+    if (userRole !== 'admin') {
+      toast.error('Admin role is required to reset telemetry data.');
+      return;
+    }
     if (!window.confirm('Reset all MongoDB sensor readings, anomaly alerts, and ledger blocks to zero? This cannot be undone.')) return;
     try {
       const res = await authenticatedFetch('/api/data/reset', { method: 'POST' });
-      if (!res || !res.ok) throw new Error('Failed to reset telemetry data');
-      toast.success('All MongoDB device telemetry and alerts have been reset!');
+      if (!res || !res.ok) {
+        if (res && res.status === 403) {
+          throw new Error('Forbidden: admin role required to reset telemetry data.');
+        }
+        throw new Error('Failed to reset telemetry data');
+      }
+      toast.success('All MongoDB device telemetry and alerts have been reset.');
     } catch (err) {
       toast.error(err.message || 'Could not reset device data');
     }
@@ -264,9 +271,13 @@ export default function SettingsPage() {
     const typed = window.prompt('Type DELETE to confirm:');
     if (typed === 'DELETE') {
       try {
-        await authFetch('/profile', { method: 'DELETE' });
-      } catch {
-        // Proceed with local cleanup even if backend unreachable
+        const res = await authFetch('/profile', { method: 'DELETE' });
+        if (!res || !res.ok) {
+          throw new Error('Server failed to delete account.');
+        }
+      } catch (err) {
+        toast.error(err.message || 'Could not delete account while server is unreachable.');
+        return;
       }
       clearAuthStorage();
       localStorage.clear();
@@ -408,9 +419,9 @@ export default function SettingsPage() {
                       onChange={e => set('fullName', e.target.value)}
                       placeholder="e.g. Mohit Singh" />
                   </Field>
-                  <Field label="Email address">
+                  <Field label="Email address" hint="read-only">
                     <input className="sp-input" type="email" value={settings.email}
-                      onChange={e => set('email', e.target.value)}
+                      readOnly disabled
                       placeholder="you@example.com" />
                   </Field>
                   <Field label="Phone number">
@@ -499,14 +510,13 @@ export default function SettingsPage() {
             <div className="sp-pane">
               <div className="sp-card">
                 <div className="sp-card-head">
-                  <h2>Notification channels</h2>
-                  <p>Choose how you want to receive notifications</p>
+                  <h2>Notification preferences</h2>
+                  <p>Stored in your profile (external email/SMS delivery is not configured in this deployment)</p>
                 </div>
                 {[
-                  { label: 'Email notifications', desc: 'Summaries and updates via email', field: 'emailNotifications' },
-                  { label: 'SMS notifications', desc: 'Text message alerts to your phone', field: 'smsNotifications' },
-                  { label: 'Weekly digest', desc: 'Activity summary sent every Monday', field: 'weeklyDigest' },
-                  { label: 'Security alerts', desc: 'Login attempts and access notifications', field: 'securityAlerts' },
+                  { label: 'Email notifications', desc: 'Preference flag saved in MongoDB', field: 'emailNotifications' },
+                  { label: 'SMS notifications', desc: 'Preference flag saved in MongoDB', field: 'smsNotifications' },
+                  { label: 'Device alert notifications', desc: 'Master preference flag saved in MongoDB', field: 'alertNotifications' },
                 ].map(({ label, desc, field }) => (
                   <div key={field} className="sp-toggle-row">
                     <div>
@@ -522,54 +532,6 @@ export default function SettingsPage() {
                     />
                   </div>
                 ))}
-              </div>
-
-              <div className="sp-card">
-                <div className="sp-card-head">
-                  <h2>Alert level</h2>
-                  <p>Control which device alerts you receive</p>
-                </div>
-                <div className="sp-alert-level-group">
-                  {[
-                    { value: 'all', label: 'All alerts', desc: 'Low, medium, and high severity' },
-                    { value: 'high', label: 'High only', desc: 'Only critical alerts' },
-                    { value: 'none', label: 'No alerts', desc: 'Mute all device alerts' },
-                  ].map(opt => (
-                    <label
-                      key={opt.value}
-                      className={`sp-radio-card${settings.alertLevel === opt.value ? ' active' : ''}`}
-                    >
-                      <input
-                        type="radio"
-                        name="alertLevel"
-                        value={opt.value}
-                        checked={settings.alertLevel === opt.value}
-                        onChange={() => {
-                          set('alertLevel', opt.value);
-                          toast(`Alert level: ${opt.label}`);
-                        }}
-                      />
-                      <div>
-                        <p className="sp-radio-label">{opt.label}</p>
-                        <span className="sp-radio-desc">{opt.desc}</span>
-                      </div>
-                    </label>
-                  ))}
-                </div>
-
-                <div className="sp-toggle-row sp-toggle-row--top-border">
-                  <div>
-                    <p className="sp-toggle-label">Device alert notifications</p>
-                    <p className="sp-toggle-desc">Master switch for all device alerts</p>
-                  </div>
-                  <Toggle
-                    checked={settings.alertNotifications}
-                    onChange={v => {
-                      set('alertNotifications', v);
-                      toast(v ? 'Device alerts enabled' : 'Device alerts muted');
-                    }}
-                  />
-                </div>
               </div>
             </div>
           )}
@@ -608,7 +570,7 @@ export default function SettingsPage() {
               <div className="sp-card">
                 <div className="sp-card-head">
                   <h2>Interface density</h2>
-                  <p>Controls spacing and padding across the dashboard</p>
+                  <p>Stored locally in this browser (controls spacing and padding)</p>
                 </div>
                 <div className="sp-fields-grid sp-fields-single">
                   <Field label="Density">
@@ -695,8 +657,13 @@ export default function SettingsPage() {
                   <p>Irreversible MongoDB operations — proceed with caution</p>
                 </div>
                 <div className="sp-export-row">
-                  <button className="sp-btn-danger" onClick={handleResetDeviceData}>
-                    Reset MongoDB telemetry data
+                  <button
+                    className="sp-btn-danger"
+                    onClick={handleResetDeviceData}
+                    disabled={userRole !== 'admin'}
+                    title={userRole !== 'admin' ? 'Admin role required to reset telemetry data' : 'Reset all MongoDB telemetry data'}
+                  >
+                    Reset MongoDB telemetry data{userRole !== 'admin' ? ' (Admin only)' : ''}
                   </button>
                   <button className="sp-btn-danger" onClick={handleDeleteAccount}>
                     Delete account

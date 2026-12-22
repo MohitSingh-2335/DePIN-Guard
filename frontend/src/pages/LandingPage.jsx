@@ -4,17 +4,17 @@ import { BACKEND_URL } from '../utils/api';
 import './LandingPage.css';
 
 const FEATURES = [
-  { tag: 'IoT', title: 'Real-Time IoT Monitoring', desc: 'Live 6-channel sensor streams across 33 machines (temperature, vibration, power, pressure, current, voltage).' },
-  { tag: 'Fabric', title: 'Blockchain Audit Ledger', desc: 'Anomalies are SHA-256 hash-chained in MongoDB and bridged to Hyperledger Fabric chaincode.' },
-  { tag: 'AI', title: 'Dual PyTorch AI Engine', desc: '6-channel LSTM Autoencoder flags temporal drift while DeviceGCN checks inter-machine cascades.' },
+  { tag: 'IoT', title: 'Real-Time IoT Monitoring', desc: '6-channel sensor stream replay across 33 simulated plant machines (temperature, vibration, power, pressure, current, voltage).' },
+  { tag: 'Audit', title: 'Signed Audit Log', desc: 'Anomalies are recorded in an Ed25519 + SHA-256 append-only hash chain across Org 1 (MongoDB) and Org 2 (PostgreSQL).' },
+  { tag: 'AI', title: 'PyTorch LSTM Autoencoder', desc: '6-channel temporal LSTM Autoencoder flags reconstruction errors above the calibrated 0.163046 threshold.' },
   { tag: 'Security', title: 'Layered API Security', desc: 'JWT Bearer auth, bcrypt hashing, HMAC-SHA256 payload signatures, and 60/min SlowAPI rate limiting.' },
 ];
 
 const STEPS = [
-  { num: '01', title: 'Sensor Ingests', desc: 'Industrial CSV telemetry streams signed JSON payloads over HTTPS with HMAC-SHA256 verification.' },
+  { num: '01', title: 'Sensor Ingests', desc: 'Industrial CSV telemetry replays signed JSON payloads over HTTPS with HMAC-SHA256 verification.' },
   { num: '02', title: 'AI Analyzes', desc: 'PyTorch LSTM Autoencoder scores reconstruction MSE against the calibrated 0.163046 threshold.' },
-  { num: '03', title: 'Ledger Records', desc: 'Flagged events store tamper-evident SHA-256 block hashes in MongoDB and Hyperledger Fabric gateway.' },
-  { num: '04', title: 'Dashboard Alerts', desc: 'WebSocket pushes live updates to the React SCADA dashboard for real-time triage.' },
+  { num: '03', title: 'Ledger Records', desc: 'Flagged events store tamper-evident Ed25519 + SHA-256 records across Org 1 (MongoDB) and Org 2 (PostgreSQL).' },
+  { num: '04', title: 'Dashboard Alerts', desc: 'WebSocket pushes live updates to the React dashboard for real-time triage.' },
 ];
 
 const INDUSTRIES = [
@@ -28,7 +28,8 @@ const INDUSTRIES = [
 
 const LandingPage = () => {
   const navigate = useNavigate();
-  const [stats, setStats]               = useState({ devices: 0, threats: 0, uptime: 0 });
+  const [stats, setStats]               = useState({ devices: 0, threats: 0, uptime: null });
+  const [statsError, setStatsError]     = useState(false);
   const [loading, setLoading]           = useState(true);
   const [menuOpen, setMenuOpen]         = useState(false);
 
@@ -48,16 +49,19 @@ const LandingPage = () => {
         const res = await fetch(`${BACKEND_URL}/api/public/stats`);
         if (res.ok) {
           const data = await res.json();
+          setStatsError(false);
           startCounterAnimation({
             devices: Number(data.devices) || 0,
             threats: Number(data.threats) || 0,
-            uptime: Number(data.uptime) || 100.0,
+            uptime: data.uptime != null ? Number(data.uptime) : null,
           });
         } else {
-          startCounterAnimation({ devices: 0, threats: 0, uptime: 100.0 });
+          setStatsError(true);
+          setStats({ devices: 0, threats: 0, uptime: null });
         }
       } catch {
-        startCounterAnimation({ devices: 0, threats: 0, uptime: 100.0 });
+        setStatsError(true);
+        setStats({ devices: 0, threats: 0, uptime: null });
       } finally {
         setLoading(false);
       }
@@ -74,7 +78,7 @@ const LandingPage = () => {
       setStats({
         devices: Math.floor(easeOut * target.devices),
         threats: Math.floor(easeOut * target.threats),
-        uptime:  (easeOut * target.uptime).toFixed(1),
+        uptime: target.uptime != null ? (easeOut * target.uptime).toFixed(1) : null,
       });
       if (currentFrame >= frames) clearInterval(timer);
     }, 2000 / frames);
@@ -143,8 +147,8 @@ const LandingPage = () => {
             <span className="lp-hero-gradient">Powered by AI and Blockchain</span>
           </h1>
           <p className="lp-hero-desc">
-            DePIN-Guard combines real-time LSTM anomaly detection with Hyperledger Fabric immutable audit trail,
-            providing operators with verifiable trust in sensor data.
+            DePIN-Guard combines a PyTorch LSTM Autoencoder anomaly detector with a two-service Ed25519 + SHA-256
+            signed append-only audit log for verifiable sensor event records.
           </p>
           <div className="lp-hero-btns">
             <button className="lp-btn-cta" onClick={() => navigate('/signup')}>Start Monitoring Free</button>
@@ -162,8 +166,8 @@ const LandingPage = () => {
             </div>
             <div className="lp-stat-div" />
             <div className="lp-stat">
-              <div className="lp-stat-num">{loading && stats.uptime === 0 ? '...' : `${stats.uptime}%`}</div>
-              <div className="lp-stat-lbl">Telemetry Health</div>
+              <div className="lp-stat-num">{loading && stats.uptime === null ? '...' : (statsError || stats.uptime === null ? '—' : `${stats.uptime}%`)}</div>
+              <div className="lp-stat-lbl">API Success Rate</div>
             </div>
           </div>
         </div>
