@@ -77,8 +77,11 @@ def test_detector_fails_loudly_when_artifacts_missing(tmp_path):
 def test_scaler_json_matches_sklearn_scaler():
     import json
     import os
-    import joblib
     import numpy as np
+    import pytest
+
+    joblib = pytest.importorskip("joblib")
+    pytest.importorskip("sklearn")
 
     ai_dir = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "ai-service"))
     scaler = joblib.load(os.path.join(ai_dir, "scaler.save"))
