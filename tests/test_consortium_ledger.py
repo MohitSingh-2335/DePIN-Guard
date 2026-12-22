@@ -239,7 +239,6 @@ def test_org2_node_endorsement_duplicate_guard_and_sqlite_tamper_detection(tmp_p
 
 
 def test_backend_consortium_pipeline_and_cross_peer_verify(client, tmp_path, monkeypatch):
-    import hmac
     import fabric_manager
 
     db_file = str(tmp_path / "org2_e2e.db")
@@ -478,4 +477,31 @@ def test_auth_and_ingestor_do_not_load_ancestor_dotenv(tmp_path):
         for node in ast.walk(tree):
             if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "load_dotenv":
                 assert node.args or node.keywords, f"{rel}:{node.lineno} calls bare load_dotenv()"
+
+
+def test_verify_chain_rejects_mismatched_merkle_root():
+    blocks, mfr_pub, mnt_pub = _make_signed_chain(count=1)
+    bad = [dict(b) for b in blocks]
+    bad[1]["merkle_root"] = "ab" * 32
+    bad[1]["hash"] = ledger.compute_block_hash(
+        bad[1]["index"],
+        bad[1]["prev_hash"],
+        bad[1]["merkle_root"],
+        bad[1]["payload_hash"],
+        bad[1]["timestamp"],
+        bad[1]["mfr_signature"],
+        bad[1]["mnt_signature"],
+    )
+    res = ledger.verify_chain(bad, pinned_mfr_pub=mfr_pub, pinned_mnt_pub=mnt_pub)
+    assert res["verified"] is False
+    assert res["status"] == "TAMPERED"
+    assert any("digest" in issue.lower() or "merkle" in issue.lower() for issue in res["issues"])
+
+
+def test_fraud_alerts_stats_includes_total_blocks(client):
+    api_headers = {"X-API-Key": os.environ["DEPIN_API_KEY"]}
+    resp = client.get("/api/fraud-alerts", headers=api_headers)
+    assert resp.status_code == 200
+    assert "total_blocks" in resp.json()["stats"]
+
 
