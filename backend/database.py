@@ -101,7 +101,7 @@ async def create_indexes():
         await fraud_alerts_col.create_index("anchored")
 
         blocks_col = db["blockchain_blocks"]
-        await blocks_col.create_index([("index", -1)])
+        await blocks_col.create_index([("index", -1)], unique=True)
     except Exception as exc:
         print(f"Index creation notice: {exc}")
 
