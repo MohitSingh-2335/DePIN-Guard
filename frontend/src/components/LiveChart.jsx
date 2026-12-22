@@ -11,6 +11,7 @@ import {
   CartesianGrid,
 } from 'recharts';
 import { authenticatedFetch, formatUtcTimestamp } from '../utils/api';
+import { getStoredToken } from '../utils/sessionAuth';
 import './LiveChart.css';
 
 const MAX_POINTS = 20;
@@ -177,7 +178,10 @@ export default function LiveChart({ onConnect, onData, initialData = [] }) {
 
     const connectWs = () => {
       try {
-        const url = getWsUrl();
+        const token = getStoredToken();
+        if (!token) return;
+        const baseUrl = getWsUrl();
+        const url = `${baseUrl}?token=${encodeURIComponent(token)}`;
         const ws = new WebSocket(url);
 
         ws.onopen = () => {
