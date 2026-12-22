@@ -44,7 +44,7 @@ const MACHINE_DIRECTORY = [
 const DashboardPage = () => {
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
-  const [stats, setStats] = useState({ activeDevices: 33, totalData: null, alerts: null, uptime: null });
+  const [stats, setStats] = useState({ activeDevices: null, totalData: null, alerts: null, uptime: null });
   const [recentData, setRecentData] = useState([]);
   const [latestDevices, setLatestDevices] = useState([]);
   const [blockchainActive, setBlockchainActive] = useState(false);
@@ -60,10 +60,10 @@ const DashboardPage = () => {
 
     // Always use authoritative MongoDB counts sent by backend; never artificially inflate in browser memory
     setStats(prev => ({
-      activeDevices: 33,
+      activeDevices: prev.activeDevices,
       totalData: item.total_scans != null ? Number(item.total_scans) : prev.totalData,
       alerts: item.anomalies != null ? Number(item.anomalies) : prev.alerts,
-      uptime: prev.uptime ?? 100.0,
+      uptime: prev.uptime,
     }));
 
     const machineMeta = MACHINE_DIRECTORY.find(m => m.id === item.device_id);
@@ -71,13 +71,13 @@ const DashboardPage = () => {
       id: item.id || `${item.device_id}-${item.timestamp || Date.now()}`,
       device: item.device_id,
       machine_name: item.machine_name || (machineMeta ? machineMeta.name : item.device_id),
-      value: item.temperature != null ? Number(item.temperature).toFixed(2) : 0,
-      temp: item.temperature != null ? Number(item.temperature) : 0,
-      vib: item.vibration != null ? Number(item.vibration) : 0,
-      pwr: item.power_usage != null ? Number(item.power_usage) : 0,
-      pressure: item.pressure != null ? Number(item.pressure) : 0,
-      current_avg: item.current_avg != null ? Number(item.current_avg) : 0.12,
-      voltage_avg: item.voltage_avg != null ? Number(item.voltage_avg) : 217.5,
+      value: item.temperature != null ? Number(item.temperature).toFixed(2) : null,
+      temp: item.temperature != null ? Number(item.temperature) : null,
+      vib: item.vibration != null ? Number(item.vibration) : null,
+      pwr: item.power_usage != null ? Number(item.power_usage) : null,
+      pressure: item.pressure != null ? Number(item.pressure) : null,
+      current_avg: item.current_avg != null ? Number(item.current_avg) : null,
+      voltage_avg: item.voltage_avg != null ? Number(item.voltage_avg) : null,
       loss: item.loss,
       threshold: item.threshold ?? 0.163046,
       confidence: item.confidence,
@@ -110,10 +110,10 @@ const DashboardPage = () => {
         }
         // Directly synchronize with canonical MongoDB counts so F5 refresh never jumps
         setStats({
-          activeDevices: json.stats?.active_devices ?? 33,
+          activeDevices: json.stats?.active_devices != null ? Number(json.stats.active_devices) : null,
           totalData: Number(json.stats?.total_scans ?? 0),
           alerts: Number(json.stats?.anomalies ?? 0),
-          uptime: json.stats?.uptime ?? 100.0,
+          uptime: json.stats?.uptime != null ? Number(json.stats.uptime) : null,
         });
         if (json.latest_devices && Array.isArray(json.latest_devices)) {
           setLatestDevices(json.latest_devices);
@@ -127,13 +127,13 @@ const DashboardPage = () => {
                 id: rec.id ?? i,
                 device: rec.device ?? 'Unknown',
                 machine_name: rec.machine_name || (machineMeta ? machineMeta.name : rec.device),
-                value: rec.temp ?? 0,
-                temp: rec.temp ?? 0,
-                vib: rec.vib ?? 0,
-                pwr: rec.pwr ?? 0,
-                pressure: rec.pressure ?? 0,
-                current_avg: rec.current_avg ?? 0.12,
-                voltage_avg: rec.voltage_avg ?? 217.5,
+                value: rec.temp ?? null,
+                temp: rec.temp ?? null,
+                vib: rec.vib ?? null,
+                pwr: rec.pwr ?? null,
+                pressure: rec.pressure ?? null,
+                current_avg: rec.current_avg ?? null,
+                voltage_avg: rec.voltage_avg ?? null,
                 loss: rec.loss,
                 threshold: rec.threshold ?? 0.163046,
                 confidence: rec.confidence,
@@ -184,22 +184,24 @@ const DashboardPage = () => {
       sector: m.sector,
       line: m.line,
       status: latest ? latest.status : 'normal',
-      value: hasData ? Number(latest.temp ?? latest.value ?? 22.5).toFixed(2) : '22.50',
-      vib: hasData ? Number(latest.vib ?? 0.25).toFixed(2) : '0.25',
-      pwr: hasData ? Number(latest.pwr ?? 2.5).toFixed(2) : '2.50',
-      pressure: hasData ? Number(latest.pressure ?? 100.0).toFixed(1) : '100.0',
-      current_avg: hasData ? Number(latest.current_avg ?? 0.12).toFixed(2) : '0.12',
-      voltage_avg: hasData ? Number(latest.voltage_avg ?? 217.5).toFixed(1) : '217.5',
+      value: hasData && latest.temp != null ? Number(latest.temp).toFixed(2) : (hasData && latest.value != null ? Number(latest.value).toFixed(2) : null),
+      vib: hasData && latest.vib != null ? Number(latest.vib).toFixed(2) : null,
+      pwr: hasData && latest.pwr != null ? Number(latest.pwr).toFixed(2) : null,
+      pressure: hasData && latest.pressure != null ? Number(latest.pressure).toFixed(1) : null,
+      current_avg: hasData && latest.current_avg != null ? Number(latest.current_avg).toFixed(2) : null,
+      voltage_avg: hasData && latest.voltage_avg != null ? Number(latest.voltage_avg).toFixed(1) : null,
       loss: latest?.loss,
       threshold: latest?.threshold ?? 0.163046,
       confidence: latest?.confidence,
       unit: '°C',
       time: latest
-        ? (latest.time || (latest.timestamp ? formatUtcTimestamp(latest.timestamp, false) : 'Live'))
-        : (lastLiveTick || 'Synced'),
-      status_short: latest?.status_short || (latest?.status === 'critical' ? 'Abnormal reading detected' : 'Operating within safe parameters'),
+        ? (latest.time || (latest.timestamp ? formatUtcTimestamp(latest.timestamp, false) : null))
+        : lastLiveTick,
+      status_short: latest?.status_short || (latest ? (latest.status === 'critical' ? 'Abnormal reading detected' : 'Operating within nominal parameters') : 'Awaiting first telemetry sample'),
+      hasData,
     };
   });
+  const reportingCount = fleetList.filter(m => m.hasData).length;
 
   const optimalCount = fleetList.filter(m => m.status === 'normal').length;
   const alertCount = fleetList.filter(m => m.status === 'critical' || m.status === 'warning').length;
@@ -248,7 +250,7 @@ const DashboardPage = () => {
           </div>
           <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
             <span style={{ fontSize: '0.78rem', color: '#94a3b8', background: 'rgba(255,255,255,0.04)', padding: '6px 12px', borderRadius: '6px', border: '1px solid rgba(255,255,255,0.08)' }}>
-              Ledger: <strong style={{ color: blockchainActive ? '#38bdf8' : '#22c55e' }}>{blockchainActive ? 'Connected (Hyperledger Fabric)' : 'Persistent SHA-256 Hash-Chain'}</strong>
+              Audit Log: <strong style={{ color: blockchainActive ? '#38bdf8' : '#22c55e' }}>{blockchainActive ? '2-Org Signed (Org 2 Reachable)' : 'Org 1 Signed Hash-Chain'}</strong>
             </span>
             <button className="refresh-button" onClick={handleRefresh} disabled={refreshing}>
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor">
@@ -268,8 +270,8 @@ const DashboardPage = () => {
               </svg>
             </div>
             <div className="stat-content">
-              <div className="stat-value">{renderStatValue(stats.activeDevices)} <span style={{ fontSize: '0.9rem', color: '#94a3b8', fontWeight: 500 }}>/ 33</span></div>
-              <div className="stat-label">Active Industrial Nodes (100% Online)</div>
+              <div className="stat-value">{loading && stats.activeDevices === null ? '...' : reportingCount} <span style={{ fontSize: '0.9rem', color: '#94a3b8', fontWeight: 500 }}>/ {stats.activeDevices ?? 33}</span></div>
+              <div className="stat-label">Nodes With Live Data (Configured Fleet)</div>
             </div>
           </div>
           <div className="stat-card">
@@ -301,8 +303,8 @@ const DashboardPage = () => {
               </svg>
             </div>
             <div className="stat-content">
-              <div className="stat-value">{renderStatValue(stats.uptime, (v) => `${Number(v).toFixed(1)}%`)}</div>
-              <div className="stat-label">API Health (Measured Uptime)</div>
+              <div className="stat-value">{stats.uptime === null ? (loading ? '...' : '—') : `${Number(stats.uptime).toFixed(1)}%`}</div>
+              <div className="stat-label">API Request Success Rate (Non-5xx)</div>
             </div>
           </div>
         </div>
@@ -456,7 +458,7 @@ const DashboardPage = () => {
               <div><strong style={{ color: '#cbd5e1' }}>Multi-Sensor Fusion:</strong> 6 channels (Temp, Vib, Pwr, Pressure, Curr, Volt)</div>
               <div><strong style={{ color: '#cbd5e1' }}>Edge AI Scoring:</strong> PyTorch LSTM reconstruction MSE vs 0.163046 threshold</div>
               <div><strong style={{ color: '#cbd5e1' }}>Topology Check:</strong> DeviceGCN inter-machine cascade correlation</div>
-              <div><strong style={{ color: '#cbd5e1' }}>Consortium Ledger:</strong> SHA-256 state hashes committed to MongoDB &amp; Fabric</div>
+              <div><strong style={{ color: '#cbd5e1' }}>Audit Log:</strong> Ed25519 + SHA-256 signed records across Org 1 &amp; Org 2</div>
             </div>
           </div>
 
@@ -473,12 +475,12 @@ const DashboardPage = () => {
                   line={data.line}
                   alert_level={data.status || 'normal'}
                   status_short={data.status_short}
-                  temperature={Number(data.value)}
-                  vibration={Number(data.vib)}
-                  power_usage={Number(data.pwr)}
-                  pressure={Number(data.pressure || 0)}
-                  current_avg={Number(data.current_avg || 0.12)}
-                  voltage_avg={Number(data.voltage_avg || 217.5)}
+                  temperature={data.value !== null ? Number(data.value) : null}
+                  vibration={data.vib !== null ? Number(data.vib) : null}
+                  power_usage={data.pwr !== null ? Number(data.pwr) : null}
+                  pressure={data.pressure !== null ? Number(data.pressure) : null}
+                  current_avg={data.current_avg !== null ? Number(data.current_avg) : null}
+                  voltage_avg={data.voltage_avg !== null ? Number(data.voltage_avg) : null}
                   loss={data.loss}
                   threshold={data.threshold || 0.163046}
                   confidence={data.confidence}
