@@ -16,7 +16,7 @@ def _load_hf_org2_module(sqlite_path: str = ""):
     if sqlite_path:
         os.environ["ORG2_SQLITE_PATH"] = sqlite_path
     root_dir = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
-    hf_path = os.path.join(root_dir, "deployment", "hf-fabric-space", "app.py")
+    hf_path = os.path.join(root_dir, "deployment", "org2-audit-peer", "app.py")
     spec = importlib.util.spec_from_file_location("hf_org2_app_test", hf_path)
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
@@ -239,7 +239,7 @@ def test_org2_node_endorsement_duplicate_guard_and_sqlite_tamper_detection(tmp_p
 
 
 def test_backend_consortium_pipeline_and_cross_peer_verify(client, tmp_path, monkeypatch):
-    import fabric_manager
+    import org2_peer_client as fabric_manager
 
     db_file = str(tmp_path / "org2_e2e.db")
     monkeypatch.setenv("ORG2_DATABASE_URL", "")
