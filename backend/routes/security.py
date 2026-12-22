@@ -27,12 +27,11 @@ async def get_security_status():
 
     return {
         "status": "operational",
-        "controls_active": 6,
-        "stride_mitigated": "6/6",
         "rate_limit": "60/min",
+        "auth_rate_limit": "10/min",
         "verification_layers": [
-            "HMAC-SHA256 Edge Telemetry Guard",
-            "SlowAPI Ingestion Rate Limiter",
+            "HMAC-SHA256 Canonical Telemetry Guard",
+            "SlowAPI Ingestion Rate Limiter (in-process)",
             "Pydantic Strict Type & Schema Validator",
             "PyTorch LSTM Autoencoder Anomaly Detector"
         ],
@@ -187,7 +186,7 @@ async def execute_attack_test(request: Request, payload: AttackTestRequest):
         results.append({
             "name": "Stealth Physical Tampering & Sensor Anomaly Defense",
             "attack_type": "slowite",
-            "defense_layer": "Layer 4: PyTorch LSTM Autoencoder & Blockchain Ledger",
+            "defense_layer": "Layer 4: PyTorch LSTM Autoencoder & Signed Audit Log",
             "status": "DETECTED_BY_AI" if is_detected else "FLAGGED",
             "http_status": 200,
             "detail": (
