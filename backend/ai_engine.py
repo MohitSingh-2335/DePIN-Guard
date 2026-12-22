@@ -1,6 +1,7 @@
 import os
 import json
 import gc
+import math
 from collections import defaultdict, deque
 import numpy as np
 import torch
@@ -44,41 +45,56 @@ DEFAULT_ANOMALY_THRESHOLD = 0.163046
 
 
 class AnomalyDetector:
-    def __init__(self, model_path: str = None, scaler_path: str = None, threshold_path: str = None):
+    def __init__(
+        self,
+        model_path: str = None,
+        scaler_path: str = None,
+        threshold_path: str = None,
+        scaler_params_path: str = None,
+    ):
         base_dir = resolve_ai_service_dir()
         self.model_path = model_path or os.path.join(base_dir, "lstm_autoencoder.pth")
-        self.scaler_params_path = os.path.join(base_dir, "scaler_params.json")
+        self.scaler_params_path = scaler_params_path or (
+            scaler_path
+            if scaler_path and str(scaler_path).endswith(".json")
+            else os.path.join(base_dir, "scaler_params.json")
+        )
         self.scaler_path = scaler_path or os.path.join(base_dir, "scaler.save")
         self.threshold_path = threshold_path or os.path.join(base_dir, "threshold.txt")
+        self.channel_names = ["temperature", "vibration", "power_usage", "current_avg", "voltage_avg", "pressure"]
+
+        if not os.path.exists(self.model_path):
+            raise FileNotFoundError(f"LSTM model weights not found: {self.model_path}")
+        if not os.path.exists(self.scaler_params_path):
+            raise FileNotFoundError(f"Scaler parameters not found: {self.scaler_params_path}")
+        if not os.path.exists(self.threshold_path):
+            raise FileNotFoundError(f"Anomaly threshold file not found: {self.threshold_path}")
 
         self.model = LSTMAutoencoder(input_dim=6, hidden_dim=64)
-        if os.path.exists(self.model_path):
-            self.model.load_state_dict(torch.load(self.model_path, map_location=torch.device("cpu")))
+        self.model.load_state_dict(torch.load(self.model_path, map_location=torch.device("cpu")))
         self.model.eval()
 
-        # Lightweight vector scaler (zero dependency on scikit-learn or joblib)
-        self.scale = np.array([0.25062657, 0.35335689, 0.20618557, 0.07862872, 0.19193858, 0.00620424], dtype=np.float32)
-        self.min_val = np.array([-5.2406015, -0.03886926, 0.0, 0.0, -41.103645, -0.12079662], dtype=np.float32)
+        with open(self.scaler_params_path, "r", encoding="utf-8") as f:
+            params = json.load(f)
+        if not isinstance(params, dict) or "scale" not in params or "min" not in params:
+            raise ValueError(f"Invalid scaler schema in {self.scaler_params_path}")
+        if "channels" in params and params["channels"] != self.channel_names:
+            raise ValueError(f"Scaler channel order mismatch in {self.scaler_params_path}: {params['channels']}")
+        self.scale = np.array(params["scale"], dtype=np.float32)
+        self.min_val = np.array(params["min"], dtype=np.float32)
+        if self.scale.shape != (6,) or self.min_val.shape != (6,):
+            raise ValueError(f"Scaler parameters must have length 6 in {self.scaler_params_path}")
+        if not (np.all(np.isfinite(self.scale)) and np.all(np.isfinite(self.min_val))):
+            raise ValueError(f"Scaler parameters contain non-finite values in {self.scaler_params_path}")
 
-        if os.path.exists(self.scaler_params_path):
-            try:
-                with open(self.scaler_params_path, "r", encoding="utf-8") as f:
-                    params = json.load(f)
-                    self.scale = np.array(params["scale"], dtype=np.float32)
-                    self.min_val = np.array(params["min"], dtype=np.float32)
-            except Exception:
-                pass
-
-        self.threshold = DEFAULT_ANOMALY_THRESHOLD
-        if os.path.exists(self.threshold_path):
-            try:
-                with open(self.threshold_path, "r", encoding="utf-8") as f:
-                    self.threshold = float(f.read().strip())
-            except Exception:
-                self.threshold = DEFAULT_ANOMALY_THRESHOLD
+        with open(self.threshold_path, "r", encoding="utf-8") as f:
+            raw_threshold = f.read().strip()
+        threshold = float(raw_threshold)
+        if not math.isfinite(threshold) or threshold <= 0.0:
+            raise ValueError(f"Invalid anomaly threshold in {self.threshold_path}: {raw_threshold!r}")
+        self.threshold = threshold
 
         self.buffers = defaultdict(lambda: deque(maxlen=30))
-        self.channel_names = ["temperature", "vibration", "power_usage", "current_avg", "voltage_avg", "pressure"]
         gc.collect()
 
     def predict(
@@ -91,14 +107,17 @@ class AnomalyDetector:
         current_avg: float = 0.12,
         voltage_avg: float = 217.5
     ) -> dict:
-        raw_reading = np.array([
+        raw_values = [
             float(temperature),
             float(vibration),
             float(power_usage),
             float(current_avg),
             float(voltage_avg),
-            float(pressure)
-        ], dtype=np.float32)
+            float(pressure),
+        ]
+        if not all(math.isfinite(v) for v in raw_values):
+            raise ValueError("All 6 telemetry channel values must be finite numbers")
+        raw_reading = np.array(raw_values, dtype=np.float32)
 
         scaled_reading = raw_reading * self.scale + self.min_val
 
@@ -120,7 +139,8 @@ class AnomalyDetector:
         over_max = np.maximum(0.0, scaled_reading - 1.0)
         under_min = np.maximum(0.0, 0.0 - scaled_reading)
         bound_dev = float(np.max(np.maximum(over_max, under_min)))
-        loss = round(step_loss + (bound_dev * 1.0), 6)
+        # Match train.py and validate_retrained_model.py out-of-bounds penalty formula
+        loss = round(step_loss + (bound_dev * self.threshold * 2.0), 6)
         is_anomaly = bool(loss > self.threshold)
 
         ratio = loss / max(self.threshold, 1e-6)
