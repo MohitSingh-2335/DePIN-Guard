@@ -15,6 +15,7 @@ DATA_PLC = os.path.join(ROOT_DIR, "data", "plc_industrial_control_dataset (1).cs
 
 MODEL_PATH = os.path.join(os.path.dirname(__file__), "lstm_autoencoder.pth")
 SCALER_PATH = os.path.join(os.path.dirname(__file__), "scaler.save")
+SCALER_PARAMS_PATH = os.path.join(os.path.dirname(__file__), "scaler_params.json")
 THRESHOLD_PATH = os.path.join(os.path.dirname(__file__), "threshold.txt")
 METRICS_PATH = os.path.join(os.path.dirname(__file__), "metrics.json")
 
@@ -88,7 +89,16 @@ def train():
     scaler = MinMaxScaler()
     scaled_train = scaler.fit_transform(normal_train.values)
     joblib.dump(scaler, SCALER_PATH)
-    print(f"Saved 6-feature scaler to: {SCALER_PATH}")
+    scaler_params = {
+        "channels": feature_cols,
+        "scale": [float(v) for v in scaler.scale_],
+        "min": [float(v) for v in scaler.min_],
+        "data_min": [float(v) for v in scaler.data_min_],
+        "data_max": [float(v) for v in scaler.data_max_],
+    }
+    with open(SCALER_PARAMS_PATH, "w", encoding="utf-8") as f:
+        json.dump(scaler_params, f, indent=2)
+    print(f"Saved 6-feature scaler to: {SCALER_PATH} and {SCALER_PARAMS_PATH}")
     print(f"Scaler min: {scaler.data_min_} | max: {scaler.data_max_}")
 
     # Build temporal sliding sequences
