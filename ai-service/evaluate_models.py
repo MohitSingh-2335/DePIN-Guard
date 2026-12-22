@@ -11,7 +11,7 @@ from gnn_model import DeviceGCN, build_factory_adjacency_matrix
 
 ROOT_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 DATA_SENSORS = os.path.join(ROOT_DIR, "data", "sensor_data.csv")
-DATA_PLC = os.path.join(ROOT_DIR, "data", "plc_industrial_control_dataset (1).csv")
+DATA_PLC = os.path.join(ROOT_DIR, "data", "plc_industrial_control_dataset.csv")
 
 MODEL_PATH = os.path.join(os.path.dirname(__file__), "lstm_autoencoder.pth")
 GNN_MODEL_PATH = os.path.join(os.path.dirname(__file__), "gnn_model.pth")
