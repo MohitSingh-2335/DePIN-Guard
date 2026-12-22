@@ -151,7 +151,10 @@ def init_db():
             )
         """)
         if _use_postgres():
-            # Enforce append-only rows with real triggers; /api/reset uses TRUNCATE with API key auth.
+            # Drop legacy no-op rules so row triggers raise errors on UPDATE/DELETE.
+            # /api/reset still uses TRUNCATE behind API key auth.
+            cur.execute("DROP RULE IF EXISTS prevent_block_update ON ledger_blocks")
+            cur.execute("DROP RULE IF EXISTS prevent_block_delete ON ledger_blocks")
             cur.execute("""
                 CREATE OR REPLACE FUNCTION prevent_ledger_mutation()
                 RETURNS trigger AS $$
