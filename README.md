@@ -1,6 +1,6 @@
-# DePIN-Guard — Industrial IoT Anomaly Detection & Audit Ledger
+# DePIN-Guard — Industrial IoT Anomaly Detection & Signed Audit Log
 
-Real-time IIoT sensor monitoring, 6-channel PyTorch anomaly detection, and dual-organization Ed25519 + SHA-256 audit logging backed by MongoDB Atlas and a separate Vercel / Neon PostgreSQL peer node.
+IIoT telemetry replay, 6-channel PyTorch LSTM Autoencoder anomaly detection, and a two-service Ed25519 + SHA-256 append-only audit log backed by MongoDB Atlas and a separate Vercel / Neon PostgreSQL peer service.
 
 [![Live Demo](https://img.shields.io/badge/Demo-Live_Vercel_App-0ea5e9?style=flat-square)](https://frontend-zeta-seven-1vermysdae.vercel.app/)
 [![Backend Health](https://img.shields.io/badge/API-Render_Free_Tier-10b981?style=flat-square)](https://depin-guard-backend-nsvs.onrender.com/health)
@@ -21,23 +21,22 @@ Real-time IIoT sensor monitoring, 6-channel PyTorch anomaly detection, and dual-
 
 ```mermaid
 flowchart LR
-    Data["Dual CSV Datasets (data/)\n172,800 Sensor + 100,000 PLC Rows"] --> Ingest["Edge Feeder / Ingestor\n33 Machines · 6 Channels · HMAC-SHA256"]
-    Ingest --> API["FastAPI Backend (backend/main.py)\nSlowAPI 60/min · Pydantic v2 · JWT"]
-    API --> LSTM["PyTorch 6-Ch LSTM Autoencoder\n30-Step Window · Threshold 0.163046"]
-    API --> GNN["PyTorch DeviceGCN\n33-Node Factory Topology"]
-    LSTM --> DB["MongoDB Atlas M0 (ManufacturerMSP)\nsensor_data · fraud_alerts · blockchain_blocks"]
-    LSTM --> Fabric["MaintenanceMSP Peer (Vercel FastAPI + Neon PostgreSQL)\n2-Org Ed25519 Endorsement + Append-Only Chain"]
-    DB --> UI["React 18 + Vite Dashboard (Vercel)\nWebSocket /ws/live · Verify /api/blockchain/verify"]
+    Data["CSV Replay Datasets (data/)\n172,800 Sensor + 100,000 PLC Rows"] --> Ingest["Edge Feeder / Ingestor\n33 Simulated Nodes · 6 Channels · HMAC-SHA256"]
+    Ingest --> API["FastAPI Backend (backend/main.py)\nSlowAPI · Pydantic v2 · JWT Access Only · RBAC"]
+    API --> LSTM["PyTorch 6-Ch LSTM Autoencoder\n20,160 params · 30-Step Window · Threshold 0.163046"]
+    LSTM --> DB["MongoDB Atlas M0 (Org 1)\nsensor_data · fraud_alerts · blockchain_blocks"]
+    LSTM --> Peer["Org 2 Peer (Vercel FastAPI + Neon PostgreSQL)\nEd25519 Dual-Signed Append-Only Triggers"]
+    DB --> UI["React 18 + Vite Dashboard (Vercel)\nWebSocket /ws/live?token=... · /api/blockchain/verify"]
 ```
 
-- **Datasets Fused:** `data/sensor_data.csv` (Temperature, Vibration, Energy Consumption, 3-phase Current/Voltage) + `data/plc_industrial_control_dataset (1).csv` (Hydraulic Pressure, `emergency_stop`).
-- **Security Controls:** Browser UI authenticates via JWT Bearer tokens; edge telemetry ingestion (`iot/data_ingestor.py`) enforces `X-API-Key` + HMAC-SHA256 signatures, 24h timestamp freshness, SlowAPI `60/min` rate limiting, and Pydantic v2 validation.
-- **Role & Ownership:** Built in a 4-person college capstone team (Team Lead & AI Layer: LSTM Autoencoder, DeviceGCN, dataset fusion), then maintained solo (unified FastAPI canonical stats, autonomous feeder, security hardening, and React dashboard fixes). *Teammates built initial Fabric Go chaincode (Priyanshu Sahu), initial React views (Vineet Singh), and auth routes (Prateek).*
+- **Datasets:** `data/sensor_data.csv` (10 sensors, `2026-09-01` to `2026-09-06`) positionally joined with `data/plc_industrial_control_dataset (1).csv` (no timestamp column). Details and caveats in [`docs/data-card.md`](docs/data-card.md).
+- **Security Controls:** Access-only JWTs (`type="access"`), `admin` role checks on `/api/data/reset` and `/api/data/export`, canonical full-payload HMAC-SHA256 across all 6 channels on every ingestion path (including internal feeder), authenticated WebSocket handshake, fail-closed Ed25519/API-key checks outside `APP_ENV=dev`, and explicit CORS allowlist (no wildcard `*.vercel.app`).
+- **Role & Ownership:** 4-person college capstone team (Team Lead & AI Layer: LSTM Autoencoder, DeviceGCN, dataset pipeline), then maintained solo (API security hardening, unified stats, 2-service signed audit log, tests, and React honesty fixes). *Teammates built reference Go chaincode (Priyanshu Sahu), initial React views (Vineet Singh), and initial auth routes (Prateek).*
 
-### Scope & Documentation Index
-- **Included:** 33-machine industrial SCADA monitoring, 6-channel PyTorch LSTM + DeviceGCN scoring, MongoDB Atlas persistence, 2-Org Ed25519 consortium ledger (`ManufacturerMSP` + `MaintenanceMSP` with SHA-256 fallback), and 17 automated tests.
-- **Excluded:** Physical PLC hardware streaming, hardware MQTT broker, multi-container Docker Fabric orderers, and per-machine adaptive anomaly thresholds.
-- **Reports:** [`AI Evaluation Report`](docs/reports/ai_evaluation.md) · [`Neon Compute & Batching Incident`](docs/incidents/2026-12-17-neon-compute-and-batch-anchoring.md) · [`Consortium Ledger & Hydration Incident`](docs/incidents/2026-12-08-consortium-ledger-and-hydration-fix.md) · [`Security & Threshold Incident`](docs/incidents/2026-12-04-security-and-threshold-alignment.md) · [`CHANGELOG.md`](CHANGELOG.md).
+### Scope & Reports
+- **Included:** 33-node simulated dashboard replay, 6-channel PyTorch LSTM Autoencoder (plus offline/experimental `DeviceGCN` snapshots), MongoDB persistence, 2-service Ed25519 + SHA-256 audit log (Org 2 PostgreSQL triggers block `UPDATE`/`DELETE`), and `34` automated offline tests.
+- **Excluded:** Physical PLC hardware, MQTT broker, deployed Hyperledger Fabric network (`blockchain/` is reference code only), and per-machine adaptive thresholds.
+- **Reports:** [`Data Card`](docs/data-card.md) · [`AI Evaluation Report`](docs/reports/ai_evaluation.md) · [`Neon Compute & Batching Incident`](docs/incidents/2026-12-17-neon-compute-and-batch-anchoring.md) · [`Consortium Ledger Incident`](docs/incidents/2026-12-08-consortium-ledger-and-hydration-fix.md) · [`Security & Threshold Incident`](docs/incidents/2026-12-04-security-and-threshold-alignment.md) · [`CHANGELOG.md`](CHANGELOG.md).
 
 ---
 
@@ -45,25 +44,26 @@ flowchart LR
 
 | Benchmark / Check | Scope & Split | Result | Source / Command |
 |---|---|---|---:|
-| **6-Ch LSTM Autoencoder** | Held-out 20% split (`3,426` sequences; threshold `0.163046`) | `78.72%` Acc · `51.16%` Prec · `17.96%` Rec · `26.59%` F1 | [`ai-service/metrics.json`](ai-service/metrics.json) |
-| **6-Ch LSTM (Fault Injection)** | `200` samples (`150` normal + `50` synthetic spikes) | `94.00%` Acc · `83.93%` Prec · `94.00%` Rec (`TP=47, FP=9`) | [`ai-service/validate_retrained_model.py`](ai-service/validate_retrained_model.py) |
-| **DeviceGCN (33 Nodes)** | Held-out 20% graph snapshots (`3,465` nodes) | `89.61%` Acc · `86.29%` Prec · `61.13%` Rec · `71.56%` F1 | [`ai-service/validate_retrained_model.py`](ai-service/validate_retrained_model.py) |
-| **Automated Test Suite** | AI engine, GNN scheduler, JWT/HMAC/SlowAPI, 2-org ledger & batch tamper checks | `17 passed` (offline MongoDB & SQLite peer) | [`tests/`](tests/) (`pytest tests/ -v`) |
-
-- **Documentation & Reports:** [`AI Evaluation Report`](docs/reports/ai_evaluation.md) · [`Neon Compute & Batching Incident`](docs/incidents/2026-12-17-neon-compute-and-batch-anchoring.md) · [`Consortium Ledger & Hydration Incident`](docs/incidents/2026-12-08-consortium-ledger-and-hydration-fix.md) · [`Security & Threshold Incident`](docs/incidents/2026-12-04-security-and-threshold-alignment.md) · [`CHANGELOG.md`](CHANGELOG.md)
+| **6-Ch LSTM Autoencoder** | Held-out 20% split (`3,426` sequences; threshold `0.163046`) | `78.72%` Acc (vs `78.55%` majority) · `51.16%` Prec · `17.96%` Rec · `26.59%` F1 | [`ai-service/metrics.json`](ai-service/metrics.json) |
+| **6-Ch LSTM (Fault Injection)** | `200` samples (`150` normal + `50` synthetic spikes; raw & serving formula) | `94.00%` Acc · `83.93%` Prec · `94.00%` Rec (`TP=47, FP=9`) | [`ai-service/validate_retrained_model.py`](ai-service/validate_retrained_model.py) |
+| **DeviceGCN (33 Nodes, Offline)** | Held-out 20% snapshots (`3,465` nodes; `146` params) | `89.61%` Acc · `86.29%` Prec · `61.13%` Rec · `71.56%` F1 | [`ai-service/validate_retrained_model.py`](ai-service/validate_retrained_model.py) |
+| **Automated Test Suite** | AI parity/fail-loud, RBAC, HMAC, WS auth, CORS, 2-service ledger & tamper checks | `34 passed` (`2` Starlette warnings) | [`tests/`](tests/) (`pytest tests/ -v`) |
+| **Frontend Lint & Build** | ESLint baseline rules + Vite production bundle | Exit `0` (`770` modules) | `cd frontend && npm run lint && npm run build` |
 
 ---
 
 ## 3. Quick Start & Repository Layout
 
-### Local Setup & Verification
 ```bash
 git clone https://github.com/MohitSingh-2335/DePIN-Guard.git
 cd DePIN-Guard
-cp .env.example .env                 # Add MONGODB_URI, JWT_SECRET_KEY, and DEPIN_API_KEY
+cp .env.example .env                 # Add MONGODB_URI, JWT_SECRET_KEY, DEPIN_API_KEY (APP_ENV=dev for local keys)
 
 pip install -r backend/requirements.txt pytest httpx
-pytest tests/ -v                     # 17 unit, security, and consortium ledger tests
+pytest tests/ -v                     # 34 offline unit, security, and audit-log tests
+
+# Optional: offline training / model validation (adds pandas, scikit-learn, joblib)
+pip install -r ai-service/requirements.txt
 python ai-service/validate_retrained_model.py
 
 cd backend && uvicorn main:app --host 0.0.0.0 --port 8000
@@ -71,30 +71,29 @@ cd backend && uvicorn main:app --host 0.0.0.0 --port 8000
 cd frontend && npm install && npm run dev
 ```
 
-### Structure
 ```text
 DePIN-Guard/
-├── README.md                        # Overview, benchmarks & report links
-├── CHANGELOG.md                     # Version history (v1.0.0 -> v1.2.0)
+├── README.md                        # Overview, verified benchmarks & report links
+├── CHANGELOG.md                     # Version history (v1.0.0 -> v1.4.0)
 ├── LICENSE                          # MIT License
 ├── .env.example                     # Root environment variable template
 ├── docker-compose.yml / run.py      # Multi-container and local dev runners
-├── ai-service/                      # LSTM Autoencoder, DeviceGCN, scalers & validation
+├── ai-service/                      # LSTM Autoencoder, offline DeviceGCN, scalers & validation
 ├── backend/                         # FastAPI service, Ed25519 ledger, AI engine, routes
-├── blockchain/                      # Reference Hyperledger Fabric v2.5 Go chaincode & configs
+├── blockchain/                      # Reference Hyperledger Fabric v2.5 Go chaincode (not deployed)
 ├── data/                            # Dual industrial CSV datasets
-├── deployment/hf-fabric-space/      # Org 2 MaintenanceMSP peer (Vercel FastAPI + PostgreSQL)
-├── docs/                            # AI report, incident notes & UI screenshots
+├── deployment/hf-fabric-space/      # Org 2 peer service (Vercel FastAPI + Neon PostgreSQL)
+├── docs/                            # Data card, AI report, incident notes & UI screenshots
 ├── frontend/                        # React 18 + Vite dashboard (Vercel)
 ├── iot/data_ingestor.py             # Standalone HMAC-signed telemetry streamer
-└── tests/                           # Pytest suite (AI, API security, 2-org ledger, ingestor)
+└── tests/                           # Pytest suite (AI, API security, audit log, ingestor)
 ```
 
 ---
 
 ## 4. Known Limitations & License
 
-- **Single Shared Threshold:** All 33 machines use one MSE threshold (`0.163046`), which keeps gradual drift recall at `17.96%` on raw held-out logs compared to `94.00%` on large spikes; per-machine calibration is not yet implemented.
-- **Consortium Model & Free-Tier Hosting:** Live deployment replays historical CSV streams rather than physical PLCs, keeps Render active via HTTP health checks, and implements a lightweight 2-org Ed25519 + SHA-256 consortium (`ManufacturerMSP` on Render/MongoDB Atlas + `MaintenanceMSP` on Vercel/Neon PostgreSQL, matching `blockchain/chaincode-go/chaincode/smartcontract.go`) instead of full Hyperledger Fabric Docker containers (which exceed free-tier RAM), falling back cleanly to Org 1 signed blocks if Org 2 is unreachable.
+- **Dataset & Model Limits:** `plc_industrial_control_dataset (1).csv` has no timestamp column and is aligned by row position. A single shared MSE threshold (`0.163046`) keeps gradual-drift recall at `17.96%` (`+0.17%` accuracy over majority baseline); synthetic spike recall (`94.00%`) is not field accuracy.
+- **Audit Log vs Hyperledger Fabric:** The live free-tier stack runs a two-service Ed25519 + SHA-256 append-only audit log (`ManufacturerMSP` Render/MongoDB Atlas + `MaintenanceMSP` Vercel/Neon PostgreSQL), not full multi-container Hyperledger Fabric orderers.
 
 Licensed under the [MIT License](LICENSE). Contact: `2335mohitsingh@gmail.com` · [GitHub](https://github.com/MohitSingh-2335) · [LinkedIn](https://www.linkedin.com/in/mohit-singh-172548253/)
