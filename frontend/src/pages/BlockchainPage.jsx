@@ -50,11 +50,7 @@ const BlockchainPage = () => {
     const intervalMs = getRefreshIntervalMs(6000);
     if (!intervalMs) return undefined;
     const interval = setInterval(fetchBlockchainData, intervalMs);
-    const totalPages = Math.max(1, Math.ceil(blocks.length / itemsPerPage));
-  const safePage = Math.min(currentPage, totalPages);
-  const pagedBlocks = blocks.slice((safePage - 1) * itemsPerPage, safePage * itemsPerPage);
-
-  return () => clearInterval(interval);
+    return () => clearInterval(interval);
   }, [fetchBlockchainData]);
 
   const handleVerifyLedger = async () => {
@@ -105,8 +101,8 @@ const BlockchainPage = () => {
       <div className="blockchain-container">
         <div className="page-header">
           <div>
-            <h1 className="page-title">Blockchain Consortium Ledger Explorer</h1>
-            <p className="page-subtitle">Immutable SHA-256 anomaly anchoring and transaction throughput synced with MongoDB</p>
+            <h1 className="page-title">Signed Audit-Log Explorer</h1>
+            <p className="page-subtitle">Two-service Ed25519 + SHA-256 append-only audit log synced across MongoDB (Org 1) and PostgreSQL (Org 2)</p>
           </div>
           <div className="blockchain-header-actions">
             <button
@@ -170,7 +166,7 @@ const BlockchainPage = () => {
           </div>
           <div className="stat-card-blockchain">
             <div className="stat-label-blockchain">Ledger Health</div>
-            <div className="stat-value-blockchain" style={{ color: '#22c55e' }}>
+            <div className="stat-value-blockchain" style={{ color: stats.networkStatus === 'Active' ? '#22c55e' : '#f59e0b' }}>
               {loading ? '...' : stats.networkStatus}
             </div>
           </div>
@@ -263,8 +259,8 @@ const BlockchainPage = () => {
                   <code className="detail-val break-all">{selectedBlock.prev_hash}</code>
                 </div>
                 <div className="detail-row">
-                  <span className="detail-key">Merkle Root:</span>
-                  <code className="detail-val break-all">{selectedBlock.merkle_root || 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855'}</code>
+                  <span className="detail-key">Payload Digest:</span>
+                  <code className="detail-val break-all">{selectedBlock.merkle_root || '—'}</code>
                 </div>
                 {selectedBlock.device_id && (
                   <div className="detail-row">
@@ -284,7 +280,7 @@ const BlockchainPage = () => {
                 </div>
                 <div className="detail-row">
                   <span className="detail-key">Endorser Org:</span>
-                  <span className="detail-val">{selectedBlock.endorser_org || 'Pending / Local Fallback'}</span>
+                  <span className="detail-val">{selectedBlock.endorser_org || (selectedBlock.mnt_signature ? 'MaintenanceMSP' : 'Pending / Org 1 Only')}</span>
                 </div>
                 <div className="detail-row">
                   <span className="detail-key">Ledger Mode:</span>
