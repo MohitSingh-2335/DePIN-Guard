@@ -7,6 +7,7 @@ Notable milestones and fixes for `DePIN-Guard`. Small formatting and chore edits
 ## [1.4.0] - 2026-12-22
 
 ### Security
+- Full write-up: [2026-12-22 Audit Hardening & Honesty Fixes](docs/incidents/2026-12-22-audit-hardening-and-honesty-fixes.md).
 - Enforced `admin` role on `/api/data/reset` and `/api/data/export`, restricted JWT auth to `type="access"` tokens across HTTP and `/ws/live`, added `10/min` auth rate limits, and removed bare ancestor `load_dotenv()` lookups (`backend/routes/auth.py`, `backend/routes/stream.py`, `iot/data_ingestor.py`).
 - Required explicit Ed25519/API keys outside `APP_ENV=dev` (`backend/ledger.py`, `backend/main.py`, `deployment/org2-audit-peer/app.py`), tightened CORS to explicit origins (dropping wildcard `*.vercel.app`/`*.onrender.com`), and enforced canonical full-payload HMAC-SHA256 verification on both API and internal feeder paths.
 - Replaced Org 2 PostgreSQL no-op `RULE` statements with `BEFORE UPDATE OR DELETE` triggers blocking mutations, added unique MongoDB index on `blockchain_blocks.index` with duplicate-key handling, and verified payload digests (`merkle_root`) on both peers.
