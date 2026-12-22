@@ -83,14 +83,19 @@ API_KEY = os.getenv("DEPIN_API_KEY")
 SECRET_KEY = os.getenv("JWT_SECRET_KEY")
 SENSOR_PAYLOAD_MAX_AGE_SECONDS = int(os.getenv("SENSOR_PAYLOAD_MAX_AGE_SECONDS", "86400"))
 
+APP_ENV = os.getenv("APP_ENV", "production").strip().lower()
+IS_DEV = APP_ENV == "dev"
+
 if not SECRET_KEY:
     raise RuntimeError("JWT_SECRET_KEY is required in .env before starting")
 if not API_KEY:
     raise RuntimeError("DEPIN_API_KEY is required in root .env before starting")
+if os.getenv("FABRIC_GATEWAY_URL", "").strip() and not os.getenv("MAINTENANCE_PUBLIC_KEY", "").strip() and not IS_DEV:
+    raise RuntimeError("MAINTENANCE_PUBLIC_KEY is required when FABRIC_GATEWAY_URL is set outside APP_ENV=dev")
 
-ORG1_PRIV_KEY, ORG1_PUB_HEX, ORG1_KEY_MODE = get_org1_identity(SECRET_KEY)
+ORG1_PRIV_KEY, ORG1_PUB_HEX, ORG1_KEY_MODE = get_org1_identity(SECRET_KEY, allow_dev_key=IS_DEV)
 if ORG1_KEY_MODE != "env_key":
-    print("Notice: Using derived ManufacturerMSP Ed25519 key; set MANUFACTURER_PRIVATE_KEY in production.")
+    print("Notice: Using derived dev ManufacturerMSP Ed25519 key (APP_ENV=dev).")
 
 # Initialize in-memory AI engine
 from ai_engine import AnomalyDetector
