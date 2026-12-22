@@ -139,7 +139,7 @@ class AnomalyDetector:
         over_max = np.maximum(0.0, scaled_reading - 1.0)
         under_min = np.maximum(0.0, 0.0 - scaled_reading)
         bound_dev = float(np.max(np.maximum(over_max, under_min)))
-        # Match train.py and validate_retrained_model.py out-of-bounds penalty formula
+        # Match train_lstm.py and evaluate_models.py out-of-bounds penalty formula
         loss = round(step_loss + (bound_dev * self.threshold * 2.0), 6)
         is_anomaly = bool(loss > self.threshold)
 
