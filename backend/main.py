@@ -28,32 +28,14 @@ from fastapi.security import APIKeyHeader, HTTPAuthorizationCredentials, HTTPBea
 from pydantic import BaseModel
 from dotenv import load_dotenv
 
-try:
-    from slowapi import Limiter, _rate_limit_exceeded_handler
-    from slowapi.util import get_remote_address
-    from slowapi.errors import RateLimitExceeded
-    limiter = Limiter(key_func=get_remote_address)
-    HAS_SLOWAPI = True
-except ImportError:
-    class DummyLimiter:
-        def limit(self, *args, **kwargs):
-            def decorator(func):
-                return func
-            return decorator
-    limiter = DummyLimiter()
-    _rate_limit_exceeded_handler = None
-    RateLimitExceeded = Exception
-    HAS_SLOWAPI = False
+import jwt
+from slowapi import _rate_limit_exceeded_handler
+from slowapi.errors import RateLimitExceeded
 
 try:
     from apscheduler.schedulers.background import BackgroundScheduler
 except ImportError:
     BackgroundScheduler = None
-
-try:
-    import jwt
-except ImportError:
-    jwt = None
 
 from database import (
     connect_to_mongo, close_mongo_connection, SensorDataModel, FraudAlertModel,
@@ -70,7 +52,12 @@ from routes.stream import (
 )
 from routes.fraud import router as fraud_router
 from routes.security import router as security_router
-from routes.auth import router as auth_router
+from routes.auth import (
+    get_user_role,
+    limiter,
+    router as auth_router,
+    verify_access_token_payload,
+)
 from ledger import (
     GENESIS_HASH,
     compute_block_hash,
@@ -423,9 +410,8 @@ async def lifespan(app: FastAPI):
 # App & rate limiting
 # ---------------------------------------------------------------------------
 app = FastAPI(title="DePIN-Guard API", version="1.0.0", lifespan=lifespan)
-if HAS_SLOWAPI and _rate_limit_exceeded_handler is not None:
-    app.state.limiter = limiter
-    app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
+app.state.limiter = limiter
+app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
 app.include_router(stream_router)
 app.include_router(auth_router)
 app.include_router(auth_router, prefix="/api")
@@ -442,7 +428,7 @@ async def verify_auth_or_api_key(
     api_key: Optional[str] = Security(api_key_header),
     auth: Optional[HTTPAuthorizationCredentials] = Depends(bearer_scheme),
 ):
-    if api_key and API_KEY and api_key == API_KEY:
+    if api_key and API_KEY and hmac.compare_digest(api_key, API_KEY):
         return {"auth": "api_key"}
 
     token = None
@@ -453,19 +439,29 @@ async def verify_auth_or_api_key(
         if auth_header.startswith("Bearer "):
             token = auth_header.split(" ", 1)[1].strip()
 
-    if token and jwt and SECRET_KEY:
-        try:
-            payload = jwt.decode(token, SECRET_KEY, algorithms=["HS256"])
-            user = payload.get("sub")
-            if user:
-                return {"auth": "jwt", "user": user}
-        except Exception:
-            pass
+    if token:
+        payload = verify_access_token_payload(token)
+        return {"auth": "jwt", "user": payload["sub"]}
 
     raise HTTPException(
         status_code=status.HTTP_401_UNAUTHORIZED,
         detail="Valid API key or authorization token required",
     )
+
+
+async def require_admin_or_api_key(
+    identity: dict = Depends(verify_auth_or_api_key),
+):
+    if identity.get("auth") == "api_key":
+        return identity
+
+    role = await get_user_role(identity["user"])
+    if role != "admin":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Admin role required",
+        )
+    return {**identity, "role": role}
 
 
 verify_api_key = verify_auth_or_api_key
@@ -1411,8 +1407,9 @@ async def process_data(request: Request, data: SensorData):
         raise HTTPException(status_code=500, detail=f"Error: {error_msg or 'Unknown error'}")
 
 
-@app.post("/api/data/reset", dependencies=[Depends(verify_api_key)])
-async def reset_telemetry_data():
+@app.post("/api/data/reset", dependencies=[Depends(require_admin_or_api_key)])
+@limiter.limit("10/minute")
+async def reset_telemetry_data(request: Request):
     """Reset sensor_data, fraud_alerts, and blockchain_blocks in MongoDB and re-seed genesis block."""
     global _last_ledger_anchor_ts
     _last_ledger_anchor_ts = 0.0
@@ -1450,13 +1447,9 @@ async def reset_telemetry_data():
 
 
 def verify_token(credentials: HTTPAuthorizationCredentials = Depends(bearer_scheme)):
-    if jwt is None:
-        return {"sub": "authenticated_user"}
-    try:
-        payload = jwt.decode(credentials.credentials, SECRET_KEY, algorithms=["HS256"])
-        return payload
-    except Exception:
-        raise HTTPException(status_code=401, detail="Invalid or expired token")
+    if not credentials or not credentials.credentials:
+        raise HTTPException(status_code=401, detail="Access token required")
+    return verify_access_token_payload(credentials.credentials)
 
 
 @app.post("/submit-data")
@@ -1504,8 +1497,9 @@ async def get_storage_status():
         return {"status": "ERROR", "message": str(e), "error": True}
 
 
-@app.get("/api/data/export", dependencies=[Depends(verify_api_key)])
-async def export_data():
+@app.get("/api/data/export", dependencies=[Depends(require_admin_or_api_key)])
+@limiter.limit("10/minute")
+async def export_data(request: Request):
     try:
         export_data_dict = await export_all_data()
         return {
