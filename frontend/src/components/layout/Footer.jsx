@@ -47,7 +47,7 @@ const Footer = () => {
           <h3 className="footer-title">Architecture</h3>
           <ul className="footer-links">
             <li><a href="/ai-analysis">LSTM Autoencoder Engine</a></li>
-            <li><a href="/blockchain">Consortium Blockchain Ledger</a></li>
+            <li><a href="/blockchain">Signed Audit-Log Ledger</a></li>
             <li><a href="/security">HMAC Security Verification</a></li>
             <li><a href="https://github.com/MohitSingh-2335/DePIN-Guard" target="_blank" rel="noopener noreferrer">Open-Source Repository</a></li>
             <li><a href="https://depin-guard-backend-nsvs.onrender.com/health" target="_blank" rel="noopener noreferrer">System Health Status</a></li>
@@ -58,7 +58,7 @@ const Footer = () => {
         <div className="footer-section">
           <h3 className="footer-title">Telemetry Integrity</h3>
           <p style={{ fontSize: '0.85rem', color: '#94a3b8', lineHeight: 1.6, marginBottom: '16px' }}>
-            All sensor payloads are HMAC-SHA256 authenticated, bounded to 33 plant machines, and cryptographically verified.
+            Ingested telemetry payloads are checked with HMAC-SHA256 when submitted with the configured API secret.
           </p>
           <div className="trust-badges">
             <div className="trust-badge">
