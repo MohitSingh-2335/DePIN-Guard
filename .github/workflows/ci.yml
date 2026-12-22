@@ -25,7 +25,7 @@ jobs:
 
     - name: Run Backend Syntax and Unit Tests
       run: |
-        python -m py_compile backend/main.py backend/ai_engine.py backend/database.py backend/fabric_manager.py backend/ledger.py deployment/hf-fabric-space/app.py iot/data_ingestor.py
+        python -m py_compile backend/main.py backend/ai_engine.py backend/database.py backend/org2_peer_client.py backend/ledger.py deployment/org2-audit-peer/app.py iot/data_ingestor.py
         pytest tests/ -v
 
     - name: Set up Node.js
