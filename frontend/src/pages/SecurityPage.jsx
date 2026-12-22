@@ -1,35 +1,30 @@
-import { useState, useEffect } from 'react';
+import { useState } from 'react';
 import Layout from '../components/layout/Layout';
-import { authenticatedFetch, BACKEND_URL } from '../utils/api';
+import { authenticatedFetch } from '../utils/api';
 import "./SecurityPage.css";
 
 const SecurityPage = () => {
-  const [currentUser, setCurrentUser] = useState('');
   const [attackLog, setAttackLog] = useState([]);
   const [running, setRunning] = useState(false);
   const [rateStats, setRateStats] = useState({ total: 0, blocked: 0 });
-
-  useEffect(() => {
-    const userEmail = localStorage.getItem('userEmail') || localStorage.getItem('userName') || 'Operator';
-    setCurrentUser(userEmail);
-  }, []);
+  const [lastCheckPassed, setLastCheckPassed] = useState(null);
 
   const securityControls = [
-    { tag: 'JWT', name: 'JWT Authentication', desc: 'Bearer tokens with 1-hour expiry', status: 'active', detail: 'HS256 signed tokens validated by FastAPI' },
-    { tag: 'Hash', name: 'bcrypt Hashing', desc: 'Passwords hashed before persistence', status: 'active', detail: 'Cost factor 12 - Salted hash in MongoDB' },
-    { tag: 'HMAC', name: 'HMAC-SHA256 Signatures', desc: 'Edge telemetry payload integrity check', status: 'active', detail: 'Constant-time hmac.compare_digest + 24h window' },
-    { tag: 'Rate', name: 'Rate Limiting', desc: '60 requests/min threshold per IP', status: 'active', detail: 'SlowAPI moving window - Returns HTTP 429' },
-    { tag: 'Input', name: 'Schema Validation', desc: 'Pydantic v2 rejects malformed JSON', status: 'active', detail: 'Strict numeric & timestamp parsing (HTTP 422)' },
-    { tag: 'Audit', name: 'Audit & Hash-Chain', desc: 'Requests logged and anomalies SHA-256 chained', status: 'active', detail: 'Method, path, latency + Merkle hash chain' },
+    { tag: 'JWT', name: 'JWT Authentication', desc: 'Access tokens with 1-hour expiry', status: 'configured', detail: 'HS256 signed access tokens (type="access") validated by FastAPI' },
+    { tag: 'Hash', name: 'bcrypt Hashing', desc: 'Passwords hashed before persistence', status: 'configured', detail: 'Cost factor 12 - Salted hash in MongoDB' },
+    { tag: 'HMAC', name: 'HMAC-SHA256 Signatures', desc: 'Canonical telemetry payload integrity check', status: 'configured', detail: 'Constant-time hmac.compare_digest across all 6 channels + timestamp' },
+    { tag: 'Rate', name: 'Rate Limiting', desc: '60/min ingest, 10/min login/signup', status: 'configured', detail: 'SlowAPI moving window - Returns HTTP 429' },
+    { tag: 'Input', name: 'Schema Validation', desc: 'Pydantic v2 rejects malformed JSON', status: 'configured', detail: 'Strict numeric & timestamp parsing (HTTP 422)' },
+    { tag: 'Audit', name: 'Signed Audit Log', desc: 'Anomalies signed across two services', status: 'configured', detail: 'Ed25519 + SHA-256 hash chain (Org 1 MongoDB + Org 2 PostgreSQL)' },
   ];
 
   const strideTable = [
-    { threat: 'Spoofing', category: 'Identity', control: 'JWT Bearer + Edge HMAC-SHA256' },
-    { threat: 'Tampering', category: 'Data Integrity', control: 'SHA-256 hash chain + HF Fabric gateway' },
-    { threat: 'Repudiation', category: 'Non-Repudiation', control: 'Audit log middleware & block timestamps' },
+    { threat: 'Spoofing', category: 'Identity', control: 'JWT Bearer (access only) + Edge HMAC-SHA256' },
+    { threat: 'Tampering', category: 'Data Integrity', control: 'Ed25519 + SHA-256 dual-signed append-only audit log' },
+    { threat: 'Repudiation', category: 'Non-Repudiation', control: 'Request audit log & signed block timestamps' },
     { threat: 'Info Disclosure', category: 'Confidentiality', control: 'HTTPS transport, bcrypt & CORS allowlist' },
-    { threat: 'Denial of Service', category: 'Availability', control: 'SlowAPI 60/min limiter' },
-    { threat: 'Elevation of Privilege', category: 'Authorization', control: 'Verified Bearer JWT required on dashboard routes' },
+    { threat: 'Denial of Service', category: 'Availability', control: 'SlowAPI rate limiters (per-process memory)' },
+    { threat: 'Elevation of Privilege', category: 'Authorization', control: 'Role checks (admin) on reset/export routes' },
   ];
 
   const runAttackSimulation = async (attackType = 'all') => {
@@ -53,14 +48,18 @@ const SecurityPage = () => {
           time: new Date().toLocaleTimeString(),
           isSuccess: r.status === 'BLOCKED' || r.status === 'DETECTED_BY_AI'
         })));
+        const blockedCount = results.filter(r => r.status === 'BLOCKED' || r.status === 'DETECTED_BY_AI').length;
         setRateStats({
           total: results.length,
-          blocked: results.filter(r => r.status === 'BLOCKED' || r.status === 'DETECTED_BY_AI').length
+          blocked: blockedCount
         });
+        setLastCheckPassed(results.length > 0 && blockedCount === results.length);
       } else {
+        setLastCheckPassed(false);
         throw new Error(`Server returned HTTP ${res?.status || 'network error'}`);
       }
     } catch (err) {
+      setLastCheckPassed(false);
       setAttackLog([{
         type: 'Security Challenge Execution',
         result: 'ERROR',
@@ -81,25 +80,32 @@ const SecurityPage = () => {
             <p className="page-subtitle">Defense-in-depth security controls and runtime diagnostics</p>
           </div>
           <div style={{ display: 'flex', gap: 12, alignItems: 'center' }}>
-            <div className="security-overall-badge"><span className="badge-dot" /> All Systems Secure</div>
+            <div className="security-overall-badge">
+              <span className="badge-dot" style={{ background: lastCheckPassed === true ? '#22c55e' : lastCheckPassed === false ? '#ef4444' : '#f59e0b' }} />
+              {lastCheckPassed === true
+                ? `Last Check: ${rateStats.blocked}/${rateStats.total} Passed`
+                : lastCheckPassed === false
+                ? 'Last Check: Issues Detected'
+                : 'Not Verified Yet — Run Checks Below'}
+            </div>
           </div>
         </div>
 
         <div className="security-stats">
-          <div className="sec-stat-card"><div className="sec-stat-num">{securityControls.length}</div><div className="sec-stat-lbl">Controls Active</div></div>
-          <div className="sec-stat-card"><div className="sec-stat-num" style={{ color: '#22c55e' }}>6/6</div><div className="sec-stat-lbl">STRIDE Mitigated</div></div>
-          <div className="sec-stat-card"><div className="sec-stat-num" style={{ color: '#0ea5e9' }}>4</div><div className="sec-stat-lbl">Defense Layers</div></div>
-          <div className="sec-stat-card"><div className="sec-stat-num" style={{ color: '#f59e0b' }}>60/min</div><div className="sec-stat-lbl">Rate Limit</div></div>
+          <div className="sec-stat-card"><div className="sec-stat-num">{securityControls.length}</div><div className="sec-stat-lbl">Controls Configured</div></div>
+          <div className="sec-stat-card"><div className="sec-stat-num" style={{ color: lastCheckPassed === true ? '#22c55e' : lastCheckPassed === false ? '#ef4444' : '#94a3b8' }}>{rateStats.total > 0 ? `${rateStats.blocked}/${rateStats.total}` : '—'}</div><div className="sec-stat-lbl">Last Check Result</div></div>
+          <div className="sec-stat-card"><div className="sec-stat-num" style={{ color: '#0ea5e9' }}>4</div><div className="sec-stat-lbl">Checkable Layers</div></div>
+          <div className="sec-stat-card"><div className="sec-stat-num" style={{ color: '#f59e0b' }}>60/min</div><div className="sec-stat-lbl">Ingest Limit</div></div>
         </div>
 
         <div className="sec-section">
-          <h2 className="sec-section-title">Active Security Controls</h2>
+          <h2 className="sec-section-title">Configured Security Controls</h2>
           <div className="controls-grid">
             {securityControls.map((ctrl, i) => (
               <div className="control-card" key={i}>
                 <div className="control-header">
                   <span className="control-icon" style={{ fontWeight: 'bold', color: '#0ea5e9' }}>[{ctrl.tag}]</span>
-                  <div className="control-status active">Active</div>
+                  <div className="control-status active">Configured</div>
                 </div>
                 <h3 className="control-name">{ctrl.name}</h3>
                 <p className="control-desc">{ctrl.desc}</p>
@@ -122,7 +128,7 @@ const SecurityPage = () => {
                     <td className="threat-name">{row.threat}</td>
                     <td className="threat-cat">{row.category}</td>
                     <td className="threat-ctrl">{row.control}</td>
-                    <td><span className="mitigated-badge">Mitigated</span></td>
+                    <td><span className="mitigated-badge">Mapped</span></td>
                   </tr>
                 ))}
               </tbody>
@@ -182,7 +188,7 @@ const SecurityPage = () => {
               </div>
             ))}
             {attackLog.length > 0 && rateStats.blocked === attackLog.length && !running && (
-              <div className="attack-summary">Defense in depth verified: All attack vectors blocked or detected by AI.</div>
+              <div className="attack-summary">All executed runtime checks behaved as expected (this covers the 4 tested checks, not a full penetration test).</div>
             )}
           </div>
         </div>
