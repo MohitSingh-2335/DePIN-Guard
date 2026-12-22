@@ -12,8 +12,8 @@ import asyncio
 import hashlib
 import hmac
 import json
+import logging
 import math
-import tempfile
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from typing import Optional
@@ -482,10 +482,10 @@ default_origins = [
     "http://localhost:5173",
     "http://127.0.0.1:3000",
     "http://127.0.0.1:5173",
+    "https://frontend-zeta-seven-1vermysdae.vercel.app",
 ]
 cors_env = os.getenv("CORS_ALLOWED_ORIGINS", "")
-cors_regex_default = r"^https?:\/\/(localhost|127\.0\.0\.1|.*\.vercel\.app|.*\.onrender\.com)(:\d+)?$"
-cors_regex_env = os.getenv("CORS_ALLOWED_ORIGIN_REGEX", cors_regex_default).strip()
+cors_regex_env = os.getenv("CORS_ALLOWED_ORIGIN_REGEX", "").strip() or None
 trusted_origins = (
     [o.strip() for o in cors_env.split(",") if o.strip()]
     or default_origins
@@ -500,7 +500,13 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-AUDIT_LOG_PATH = os.path.join(tempfile.gettempdir(), "depin_audit.log")
+http_logger = logging.getLogger("depin.http")
+if not http_logger.handlers:
+    _handler = logging.StreamHandler(sys.stdout)
+    _handler.setFormatter(logging.Formatter("%(message)s"))
+    http_logger.addHandler(_handler)
+    http_logger.setLevel(logging.INFO)
+    http_logger.propagate = False
 
 
 @app.middleware("http")
@@ -511,18 +517,14 @@ async def audit_logger(request: Request, call_next):
         mark_viewer_activity()
     record_request_health(response.status_code)
     duration = (_time.time() - start) * 1000
-    log_line = (
-        f"{datetime.now(timezone.utc).isoformat()}"
-        f"|{request.method}"
-        f"|{request.url.path}"
-        f"|{response.status_code}"
-        f"|{duration:.1f}ms\n"
+    http_logger.info(
+        "%s|%s|%s|%s|%.1fms",
+        datetime.now(timezone.utc).isoformat(),
+        request.method,
+        request.url.path,
+        response.status_code,
+        duration,
     )
-    try:
-        with open(AUDIT_LOG_PATH, "a", encoding="utf-8") as log_f:
-            log_f.write(log_line)
-    except Exception:
-        pass
     return response
 
 
@@ -1208,7 +1210,10 @@ async def _execute_telemetry_pipeline(data: SensorData, anchor_ledger: bool = Tr
                         {"$set": {"anchored": True, "anchored_block": next_block_idx}},
                     )
             except Exception as exc:
-                print(f"MongoDB block insert notice: {exc}")
+                if getattr(exc, "code", None) == 11000:
+                    print(f"MongoDB duplicate block index #{next_block_idx} rejected; resyncing from DB")
+                else:
+                    print(f"MongoDB block insert notice: {exc}")
 
     # 4. Update in-memory fallback counters and synchronize with canonical MongoDB counts
     system_state["dashboard"]["total_scans"] += 1
