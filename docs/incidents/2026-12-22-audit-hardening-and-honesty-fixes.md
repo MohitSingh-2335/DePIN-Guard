@@ -1,7 +1,7 @@
 # Audit Hardening, Naming Cleanup & Database Migration (`2026-12-22`)
 
 - **Date:** 2026-12-22
-- **Status:** Merged to `main` (`fce5705`, PR #2); live Render CORS env check open
+- **Status:** Merged (`fce5705`, PR #2) and verified live across Render, Vercel Org 2, MongoDB Atlas, Neon PostgreSQL, and Frontend
 - **Scope:** Auth/RBAC, HMAC/WebSocket/CORS security, AI artifact parity, MongoDB unique index, Neon PostgreSQL triggers, UI honesty, path renames, and documentation
 
 ## Problem
@@ -29,11 +29,15 @@ Iterative college capstone additions mixed dev fallbacks with production startup
 
 ## Verification & Known Limitations
 - **Offline / CI (`fce5705`):** GitHub Actions `CI Pipeline` (`verify`) passed on PR #2 (`34 passed, 2 warnings`, `evaluate_models.py` exit `0`, frontend lint + build exit `0`).
-- **Live Post-Merge Check (`2026-12-22T08:15Z`):**
-  - Vercel Org 2 `/health`: `200`, `storage_backend: "neon_postgresql"`, `key_mode: "env_key"`, `db_queried: false`.
-  - Vercel Org 2 `/api/verify`: `200`, `verified: true`, `status: "VERIFIED"`, `checked_blocks: 34`, `issues: []`.
-  - Neon PostgreSQL: `PG_RULES: []`, `PG_TRIGGERS: ['trg_prevent_ledger_delete', 'trg_prevent_ledger_update']`, `LEDGER_BLOCKS_COUNT: 34`.
-  - Render `/api/health`: `200`; `/api/public/stats`: `200` (`scans: 1380, threats: 335, blocks: 34`); `/api/dashboard` unauthenticated: `401`.
+- **Live Post-Merge Check (`2026-12-22T08:28Z`):**
+  - Root cause of initial stale Render deploy: Render still held `MAINTENANCE_PRIVATE_KEY` (Org 2's private key) instead of `MAINTENANCE_PUBLIC_KEY` (Org 2's public key). Replaced with `MAINTENANCE_PUBLIC_KEY` and redeployed.
+  - Render `/api/health`: `200`; `/api/public/stats`: `200` (`scans: 1526, threats: 372, blocks: 35`); `/api/dashboard` and `/api/history` unauth: `401`.
+  - Render CORS: `https://evil.vercel.app` -> `ACAO=None`; `https://attacker.onrender.com` -> `ACAO=None`; `https://frontend-zeta-seven-1vermysdae.vercel.app` -> `ACAO` matched.
+  - Render `/api/security/status`: `200` (`controls_active` / `stride_mitigated` removed; `auth_rate_limit: "10/min"`).
+  - Render `/api/history?limit=1&offset=0`: `200` (`offset` and `limit` present).
+  - Render `/ws/live` without token: rejected with HTTP `403`.
+  - Render `/api/blockchain/verify`: `200` (`verified: true`, `dual_signed_blocks: 34`, `cross_peer_status: "SYNCED"`, `remote_blocks: 35`).
+  - Vercel Org 2 `/health` and `/api/verify`: `200` (`neon_postgresql`, `env_key`, `db_queried: false`, `checked_blocks: 35`, `issues: []`).
+  - Neon PostgreSQL: `PG_RULES: []`, `PG_TRIGGERS: ['trg_prevent_ledger_delete', 'trg_prevent_ledger_update']`.
   - Frontend root: `200`.
-- **Open Live Issue Observed:** Render returned `Access-Control-Allow-Origin: https://evil.vercel.app` during the check — either Render had not finished deploying `fce5705` yet, or `CORS_ALLOWED_ORIGIN_REGEX` is still set in Render's environment dashboard and needs clearing/redeploying.
-- **Known Limitations:** PostgreSQL row triggers do not block `TRUNCATE` (API-key-protected reset); `DeviceGCN` remains in the 5-minute backend scheduler until a separate cleanup PR; `docs/screenshots/` still shows pre-`v1.4.0` UI labels until recaptured.
+- **Known Limitations:** Live authenticated browser negative tests (e.g., ordinary user `403` on reset/export, refresh token `401`) remain quick manual checks; PostgreSQL row triggers do not block `TRUNCATE`; `DeviceGCN` remains in the 5-minute backend scheduler until a separate cleanup PR; `docs/screenshots/` still shows pre-`v1.4.0` UI labels until recaptured.
