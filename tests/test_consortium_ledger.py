@@ -289,9 +289,7 @@ def test_backend_consortium_pipeline_and_cross_peer_verify(client, tmp_path, mon
             "pressure": 240.0,
             "timestamp": now_iso,
         }
-        secret = os.environ["DEPIN_API_KEY"].encode("utf-8")
-        msg = f"{payload['device_id']}|{payload['temperature']}|{payload['vibration']}|{payload['power_usage']}|{payload['timestamp']}"
-        payload["signature"] = hmac.new(secret, msg.encode("utf-8"), hashlib.sha256).hexdigest()
+        payload["signature"] = backend_main._sensor_signature(backend_main.SensorData(**payload))
 
         api_headers = {"X-API-Key": os.environ["DEPIN_API_KEY"]}
         r_proc = client.post("/api/process_data", json=payload, headers=api_headers)
@@ -325,6 +323,7 @@ def test_backend_consortium_pipeline_and_cross_peer_verify(client, tmp_path, mon
             timestamp=datetime.now(timezone.utc).isoformat(),
             signature="",
         )
+        cooldown_sensor.signature = backend_main._sensor_signature(cooldown_sensor)
         cd_res = asyncio.run(backend_main._execute_telemetry_pipeline(cooldown_sensor, anchor_ledger=False))
         assert cd_res["anomaly"] is True
         assert cd_res["ledger_anchored"] is False
@@ -347,6 +346,7 @@ def test_backend_consortium_pipeline_and_cross_peer_verify(client, tmp_path, mon
             timestamp=datetime.now(timezone.utc).isoformat(),
             signature="",
         )
+        batch_sensor.signature = backend_main._sensor_signature(batch_sensor)
         batch_res = asyncio.run(backend_main._execute_telemetry_pipeline(batch_sensor, anchor_ledger=True))
         assert batch_res["ledger_anchored"] is True
         assert backend_main.system_state["blockchain"]["pending_hashes"] == []
