@@ -128,9 +128,6 @@ class SensorDataModel(BaseModel):
     hash: str = ""
     timestamp: datetime = Field(default_factory=utc_now)
 
-    class Config:
-        json_encoders = {datetime: lambda v: v.isoformat()}
-
 
 class AnomalyResultModel(BaseModel):
     device_id: str
@@ -156,9 +153,6 @@ class FraudAlertModel(BaseModel):
     sensor_doc_id: Optional[str] = None
     anomaly_data: Optional[dict] = None
     timestamp: datetime = Field(default_factory=utc_now)
-
-    class Config:
-        json_encoders = {datetime: lambda v: v.isoformat()}
 
 
 async def get_canonical_stats(fallback_state: Optional[dict] = None) -> dict:
