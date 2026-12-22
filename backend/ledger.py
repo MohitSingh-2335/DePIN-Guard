@@ -183,6 +183,11 @@ def verify_chain(
         if isinstance(batch_hashes, list) and batch_hashes:
             if make_batch_digest(batch_hashes) != payload_hash:
                 issues.append(f"Block #{idx} batch payload digest mismatch")
+        expected_merkle = make_merkle_root(
+            device_id, payload_hash, float(blk.get("anomaly_score", 0.0) or 0.0)
+        )
+        if merkle_root != expected_merkle:
+            issues.append(f"Block #{idx} payload digest (merkle_root) mismatch")
         record_id = blk.get("record_id") or make_record_id(device_id, ts)
         proposal_msg = make_proposal_message(
             record_id, device_id, payload_hash, bool(blk.get("is_anomaly", True)),
