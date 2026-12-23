@@ -3,7 +3,13 @@ import time
 from typing import Any, Dict, Optional
 import requests
 
-from ledger import make_endorse_message, make_proposal_message, verify_signature
+from ledger import (
+    compute_block_hash,
+    make_endorse_message,
+    make_merkle_root,
+    make_proposal_message,
+    verify_signature,
+)
 
 
 class ConsortiumClient:
@@ -72,6 +78,8 @@ class ConsortiumClient:
         mfr_signature: str,
         mfr_public_key: str,
         asset_type: str = "Industrial Machine",
+        expected_index: Optional[int] = None,
+        expected_prev_hash: Optional[str] = None,
     ) -> Dict[str, Any]:
         url = self.gateway_url()
         if not url:
@@ -94,26 +102,106 @@ class ConsortiumClient:
             if pinned_pub and remote_pub != pinned_pub:
                 return {"status": "error", "error": "Gateway MaintenanceMSP public key mismatch"}
 
+            remote_idx = int(data["index"])
+            remote_prev_hash = str(data["prev_hash"])
+            if expected_index is not None and remote_idx != int(expected_index):
+                return {"status": "error", "error": f"Org 2 block index mismatch: expected {expected_index}, got {remote_idx}"}
+            if expected_prev_hash is not None and remote_prev_hash != str(expected_prev_hash):
+                return {"status": "error", "error": f"Org 2 prev_hash mismatch at block #{remote_idx}"}
+
+            remote_rec = str(data.get("record_id", "")).strip().lower()
+            if remote_rec and remote_rec != str(record_id).strip().lower():
+                return {"status": "error", "error": f"Org 2 record_id mismatch at block #{remote_idx}"}
+
+            expected_merkle = make_merkle_root(device_id, payload_hash, anomaly_score)
+            remote_merkle = str(data.get("merkle_root", "")).strip().lower()
+            if remote_merkle != expected_merkle:
+                return {"status": "error", "error": f"Org 2 merkle_root digest mismatch at block #{remote_idx}"}
+
+            mnt_sig = str(data.get("mnt_signature", "")).strip()
             proposal_msg = make_proposal_message(
                 record_id, device_id, payload_hash, is_anomaly, anomaly_score, threshold, timestamp
             )
-            endorse_msg = make_endorse_message(proposal_msg, int(data["index"]), str(data["prev_hash"]))
-            if not verify_signature(remote_pub, endorse_msg, str(data.get("mnt_signature", ""))):
+            endorse_msg = make_endorse_message(proposal_msg, remote_idx, remote_prev_hash)
+            if not verify_signature(remote_pub, endorse_msg, mnt_sig):
                 return {"status": "error", "error": "Invalid MaintenanceMSP endorsement signature"}
+
+            expected_block_hash = compute_block_hash(
+                remote_idx, remote_prev_hash, expected_merkle, payload_hash, timestamp, mfr_signature, mnt_sig
+            )
+            if str(data.get("hash", "")).strip().lower() != expected_block_hash:
+                return {"status": "error", "error": f"Org 2 returned forged block_hash at block #{remote_idx}"}
 
             return {"status": "committed", "block": data}
         except Exception as exc:
             return {"status": "offline", "error": str(exc)}
 
-    def fetch_remote_blocks(self, limit: int = 500) -> Optional[Dict[str, Any]]:
+    def fetch_remote_blocks(self, limit: int = 500, ascending: bool = True, min_index: int = 0) -> Optional[Dict[str, Any]]:
         url = self.gateway_url()
         if not url:
             return None
         try:
-            res = requests.get(f"{url}/api/blocks", params={"limit": limit}, timeout=self.timeout_seconds)
+            params = {
+                "limit": max(1, min(int(limit), 5000)),
+                "order": "asc" if ascending else "desc",
+                "min_index": max(0, int(min_index)),
+            }
+            res = requests.get(f"{url}/api/blocks", params=params, timeout=self.timeout_seconds)
             return res.json() if res.status_code == 200 else None
         except Exception:
             return None
+
+    def fetch_all_remote_blocks(self, batch_size: int = 1000, max_pages: int = 20) -> Optional[Dict[str, Any]]:
+        """Fetch Org 2 blocks in ascending index order across pages to avoid window truncation."""
+        all_blocks: list = []
+        min_index = 0
+        total_blocks = 0
+        storage_backend = "unknown"
+
+        for _ in range(max_pages):
+            page = self.fetch_remote_blocks(limit=batch_size, ascending=True, min_index=min_index)
+            if not page or not isinstance(page.get("blocks"), list):
+                return None if not all_blocks else {
+                    "blocks": all_blocks,
+                    "total_blocks": total_blocks,
+                    "storage_backend": storage_backend,
+                    "incomplete": True,
+                }
+            total_blocks = int(page.get("total_blocks", total_blocks))
+            storage_backend = page.get("storage_backend", storage_backend)
+            rows = page["blocks"]
+            if not rows:
+                break
+            all_blocks.extend(rows)
+            last_idx = int(rows[-1]["index"])
+            if len(rows) < batch_size or len(all_blocks) >= total_blocks:
+                return {
+                    "blocks": all_blocks,
+                    "total_blocks": total_blocks,
+                    "storage_backend": storage_backend,
+                    "incomplete": False,
+                }
+            min_index = last_idx + 1
+
+        return {
+            "blocks": all_blocks,
+            "total_blocks": total_blocks,
+            "storage_backend": storage_backend,
+            "incomplete": len(all_blocks) < total_blocks,
+        }
+
+    def check_reset_preflight(self) -> Dict[str, Any]:
+        url = self.gateway_url()
+        if not url:
+            return {"status": "unconfigured", "reset_enabled": True}
+        try:
+            res = requests.get(f"{url}/api/network-status", timeout=self.timeout_seconds)
+            if res.status_code != 200:
+                return {"status": "error", "http_status": res.status_code, "reset_enabled": False, "error": res.text[:200]}
+            data = res.json()
+            return {"status": "ok", "reset_enabled": bool(data.get("reset_enabled", False))}
+        except Exception as exc:
+            return {"status": "offline", "reset_enabled": False, "error": str(exc)}
 
     def reset_remote(self, api_key: str) -> Dict[str, Any]:
         url = self.gateway_url()

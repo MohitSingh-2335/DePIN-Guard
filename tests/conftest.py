@@ -19,6 +19,11 @@ os.environ["MONGODB_URI"] = "mongodb://127.0.0.1:29999/depin_test_offline"
 os.environ["FABRIC_GATEWAY_URL"] = ""
 os.environ["CORS_ALLOWED_ORIGINS"] = ""
 os.environ["CORS_ALLOWED_ORIGIN_REGEX"] = ""
+os.environ["MANUFACTURER_PRIVATE_KEY"] = ""
+os.environ["MANUFACTURER_PUBLIC_KEY"] = ""
+os.environ["MAINTENANCE_PRIVATE_KEY"] = ""
+os.environ["MAINTENANCE_PUBLIC_KEY"] = ""
+os.environ["ORG2_DATABASE_URL"] = ""
 
 
 @pytest.fixture(scope="module")

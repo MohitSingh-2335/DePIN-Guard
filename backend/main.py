@@ -1,6 +1,9 @@
 import time as _time
 import os
 import sys
+import threading
+from collections import OrderedDict
+from weakref import WeakKeyDictionary
 
 # Limit mathematical library threads to prevent memory spikes on free-tier containers (Render 512MB)
 os.environ["OMP_NUM_THREADS"] = "1"
@@ -16,16 +19,18 @@ import logging
 import math
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
-from typing import Optional
+from typing import Annotated, Optional
 
 _backend_dir = os.path.dirname(os.path.abspath(__file__))
 if _backend_dir not in sys.path:
     sys.path.insert(0, _backend_dir)
 
-from fastapi import FastAPI, HTTPException, Security, status, Depends, Request
+from fastapi import FastAPI, HTTPException, Query, Security, status, Depends, Request
+from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 from fastapi.security import APIKeyHeader, HTTPAuthorizationCredentials, HTTPBearer
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict, Field
 from dotenv import load_dotenv
 
 import jwt
@@ -55,6 +60,8 @@ from routes.security import router as security_router
 from routes.auth import (
     get_user_role,
     limiter,
+    require_admin_jwt,
+    require_user_jwt,
     router as auth_router,
     verify_access_token_payload,
 )
@@ -81,7 +88,34 @@ load_dotenv(os.path.join(ROOT_DIR, ".env"))
 
 API_KEY = os.getenv("DEPIN_API_KEY")
 SECRET_KEY = os.getenv("JWT_SECRET_KEY")
-SENSOR_PAYLOAD_MAX_AGE_SECONDS = int(os.getenv("SENSOR_PAYLOAD_MAX_AGE_SECONDS", "86400"))
+SENSOR_PAYLOAD_MAX_AGE_SECONDS = int(os.getenv("SENSOR_PAYLOAD_MAX_AGE_SECONDS", "300"))
+ALLOWED_DEVICE_IDS = frozenset(f"Device-{i:03d}" for i in range(33))
+_REPLAY_CACHE_MAX = max(100, int(os.getenv("TELEMETRY_REPLAY_CACHE_SIZE", "10000")))
+
+try:
+    from iot.data_ingestor import MACHINE_NAMES as CANONICAL_MACHINE_NAMES
+except ImportError:
+    CANONICAL_MACHINE_NAMES = {dev: dev for dev in ALLOWED_DEVICE_IDS}
+
+
+def _is_reset_enabled() -> bool:
+    return os.getenv("ALLOW_PRODUCTION_RESET", "false").strip().lower() in ("true", "1", "yes")
+
+
+# Process-local bounded TTL deduplication cache for (device_id, timestamp, signature).
+# Assumes a single active ingestion writer (single Uvicorn worker); does not deduplicate across restarts or multiple workers.
+_replay_cache: "OrderedDict[tuple, float]" = OrderedDict()
+_replay_cache_lock = threading.Lock()
+_anchor_locks: "WeakKeyDictionary[asyncio.AbstractEventLoop, asyncio.Lock]" = WeakKeyDictionary()
+
+
+def _get_anchor_lock() -> asyncio.Lock:
+    loop = asyncio.get_running_loop()
+    lock = _anchor_locks.get(loop)
+    if lock is None:
+        lock = asyncio.Lock()
+        _anchor_locks[loop] = lock
+    return lock
 
 APP_ENV = os.getenv("APP_ENV", "production").strip().lower()
 IS_DEV = APP_ENV == "dev"
@@ -417,24 +451,41 @@ async def lifespan(app: FastAPI):
 app = FastAPI(title="DePIN-Guard API", version="1.0.0", lifespan=lifespan)
 app.state.limiter = limiter
 app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
+
+
+def _sanitize_validation_errors(obj):
+    if isinstance(obj, float) and not math.isfinite(obj):
+        return str(obj)
+    if isinstance(obj, dict):
+        return {k: _sanitize_validation_errors(v) for k, v in obj.items()}
+    if isinstance(obj, (list, tuple)):
+        return [_sanitize_validation_errors(v) for v in obj]
+    if isinstance(obj, BaseException):
+        return str(obj)
+    return obj
+
+
+@app.exception_handler(RequestValidationError)
+async def _safe_validation_exception_handler(request: Request, exc: RequestValidationError):
+    return JSONResponse(status_code=422, content={"detail": _sanitize_validation_errors(exc.errors())})
 app.include_router(stream_router)
 app.include_router(auth_router)
 app.include_router(auth_router, prefix="/api")
 
 # ---------------------------------------------------------------------------
-# Security helpers
+# Security helpers (Strict Role & Credential Separation)
 # ---------------------------------------------------------------------------
 api_key_header = APIKeyHeader(name="X-API-Key", auto_error=False)
 bearer_scheme = HTTPBearer(auto_error=False)
 
 
-async def verify_auth_or_api_key(
+async def require_ingest_or_admin(
     request: Request,
     api_key: Optional[str] = Security(api_key_header),
     auth: Optional[HTTPAuthorizationCredentials] = Depends(bearer_scheme),
 ):
     if api_key and API_KEY and hmac.compare_digest(api_key, API_KEY):
-        return {"auth": "api_key"}
+        return {"auth": "ingest_api_key"}
 
     token = None
     if auth and auth.credentials:
@@ -446,33 +497,24 @@ async def verify_auth_or_api_key(
 
     if token:
         payload = verify_access_token_payload(token)
-        return {"auth": "jwt", "user": payload["sub"]}
+        role = await get_user_role(payload["sub"])
+        if role != "admin":
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Telemetry ingestion requires trusted ingestion API key or admin role",
+            )
+        return {"auth": "jwt", "user": payload["sub"], "role": role}
 
     raise HTTPException(
         status_code=status.HTTP_401_UNAUTHORIZED,
-        detail="Valid API key or authorization token required",
+        detail="Valid ingestion API key or admin authorization token required",
     )
 
 
-async def require_admin_or_api_key(
-    identity: dict = Depends(verify_auth_or_api_key),
-):
-    if identity.get("auth") == "api_key":
-        return identity
+verify_api_key = require_user_jwt
 
-    role = await get_user_role(identity["user"])
-    if role != "admin":
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="Admin role required",
-        )
-    return {**identity, "role": role}
-
-
-verify_api_key = verify_auth_or_api_key
-
-app.include_router(fraud_router, prefix="/api", dependencies=[Depends(verify_api_key)])
-app.include_router(security_router, prefix="/api", dependencies=[Depends(verify_api_key)])
+app.include_router(fraud_router, prefix="/api", dependencies=[Depends(require_user_jwt)])
+app.include_router(security_router, prefix="/api", dependencies=[Depends(require_user_jwt)])
 
 # ---------------------------------------------------------------------------
 # CORS
@@ -532,19 +574,21 @@ async def audit_logger(request: Request, call_next):
 # Data model
 # ---------------------------------------------------------------------------
 class SensorData(BaseModel):
-    device_id: str
+    model_config = ConfigDict(allow_inf_nan=False)
+
+    device_id: str = Field(..., min_length=3, max_length=32)
     temperature: float
     vibration: float
     power_usage: float
     pressure: float = 0.0
     current_avg: float = 0.12
     voltage_avg: float = 217.5
-    timestamp: str
-    signature: str = ""
-    machine_name: str = ""
-    alert_level: str = ""
-    status_short: str = ""
-    recommendations: list = []
+    timestamp: str = Field(..., min_length=10, max_length=64)
+    signature: str = Field(default="", max_length=128)
+    machine_name: str = Field(default="", max_length=200)
+    alert_level: str = Field(default="", max_length=32)
+    status_short: str = Field(default="", max_length=200)
+    recommendations: list[Annotated[str, Field(max_length=200)]] = Field(default_factory=list, max_length=10)
 
 
 def _sensor_signature(data: SensorData) -> str:
@@ -561,6 +605,21 @@ def _sensor_signature(data: SensorData) -> str:
         "timestamp": str(data.timestamp),
     }, sort_keys=True, separators=(",", ":"))
     return hmac.new(secret, message.encode("utf-8"), hashlib.sha256).hexdigest()
+
+
+def _check_and_record_replay(device_id: str, timestamp: str, signature: str):
+    ttl = max(300, SENSOR_PAYLOAD_MAX_AGE_SECONDS) if SENSOR_PAYLOAD_MAX_AGE_SECONDS > 0 else 300
+    now_mono = _time.monotonic()
+    key = (device_id, timestamp, signature)
+    with _replay_cache_lock:
+        expired_keys = [k for k, ts in _replay_cache.items() if (now_mono - ts) > ttl]
+        for k in expired_keys:
+            _replay_cache.pop(k, None)
+        if key in _replay_cache:
+            raise HTTPException(status_code=409, detail="Duplicate telemetry payload replay rejected")
+        _replay_cache[key] = now_mono
+        while len(_replay_cache) > _REPLAY_CACHE_MAX:
+            _replay_cache.popitem(last=False)
 
 
 def _verify_sensor_payload(data: SensorData):
@@ -580,6 +639,11 @@ def _verify_sensor_payload(data: SensorData):
     received_at_utc = received_at.astimezone(timezone.utc) if received_at.tzinfo else received_at.replace(tzinfo=timezone.utc)
     if SENSOR_PAYLOAD_MAX_AGE_SECONDS > 0 and abs((current_time - received_at_utc).total_seconds()) > SENSOR_PAYLOAD_MAX_AGE_SECONDS:
         raise HTTPException(status_code=403, detail="Sensor payload is stale")
+
+    if data.device_id not in ALLOWED_DEVICE_IDS:
+        raise HTTPException(status_code=403, detail="Unauthorized device_id")
+
+    _check_and_record_replay(data.device_id, data.timestamp, data.signature)
 
 
 # ---------------------------------------------------------------------------
@@ -738,16 +802,20 @@ async def get_blockchain():
 
 
 @app.get("/api/blockchain/verify", dependencies=[Depends(verify_api_key)])
-async def verify_blockchain_integrity(limit: int = 5000):
-    """Verify full hash-chain, Ed25519 dual signatures, and cross-peer Org 2 agreement."""
+async def verify_blockchain_integrity(limit: int = Query(default=5000, ge=1, le=5000)):
+    """Verify hash-chain, Ed25519 signatures, and two-way cross-peer Org 2 agreement."""
     import database as db_mod
     mongo_db = db_mod.db
 
     if mongo_db is not None:
+        local_total = await mongo_db["blockchain_blocks"].count_documents({})
         blocks_asc = await mongo_db["blockchain_blocks"].find({}, {"_id": 0}).sort("index", 1).limit(limit).to_list(limit)
     else:
-        blocks_asc = list(system_state["blockchain"]["all_blocks"])[-limit:]
+        all_mem = list(system_state["blockchain"]["all_blocks"])
+        local_total = len(all_mem)
+        blocks_asc = all_mem[:limit]
 
+    local_truncated = local_total > len(blocks_asc)
     pinned_mnt = fabric_client.pinned_mnt_public_key() if fabric_client is not None else ""
     gateway_status = (
         await asyncio.to_thread(fabric_client.network_status, True)
@@ -760,17 +828,22 @@ async def verify_blockchain_integrity(limit: int = 5000):
         pinned_mnt_pub=pinned_mnt or None,
     )
 
+    org2_configured = bool(fabric_client is not None and fabric_client.is_configured())
     cross_peer_status = "UNCONFIGURED"
     cross_peer_matched = 0
     cross_peer_mismatches = []
     remote_total = 0
+    remote_truncated = False
 
-    if fabric_client is not None and fabric_client.is_configured():
-        remote_data = await asyncio.to_thread(fabric_client.fetch_remote_blocks, limit)
+    if org2_configured:
+        remote_data = await asyncio.to_thread(fabric_client.fetch_remote_blocks, limit, True)
         if remote_data and isinstance(remote_data.get("blocks"), list):
             remote_blocks = {int(b["index"]): b for b in remote_data["blocks"]}
             remote_total = int(remote_data.get("total_blocks", len(remote_blocks)))
+            remote_truncated = remote_total > len(remote_blocks)
             local_by_idx = {int(b["index"]): b for b in blocks_asc if int(b.get("index", -1)) > 0}
+
+            # Check 1: every non-genesis block on Org 2 exists in Org 1 with matching hash
             for idx, r_blk in sorted(remote_blocks.items()):
                 if idx == 0:
                     continue
@@ -784,24 +857,74 @@ async def verify_blockchain_integrity(limit: int = 5000):
                 else:
                     cross_peer_matched += 1
 
+            # Check 2: every local dual-signed block in Org 1 exists on Org 2 with matching hash
+            for idx, l_blk in sorted(local_by_idx.items()):
+                is_dual = bool(l_blk.get("ledger_mode") == "consortium_2org" or l_blk.get("mnt_signature"))
+                if is_dual and idx not in remote_blocks:
+                    cross_peer_mismatches.append(f"Org 1 dual-signed block #{idx} missing on Org 2 peer")
+
             if cross_peer_mismatches:
                 cross_peer_status = "MISMATCH"
-            elif local_audit["dual_signed_blocks"] > 0 and cross_peer_matched == local_audit["dual_signed_blocks"]:
+            elif local_total == 1 and remote_total == 1 and 0 in remote_blocks:
                 cross_peer_status = "SYNCED"
-            elif cross_peer_matched > 0:
+            elif (
+                local_audit["dual_signed_blocks"] > 0
+                and local_audit["org1_only_blocks"] == 0
+                and cross_peer_matched == local_audit["dual_signed_blocks"]
+                and not (local_truncated or remote_truncated)
+            ):
+                cross_peer_status = "SYNCED"
+            elif cross_peer_matched > 0 or local_audit["org1_only_blocks"] > 0:
                 cross_peer_status = "PARTIAL_SYNC"
             else:
                 cross_peer_status = "NO_SHARED_BLOCKS"
         else:
             cross_peer_status = "OFFLINE"
 
-    overall_verified = bool(local_audit["verified"]) and (cross_peer_status != "MISMATCH")
+    range_truncated = bool(local_truncated or remote_truncated)
+    local_verified = bool(local_audit["verified"])
+    org2_reachable = bool(org2_configured and cross_peer_status not in ("UNCONFIGURED", "OFFLINE"))
+    consortium_verified = bool(org2_configured and local_verified and cross_peer_status == "SYNCED" and not range_truncated)
+
+    if org2_configured:
+        overall_verified = consortium_verified
+    else:
+        overall_verified = bool(local_verified and not local_truncated)
+
     combined_issues = list(local_audit["issues"]) + cross_peer_mismatches
-    overall_status = "MISMATCH" if cross_peer_mismatches else local_audit["status"]
+    if cross_peer_mismatches:
+        overall_status = "MISMATCH"
+        overall_reason = cross_peer_mismatches[0]
+    elif range_truncated:
+        overall_status = "PARTIAL_RANGE"
+        overall_reason = f"Verification window truncated at {limit} blocks (local={local_total}, remote={remote_total})"
+        combined_issues.append(overall_reason)
+    elif org2_configured and not local_verified:
+        overall_status = local_audit["status"]
+        overall_reason = local_audit.get("reason", overall_status)
+    elif org2_configured and cross_peer_status in ("OFFLINE", "NO_SHARED_BLOCKS", "PARTIAL_SYNC"):
+        overall_status = cross_peer_status
+        overall_reason = f"Local chain ok, but consortium cross-peer state is {cross_peer_status}"
+        combined_issues.append(overall_reason)
+    else:
+        overall_status = local_audit["status"]
+        overall_reason = local_audit.get("reason", overall_status)
+
+    verified_range = {
+        "from_index": int(blocks_asc[0]["index"]) if blocks_asc else None,
+        "to_index": int(blocks_asc[-1]["index"]) if blocks_asc else None,
+    }
 
     return {
         "verified": overall_verified,
+        "local_integrity_verified": local_verified,
+        "org2_configured": org2_configured,
+        "org2_reachable": org2_reachable,
+        "consortium_verified": consortium_verified,
         "status": overall_status,
+        "reason": overall_reason,
+        "truncated": range_truncated,
+        "verified_range": verified_range,
         "checked_blocks": local_audit["checked_blocks"],
         "dual_signed_blocks": local_audit["dual_signed_blocks"],
         "org1_only_blocks": local_audit["org1_only_blocks"],
@@ -1018,8 +1141,20 @@ async def _execute_telemetry_pipeline(data: SensorData, anchor_ledger: bool = Tr
 
     now_dt = datetime.now(timezone.utc)
     now_iso = now_dt.isoformat()
-    payload_dict = data.model_dump() if hasattr(data, "model_dump") else data.dict()
-    tx_hash = hashlib.sha256(json.dumps(payload_dict, sort_keys=True).encode()).hexdigest()
+    canonical_machine_name = CANONICAL_MACHINE_NAMES.get(data.device_id, data.device_id)
+    canonical_status_short = description if is_anomaly else "Machine operating within safe parameters"
+    canonical_tx_payload = {
+        "device_id": data.device_id,
+        "machine_name": canonical_machine_name,
+        "temperature": float(data.temperature),
+        "vibration": float(data.vibration),
+        "power_usage": float(data.power_usage),
+        "pressure": float(data.pressure),
+        "current_avg": float(getattr(data, "current_avg", 0.12)),
+        "voltage_avg": float(getattr(data, "voltage_avg", 217.5)),
+        "timestamp": data.timestamp,
+    }
+    tx_hash = hashlib.sha256(json.dumps(canonical_tx_payload, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
 
     # 2. Save reading to MongoDB sensor_data
     sensor_doc = SensorDataModel(
@@ -1038,8 +1173,8 @@ async def _execute_telemetry_pipeline(data: SensorData, anchor_ledger: bool = Tr
         severity=severity_val,
         description=description,
         recommendation=recommendation,
-        machine_name=data.machine_name or data.device_id,
-        status_short=description if is_anomaly else (data.status_short or "Machine operating within safe parameters"),
+        machine_name=canonical_machine_name,
+        status_short=canonical_status_short,
         hash=tx_hash,
         timestamp=now_dt,
     )
@@ -1083,68 +1218,70 @@ async def _execute_telemetry_pipeline(data: SensorData, anchor_ledger: bool = Tr
     if is_anomaly and anchor_ledger:
         import database as db_mod
         mongo_db = db_mod.db
-        pending_ids = []
-        batch_hashes = []
-        if mongo_db is not None:
-            latest_blk = await mongo_db["blockchain_blocks"].find_one({}, {"_id": 0, "index": 1, "hash": 1}, sort=[("index", -1)])
-            if latest_blk:
-                next_block_idx = int(latest_blk.get("index", 0)) + 1
-                previous_hash = str(latest_blk.get("hash", GENESIS_HASH))
+        async with _get_anchor_lock():
+            pending_ids = []
+            batch_hashes = []
+            if mongo_db is not None:
+                latest_blk = await mongo_db["blockchain_blocks"].find_one({}, {"_id": 0, "index": 1, "hash": 1}, sort=[("index", -1)])
+                if latest_blk:
+                    next_block_idx = int(latest_blk.get("index", 0)) + 1
+                    previous_hash = str(latest_blk.get("hash", GENESIS_HASH))
+                else:
+                    next_block_idx = 1
+                    previous_hash = GENESIS_HASH
+                pending_docs = await mongo_db["fraud_alerts"].find(
+                    {"anchored": False}, {"_id": 1, "anomaly_data.hash": 1}
+                ).to_list(length=5000)
+                for pdoc in pending_docs:
+                    pending_ids.append(pdoc["_id"])
+                    p_hash = (pdoc.get("anomaly_data") or {}).get("hash")
+                    if p_hash and p_hash not in batch_hashes:
+                        batch_hashes.append(p_hash)
+                if tx_hash not in batch_hashes:
+                    batch_hashes.append(tx_hash)
             else:
-                next_block_idx = 1
-                previous_hash = GENESIS_HASH
-            pending_docs = await mongo_db["fraud_alerts"].find(
-                {"anchored": False}, {"_id": 1, "anomaly_data.hash": 1}
-            ).to_list(length=5000)
-            for pdoc in pending_docs:
-                pending_ids.append(pdoc["_id"])
-                p_hash = (pdoc.get("anomaly_data") or {}).get("hash")
-                if p_hash and p_hash not in batch_hashes:
-                    batch_hashes.append(p_hash)
-            if tx_hash not in batch_hashes:
-                batch_hashes.append(tx_hash)
-        else:
-            last_mem = system_state["blockchain"]["all_blocks"][-1] if system_state["blockchain"]["all_blocks"] else {"index": 0, "hash": GENESIS_HASH}
-            next_block_idx = int(last_mem.get("index", 0)) + 1
-            previous_hash = str(last_mem.get("hash", GENESIS_HASH))
-            batch_hashes = list(dict.fromkeys([*system_state["blockchain"]["pending_hashes"], tx_hash]))
+                last_mem = system_state["blockchain"]["all_blocks"][-1] if system_state["blockchain"]["all_blocks"] else {"index": 0, "hash": GENESIS_HASH}
+                next_block_idx = int(last_mem.get("index", 0)) + 1
+                previous_hash = str(last_mem.get("hash", GENESIS_HASH))
+                batch_hashes = list(dict.fromkeys([*system_state["blockchain"]["pending_hashes"], tx_hash]))
 
-        batch_payload_hash = make_batch_digest(batch_hashes)
-        tx_count = len(batch_hashes)
+            batch_payload_hash = make_batch_digest(batch_hashes)
+            tx_count = len(batch_hashes)
 
-        record_id = make_record_id(data.device_id, now_iso)
-        merkle_root = make_merkle_root(data.device_id, batch_payload_hash, loss_val)
-        proposal_msg = make_proposal_message(
-            record_id, data.device_id, batch_payload_hash, is_anomaly, loss_val, threshold_val, now_iso
-        )
-        mfr_signature = sign_message(ORG1_PRIV_KEY, proposal_msg)
+            record_id = make_record_id(data.device_id, now_iso)
+            merkle_root = make_merkle_root(data.device_id, batch_payload_hash, loss_val)
+            proposal_msg = make_proposal_message(
+                record_id, data.device_id, batch_payload_hash, is_anomaly, loss_val, threshold_val, now_iso
+            )
+            mfr_signature = sign_message(ORG1_PRIV_KEY, proposal_msg)
 
-        mnt_signature = ""
-        mnt_public_key = ""
-        ledger_mode = "org1_hash_chain"
-        block_status = "pending_org2_endorsement"
-        org_msp = "ManufacturerMSP"
-        validator_name = "ManufacturerMSP-Org1"
-        org2_extra = {}
+            mnt_signature = ""
+            mnt_public_key = ""
+            ledger_mode = "org1_hash_chain"
+            block_status = "pending_org2_endorsement"
+            org_msp = "ManufacturerMSP"
+            validator_name = "ManufacturerMSP-Org1"
+            org2_extra = {}
 
-        if fabric_client is not None and fabric_client.is_configured():
-            try:
-                tx_result = await asyncio.to_thread(
-                    fabric_client.endorse_and_commit,
-                    record_id,
-                    data.device_id,
-                    batch_payload_hash,
-                    is_anomaly,
-                    loss_val,
-                    threshold_val,
-                    now_iso,
-                    mfr_signature,
-                    ORG1_PUB_HEX,
-                    data.machine_name or "Industrial Machine",
-                )
-                if tx_result.get("status") == "committed":
-                    remote_blk = tx_result["block"]
-                    if int(remote_blk["index"]) == next_block_idx and remote_blk["prev_hash"] == previous_hash:
+            if fabric_client is not None and fabric_client.is_configured():
+                try:
+                    tx_result = await asyncio.to_thread(
+                        fabric_client.endorse_and_commit,
+                        record_id,
+                        data.device_id,
+                        batch_payload_hash,
+                        is_anomaly,
+                        loss_val,
+                        threshold_val,
+                        now_iso,
+                        mfr_signature,
+                        ORG1_PUB_HEX,
+                        canonical_machine_name,
+                        next_block_idx,
+                        previous_hash,
+                    )
+                    if tx_result.get("status") == "committed":
+                        remote_blk = tx_result["block"]
                         mnt_signature = remote_blk["mnt_signature"]
                         mnt_public_key = remote_blk["mnt_public_key"]
                         block_hash = remote_blk["hash"]
@@ -1152,68 +1289,64 @@ async def _execute_telemetry_pipeline(data: SensorData, anchor_ledger: bool = Tr
                         block_status = "consortium_verified"
                         org_msp = "ManufacturerMSP + MaintenanceMSP"
                         validator_name = "ManufacturerMSP + MaintenanceMSP"
-                    else:
-                        org2_extra = {
-                            "org2_receipt_index": int(remote_blk["index"]),
-                            "org2_receipt_hash": str(remote_blk["hash"]),
-                        }
-                        print(f"Ledger index sync notice: Org1=#{next_block_idx} vs Org2=#{remote_blk['index']}")
-                elif tx_result.get("error"):
-                    print(f"Consortium peer notice: {tx_result.get('error')}")
-            except Exception as exc:
-                print(f"Consortium peer notice: {exc}")
+                    elif tx_result.get("error"):
+                        print(f"Consortium peer notice: {tx_result.get('error')}")
+                except Exception as exc:
+                    print(f"Consortium peer notice: {exc}")
 
-        if ledger_mode != "consortium_2org":
-            block_hash = compute_block_hash(
-                next_block_idx, previous_hash, merkle_root, batch_payload_hash, now_iso, mfr_signature, ""
-            )
+            if ledger_mode != "consortium_2org":
+                block_hash = compute_block_hash(
+                    next_block_idx, previous_hash, merkle_root, batch_payload_hash, now_iso, mfr_signature, ""
+                )
 
-        block_record = {
-            "index": next_block_idx,
-            "id": next_block_idx,
-            "hash": block_hash,
-            "prev_hash": previous_hash,
-            "merkle_root": merkle_root,
-            "payload_hash": batch_payload_hash,
-            "batch_hashes": batch_hashes,
-            "record_id": record_id,
-            "device_id": data.device_id,
-            "machine_name": data.machine_name or data.device_id,
-            "is_anomaly": is_anomaly,
-            "anomaly_score": round(loss_val, 6),
-            "threshold": round(threshold_val, 6),
-            "confidence": confidence_val,
-            "orgMSP": org_msp,
-            "mfr_signature": mfr_signature,
-            "mfr_public_key": ORG1_PUB_HEX,
-            "mnt_signature": mnt_signature,
-            "mnt_public_key": mnt_public_key,
-            "ledger_mode": ledger_mode,
-            "timestamp": now_iso,
-            "status": block_status,
-            "validator": validator_name,
-            "transactions": tx_count,
-            "tx_count": tx_count,
-            **org2_extra,
-        }
-        system_state["blockchain"]["all_blocks"].append(block_record)
-        system_state["blockchain"]["recent_blocks"].insert(0, block_record)
-        system_state["blockchain"]["recent_blocks"] = system_state["blockchain"]["recent_blocks"][:20]
-        system_state["blockchain"]["pending_hashes"].clear()
+            block_record = {
+                "index": next_block_idx,
+                "id": next_block_idx,
+                "hash": block_hash,
+                "prev_hash": previous_hash,
+                "merkle_root": merkle_root,
+                "payload_hash": batch_payload_hash,
+                "batch_hashes": batch_hashes,
+                "record_id": record_id,
+                "device_id": data.device_id,
+                "machine_name": canonical_machine_name,
+                "is_anomaly": is_anomaly,
+                "anomaly_score": round(loss_val, 6),
+                "threshold": round(threshold_val, 6),
+                "confidence": confidence_val,
+                "orgMSP": org_msp,
+                "mfr_signature": mfr_signature,
+                "mfr_public_key": ORG1_PUB_HEX,
+                "mnt_signature": mnt_signature,
+                "mnt_public_key": mnt_public_key,
+                "ledger_mode": ledger_mode,
+                "timestamp": now_iso,
+                "status": block_status,
+                "validator": validator_name,
+                "transactions": tx_count,
+                "tx_count": tx_count,
+                **org2_extra,
+            }
 
-        if mongo_db is not None:
-            try:
-                await mongo_db["blockchain_blocks"].insert_one(dict(block_record))
-                if pending_ids:
-                    await mongo_db["fraud_alerts"].update_many(
-                        {"_id": {"$in": pending_ids}},
-                        {"$set": {"anchored": True, "anchored_block": next_block_idx}},
+            if mongo_db is not None:
+                try:
+                    await mongo_db["blockchain_blocks"].insert_one(dict(block_record))
+                    if pending_ids:
+                        await mongo_db["fraud_alerts"].update_many(
+                            {"_id": {"$in": pending_ids}},
+                            {"$set": {"anchored": True, "anchored_block": next_block_idx}},
+                        )
+                except Exception as exc:
+                    print(f"MongoDB block insert error after ledger assembly: {exc}")
+                    raise HTTPException(
+                        status_code=500,
+                        detail="Local ledger persistence failed; cross-peer reconciliation required",
                     )
-            except Exception as exc:
-                if getattr(exc, "code", None) == 11000:
-                    print(f"MongoDB duplicate block index #{next_block_idx} rejected; resyncing from DB")
-                else:
-                    print(f"MongoDB block insert notice: {exc}")
+
+            system_state["blockchain"]["all_blocks"].append(block_record)
+            system_state["blockchain"]["recent_blocks"].insert(0, block_record)
+            system_state["blockchain"]["recent_blocks"] = system_state["blockchain"]["recent_blocks"][:20]
+            system_state["blockchain"]["pending_hashes"].clear()
 
     # 4. Update in-memory fallback counters and synchronize with canonical MongoDB counts
     system_state["dashboard"]["total_scans"] += 1
@@ -1242,7 +1375,7 @@ async def _execute_telemetry_pipeline(data: SensorData, anchor_ledger: bool = Tr
     system_state["latest_by_device"][data.device_id] = {
         "id": inserted_sensor_id or data.device_id,
         "device": data.device_id,
-        "machine_name": data.machine_name or data.device_id,
+        "machine_name": canonical_machine_name,
         "temp": data.temperature,
         "vib": data.vibration,
         "pwr": data.power_usage,
@@ -1250,7 +1383,7 @@ async def _execute_telemetry_pipeline(data: SensorData, anchor_ledger: bool = Tr
         "current_avg": getattr(data, "current_avg", 0.12),
         "voltage_avg": getattr(data, "voltage_avg", 217.5),
         "status": "critical" if is_anomaly else "normal",
-        "status_short": description if is_anomaly else (data.status_short or "Machine operating within safe parameters"),
+        "status_short": canonical_status_short,
         "recommendations": [recommendation],
         "loss": loss_val,
         "threshold": threshold_val,
@@ -1263,7 +1396,7 @@ async def _execute_telemetry_pipeline(data: SensorData, anchor_ledger: bool = Tr
     await broadcast_data({
         "id": inserted_sensor_id or f"{data.device_id}-{int(_time.time() * 1000)}",
         "device_id": data.device_id,
-        "machine_name": data.machine_name or data.device_id,
+        "machine_name": canonical_machine_name,
         "temperature": data.temperature,
         "vibration": data.vibration,
         "power_usage": data.power_usage,
@@ -1276,7 +1409,7 @@ async def _execute_telemetry_pipeline(data: SensorData, anchor_ledger: bool = Tr
         "confidence": confidence_val,
         "severity": severity_val,
         "status": "critical" if is_anomaly else "normal",
-        "status_short": description if is_anomaly else (data.status_short or "Machine operating within safe parameters"),
+        "status_short": canonical_status_short,
         "recommendation": recommendation,
         "hash": tx_hash,
         "timestamp": now_iso,
@@ -1290,7 +1423,7 @@ async def _execute_telemetry_pipeline(data: SensorData, anchor_ledger: bool = Tr
     system_state["history"].append({
         "id": inserted_sensor_id or str(c_stats["total_scans"]),
         "device": data.device_id,
-        "machine_name": data.machine_name or data.device_id,
+        "machine_name": canonical_machine_name,
         "hash": tx_hash,
         "value": f"{data.temperature}°C",
         "timestamp": now_iso,
@@ -1429,12 +1562,11 @@ async def autonomous_feeder_loop():
         register_feeder_wakeup(None, None)
 
 
-@app.post("/api/process_data", dependencies=[Depends(verify_api_key)])
-@app.post("/api/process-data", dependencies=[Depends(verify_api_key)])
+@app.post("/api/process_data", dependencies=[Depends(require_ingest_or_admin)])
+@app.post("/api/process-data", dependencies=[Depends(require_ingest_or_admin)])
 @limiter.limit("60/minute")
 async def process_data(request: Request, data: SensorData):
     try:
-        _verify_sensor_payload(data)
         return await _execute_telemetry_pipeline(data)
     except HTTPException:
         raise
@@ -1445,12 +1577,33 @@ async def process_data(request: Request, data: SensorData):
         raise HTTPException(status_code=500, detail=f"Error: {error_msg or 'Unknown error'}")
 
 
-@app.post("/api/data/reset", dependencies=[Depends(require_admin_or_api_key)])
+@app.post("/api/data/reset", dependencies=[Depends(require_admin_jwt)])
 @limiter.limit("10/minute")
 async def reset_telemetry_data(request: Request):
-    """Reset sensor_data, fraud_alerts, and blockchain_blocks in MongoDB and re-seed genesis block."""
+    """Coordinated, default-deny reset of Org 2 and Org 1 telemetry, alerts, and ledger."""
+    if not _is_reset_enabled():
+        raise HTTPException(
+            status_code=403,
+            detail="Ledger/telemetry reset is disabled by default; set ALLOW_PRODUCTION_RESET=true for maintenance",
+        )
+
     global _last_ledger_anchor_ts
-    _last_ledger_anchor_ts = 0.0
+    remote_reset = None
+    org2_configured = bool(fabric_client is not None and fabric_client.is_configured())
+    if org2_configured:
+        preflight = await asyncio.to_thread(fabric_client.check_reset_preflight)
+        if preflight.get("status") != "ok" or not preflight.get("reset_enabled"):
+            raise HTTPException(
+                status_code=409,
+                detail=f"Org 2 peer reset preflight declined ({preflight}); Org 1 left untouched",
+            )
+        remote_reset = await asyncio.to_thread(fabric_client.reset_remote, API_KEY)
+        if remote_reset.get("status") != "reset":
+            raise HTTPException(
+                status_code=502,
+                detail=f"Org 2 peer reset failed ({remote_reset}); Org 1 left untouched",
+            )
+
     import database as db_mod
     mongo_db = db_mod.db
     if mongo_db is not None:
@@ -1459,8 +1612,12 @@ async def reset_telemetry_data(request: Request):
             await mongo_db["fraud_alerts"].delete_many({})
             await mongo_db["blockchain_blocks"].delete_many({})
         except Exception as exc:
-            raise HTTPException(status_code=500, detail=f"Failed to reset MongoDB collections: {exc}")
+            raise HTTPException(
+                status_code=500,
+                detail=f"PARTIAL_RESET: Org 2 reset={'ok' if remote_reset else 'skipped'}, Org 1 MongoDB wipe failed: {exc}",
+            )
 
+    _last_ledger_anchor_ts = 0.0
     system_state["dashboard"].update({"total_scans": 0, "anomalies": 0, "normal_scans": 0, "uptime": get_measured_uptime()})
     system_state["ai"].update({"total_analyses": 0, "anomalies_found": 0, "recent_results": []})
     system_state["blockchain"].update({
@@ -1472,31 +1629,12 @@ async def reset_telemetry_data(request: Request):
     })
     system_state["history"].clear()
     await _setup_system_state()
-    remote_reset = None
-    if fabric_client is not None and fabric_client.is_configured():
-        remote_reset = await asyncio.to_thread(fabric_client.reset_remote, API_KEY)
     c_stats = await get_canonical_stats(system_state)
     return {
         "status": "success",
         "message": "All telemetry, alerts, and ledger blocks reset.",
         "stats": c_stats,
         "remote_reset": remote_reset,
-    }
-
-
-def verify_token(credentials: HTTPAuthorizationCredentials = Depends(bearer_scheme)):
-    if not credentials or not credentials.credentials:
-        raise HTTPException(status_code=401, detail="Access token required")
-    return verify_access_token_payload(credentials.credentials)
-
-
-@app.post("/submit-data")
-@limiter.limit("60/minute")
-async def submit_data(request: Request, data: dict, user=Depends(verify_token)):
-    await broadcast_data(data)
-    return {
-        "status": "Data accepted",
-        "user": user.get("user") or user.get("sub") or "unknown",
     }
 
 
@@ -1535,7 +1673,7 @@ async def get_storage_status():
         return {"status": "ERROR", "message": str(e), "error": True}
 
 
-@app.get("/api/data/export", dependencies=[Depends(require_admin_or_api_key)])
+@app.get("/api/data/export", dependencies=[Depends(require_admin_jwt)])
 @limiter.limit("10/minute")
 async def export_data(request: Request):
     try:

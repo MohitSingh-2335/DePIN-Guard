@@ -149,11 +149,15 @@ def verify_chain(
 ) -> Dict[str, Any]:
     """Verify hash continuity, SHA-256 digests, and Ed25519 signatures from Block #0."""
     if not blocks_asc:
+        msg = "No blocks found in ledger"
         return {
-            "verified": False, "status": "EMPTY_LEDGER", "checked_blocks": 0,
+            "verified": False, "status": "EMPTY_LEDGER", "reason": msg, "checked_blocks": 0,
             "dual_signed_blocks": 0, "org1_only_blocks": 0, "legacy_unsigned_blocks": 0,
-            "issues": ["No blocks found in ledger"],
+            "issues": [msg],
         }
+
+    norm_pinned_mfr = (pinned_mfr_pub or "").strip().lower()
+    norm_pinned_mnt = (pinned_mnt_pub or "").strip().lower()
 
     issues: List[str] = []
     dual_signed = org1_only = legacy_unsigned = 0
@@ -168,27 +172,48 @@ def verify_chain(
         if blk.get("prev_hash") != prev_blk.get("hash"):
             issues.append(f"Block #{idx} prev_hash does not match Block #{prev_idx} hash")
 
-        mfr_sig = blk.get("mfr_signature", "")
-        if not mfr_sig:
-            legacy_unsigned += 1
-            continue
-
-        mfr_pub = blk.get("mfr_public_key", "")
-        if pinned_mfr_pub and mfr_pub != pinned_mfr_pub:
-            issues.append(f"Block #{idx} ManufacturerMSP public key mismatch")
-
         ts, device_id = str(blk.get("timestamp", "")), str(blk.get("device_id", ""))
+        expected_record_id = make_record_id(device_id, ts)
+        raw_record_id = blk.get("record_id")
+        if raw_record_id and str(raw_record_id).strip().lower() != expected_record_id:
+            issues.append(f"Block #{idx} record_id mismatch")
+        record_id = str(raw_record_id).strip().lower() if raw_record_id else expected_record_id
+
         payload_hash, merkle_root = blk.get("payload_hash", ""), blk.get("merkle_root", "")
         batch_hashes = blk.get("batch_hashes")
         if isinstance(batch_hashes, list) and batch_hashes:
             if make_batch_digest(batch_hashes) != payload_hash:
                 issues.append(f"Block #{idx} batch payload digest mismatch")
+
+        mfr_sig = str(blk.get("mfr_signature", "") or "").strip()
+        if not mfr_sig:
+            # Verify digest and hash integrity if legacy block carries digest fields
+            if payload_hash or merkle_root:
+                expected_merkle = make_merkle_root(
+                    device_id, payload_hash, float(blk.get("anomaly_score", 0.0) or 0.0)
+                )
+                if merkle_root != expected_merkle:
+                    issues.append(f"Block #{idx} legacy payload digest (merkle_root) mismatch")
+                expected_legacy_hash = compute_block_hash(
+                    idx, blk.get("prev_hash", ""), merkle_root, payload_hash, ts, "", ""
+                )
+                if blk.get("hash") != expected_legacy_hash:
+                    issues.append(f"Block #{idx} legacy SHA-256 block hash tampered or corrupted")
+            elif not blk.get("hash"):
+                issues.append(f"Block #{idx} missing block hash")
+            legacy_unsigned += 1
+            continue
+
+        mfr_pub = str(blk.get("mfr_public_key", "") or "").strip().lower()
+        if norm_pinned_mfr and mfr_pub != norm_pinned_mfr:
+            issues.append(f"Block #{idx} ManufacturerMSP public key mismatch")
+
         expected_merkle = make_merkle_root(
             device_id, payload_hash, float(blk.get("anomaly_score", 0.0) or 0.0)
         )
         if merkle_root != expected_merkle:
             issues.append(f"Block #{idx} payload digest (merkle_root) mismatch")
-        record_id = blk.get("record_id") or make_record_id(device_id, ts)
+
         proposal_msg = make_proposal_message(
             record_id, device_id, payload_hash, bool(blk.get("is_anomaly", True)),
             float(blk.get("anomaly_score", 0.0) or 0.0), float(blk.get("threshold", 0.163046) or 0.163046), ts,
@@ -196,13 +221,14 @@ def verify_chain(
         if not verify_signature(mfr_pub, proposal_msg, mfr_sig):
             issues.append(f"Block #{idx} failed ManufacturerMSP Ed25519 signature check")
 
-        mnt_sig, mnt_pub = blk.get("mnt_signature", ""), blk.get("mnt_public_key", "")
+        mnt_sig = str(blk.get("mnt_signature", "") or "").strip()
+        mnt_pub = str(blk.get("mnt_public_key", "") or "").strip().lower()
         expected_hash = compute_block_hash(idx, blk.get("prev_hash", ""), merkle_root, payload_hash, ts, mfr_sig, mnt_sig)
         if blk.get("hash") != expected_hash:
             issues.append(f"Block #{idx} SHA-256 block hash tampered or corrupted")
 
         if blk.get("ledger_mode") == "consortium_2org" or mnt_sig:
-            if pinned_mnt_pub and mnt_pub != pinned_mnt_pub:
+            if norm_pinned_mnt and mnt_pub != norm_pinned_mnt:
                 issues.append(f"Block #{idx} MaintenanceMSP public key mismatch")
             if not verify_signature(mnt_pub, make_endorse_message(proposal_msg, idx, blk.get("prev_hash", "")), mnt_sig):
                 issues.append(f"Block #{idx} failed MaintenanceMSP Ed25519 signature check")
@@ -211,16 +237,30 @@ def verify_chain(
             org1_only += 1
 
     if issues:
-        status, verified = "TAMPERED", False
+        status, verified, reason = "TAMPERED", False, issues[0]
     elif legacy_unsigned > 0 and dual_signed == 0 and org1_only == 0:
+        reason = "Ledger contains unsigned legacy blocks without ManufacturerMSP Ed25519 signatures"
         status, verified = "LEGACY_UNSIGNED", False
+        issues.append(reason)
+    elif legacy_unsigned > 0:
+        reason = f"Ledger mixes {legacy_unsigned} unsigned legacy block(s) with signed blocks; clean reset required"
+        status, verified = "PARTIALLY_UNSIGNED", False
+        issues.append(reason)
     elif org1_only > 0 and dual_signed == 0:
+        reason = "All non-genesis blocks verified with ManufacturerMSP Ed25519 signatures (Org 2 absent)"
         status, verified = "ORG1_ONLY", True
+    elif org1_only > 0 and dual_signed > 0:
+        reason = "All non-genesis blocks signed by ManufacturerMSP, but some lack MaintenanceMSP endorsement"
+        status, verified = "PARTIAL_ENDORSEMENT", True
+    elif dual_signed == 0:
+        reason = "Genesis block verified (no telemetry anomaly blocks committed yet)"
+        status, verified = "VERIFIED", True
     else:
+        reason = "All blocks verified with SHA-256 digests and dual-org Ed25519 signatures"
         status, verified = "VERIFIED", True
 
     return {
-        "verified": verified, "status": status, "checked_blocks": len(blocks_asc),
+        "verified": verified, "status": status, "reason": reason, "checked_blocks": len(blocks_asc),
         "dual_signed_blocks": dual_signed, "org1_only_blocks": org1_only,
         "legacy_unsigned_blocks": legacy_unsigned, "issues": issues[:20],
     }

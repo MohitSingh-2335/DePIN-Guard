@@ -99,9 +99,29 @@ def test_process_data_hmac_and_schema_enforcement(client):
     assert r_ok.json()["threshold"] == 0.163046
 
 
+def _login_user_headers(client, email: str, password: str = "TestPassword123", role: str = "user") -> dict:
+    import main as backend_main
+    from routes import auth as auth_mod
+
+    if hasattr(backend_main.limiter, "reset"):
+        backend_main.limiter.reset()
+    client.post("/api/signup", json={"email": email, "password": password, "full_name": "Test User"})
+    if role == "admin":
+        auth_mod.fallback_users[email]["role"] = "admin"
+    r_login = client.post("/api/login", json={"email": email, "password": password})
+    assert r_login.status_code == 200
+    return {"Authorization": f"Bearer {r_login.json()['access_token']}"}
+
+
 def test_security_attack_challenge_all_real_layers(client):
-    headers = {"X-API-Key": os.environ["DEPIN_API_KEY"]}
-    r = client.post("/api/security/test-attack", json={"attack_type": "all"}, headers=headers)
+    api_headers = {"X-API-Key": os.environ["DEPIN_API_KEY"]}
+    assert client.post("/api/security/test-attack", json={"attack_type": "all"}, headers=api_headers).status_code == 401
+
+    user_headers = _login_user_headers(client, "sec.probe@example.com")
+    r_bad = client.post("/api/security/test-attack", json={"attack_type": "invalid_probe"}, headers=user_headers)
+    assert r_bad.status_code == 422
+
+    r = client.post("/api/security/test-attack", json={"attack_type": "all"}, headers=user_headers)
     assert r.status_code == 200
     body = r.json()
     assert body["tests_run"] == 4
@@ -114,7 +134,7 @@ def test_security_attack_challenge_all_real_layers(client):
     assert by_type["slowite"]["status"] == "DETECTED_BY_AI"
 
 
-def test_ordinary_user_cannot_reset_or_export_and_signup_ignores_role(client):
+def test_ordinary_user_cannot_reset_export_or_ingest_and_api_key_is_ingest_only(client):
     import main as backend_main
     from routes import auth as auth_mod
 
@@ -133,6 +153,12 @@ def test_ordinary_user_cannot_reset_or_export_and_signup_ignores_role(client):
     assert r_login.status_code == 200
     user_headers = {"Authorization": f"Bearer {r_login.json()['access_token']}"}
 
+    # X-API-Key is strictly scoped to edge ingestion (/api/process_data), never read/admin/fraud routes
+    for route in ("/api/dashboard", "/api/blockchain", "/api/ai-analysis", "/api/history", "/api/fraud-alerts", "/api/data/export"):
+        assert client.get(route, headers=api_headers).status_code == 401
+    assert client.post("/api/data/reset", headers=api_headers).status_code == 401
+    assert client.post("/api/fraud-alerts/abc/resolve", headers=api_headers).status_code == 401
+
     now_iso = datetime.now(timezone.utc).isoformat()
     sample = {
         "device_id": "Device-000",
@@ -143,6 +169,9 @@ def test_ordinary_user_cannot_reset_or_export_and_signup_ignores_role(client):
         "timestamp": now_iso,
     }
     sample["signature"] = _sign(sample)
+    # Ordinary user JWT cannot ingest telemetry (403)
+    assert client.post("/api/process_data", json=sample, headers=user_headers).status_code == 403
+
     assert client.post("/api/process_data", json=sample, headers=api_headers).status_code == 200
     scans_before = backend_main.system_state["dashboard"]["total_scans"]
     history_before = len(backend_main.system_state["history"])
@@ -157,33 +186,26 @@ def test_ordinary_user_cannot_reset_or_export_and_signup_ignores_role(client):
     r_export = client.get("/api/data/export", headers=user_headers)
     assert r_export.status_code == 403
 
-    r_key_reset = client.post("/api/data/reset", headers=api_headers)
-    assert r_key_reset.status_code == 200
-    assert backend_main.system_state["dashboard"]["total_scans"] == 0
 
-
-def test_admin_role_can_reset_and_export(client):
-    from routes import auth as auth_mod
-
-    email = "admin.rbac@example.com"
-    password = "AdminPassword123"
-    assert client.post("/api/signup", json={"email": email, "password": password, "full_name": "Admin User"}).status_code == 200
-    auth_mod.fallback_users[email]["role"] = "admin"
-
-    r_login = client.post("/api/login", json={"email": email, "password": password})
-    assert r_login.status_code == 200
-    admin_headers = {"Authorization": f"Bearer {r_login.json()['access_token']}"}
+def test_admin_role_reset_default_deny_and_break_glass(client, monkeypatch):
+    admin_headers = _login_user_headers(client, "admin.rbac@example.com", password="AdminPassword123", role="admin")
 
     assert client.get("/api/data/export", headers=admin_headers).status_code == 200
+    # Default-deny: reset requires ALLOW_PRODUCTION_RESET=true even for admins
+    monkeypatch.delenv("ALLOW_PRODUCTION_RESET", raising=False)
+    assert client.post("/api/data/reset", headers=admin_headers).status_code == 403
+
+    monkeypatch.setenv("ALLOW_PRODUCTION_RESET", "true")
     assert client.post("/api/data/reset", headers=admin_headers).status_code == 200
 
 
-def test_refresh_token_rejected_on_protected_and_auth_routes(client):
+def test_refresh_token_rejected_and_submit_data_removed(client):
     email = "refresh.check@example.com"
     password = "TestPassword123"
     client.post("/api/signup", json={"email": email, "password": password, "full_name": "Refresh Check"})
     r_login = client.post("/api/login", json={"email": email, "password": password})
     assert r_login.status_code == 200
+    access_headers = {"Authorization": f"Bearer {r_login.json()['access_token']}"}
     refresh_headers = {"Authorization": f"Bearer {r_login.json()['refresh_token']}"}
 
     assert client.get("/api/dashboard", headers=refresh_headers).status_code == 401
@@ -192,7 +214,8 @@ def test_refresh_token_rejected_on_protected_and_auth_routes(client):
     assert client.post("/change-password", json={"current_password": password, "new_password": "NewPassword123"}, headers=refresh_headers).status_code == 401
     assert client.post("/api/data/reset", headers=refresh_headers).status_code == 401
     assert client.get("/api/data/export", headers=refresh_headers).status_code == 401
-    assert client.post("/submit-data", json={"hello": "world"}, headers=refresh_headers).status_code == 401
+    # Legacy /submit-data route removed cleanly (404 even with valid token)
+    assert client.post("/submit-data", json={"hello": "world"}, headers=access_headers).status_code in (404, 405)
 
 
 def test_missing_pyjwt_fails_closed_in_fresh_subprocess():
@@ -319,5 +342,258 @@ def test_cors_blocks_arbitrary_vercel_and_render_origins(client):
     )
     assert ok.status_code == 200
     assert ok.headers.get("access-control-allow-origin") == "https://frontend-zeta-seven-1vermysdae.vercel.app"
+
+
+def test_telemetry_device_allowlist_freshness_replay_bounds_and_server_metadata(client):
+    import main as backend_main
+
+    api_headers = {"X-API-Key": os.environ["DEPIN_API_KEY"]}
+    now_iso = datetime.now(timezone.utc).isoformat()
+
+    # 1. Non-finite float (NaN) -> 422
+    nan_body = (
+        f'{{"device_id":"Device-000","temperature":NaN,"vibration":0.25,'
+        f'"power_usage":2.5,"pressure":110.0,"timestamp":"{now_iso}"}}'
+    ).encode("utf-8")
+    r_nan = client.post("/api/process_data", content=nan_body, headers={**api_headers, "Content-Type": "application/json"})
+    assert r_nan.status_code == 422
+
+    # 2. Oversized string/list bounds -> 422
+    oversized = {
+        "device_id": "Device-000",
+        "temperature": 22.5,
+        "vibration": 0.25,
+        "power_usage": 2.5,
+        "pressure": 110.0,
+        "timestamp": now_iso,
+        "machine_name": "x" * 205,
+    }
+    assert client.post("/api/process_data", json=oversized, headers=api_headers).status_code == 422
+
+    # 3. Stale >300s timestamp rejected with 403 (tightened default window)
+    stale_305 = {
+        "device_id": "Device-000",
+        "temperature": 22.5,
+        "vibration": 0.25,
+        "power_usage": 2.5,
+        "pressure": 110.0,
+        "timestamp": (datetime.now(timezone.utc) - timedelta(seconds=310)).isoformat(),
+    }
+    stale_305["signature"] = _sign(stale_305)
+    assert client.post("/api/process_data", json=stale_305, headers=api_headers).status_code == 403
+
+    # 4. Rogue device_id rejected even with valid HMAC & timestamp
+    rogue = {
+        "device_id": "Rogue-Device-999",
+        "temperature": 22.5,
+        "vibration": 0.25,
+        "power_usage": 2.5,
+        "pressure": 110.0,
+        "timestamp": datetime.now(timezone.utc).isoformat(),
+    }
+    rogue["signature"] = _sign(rogue)
+    assert client.post("/api/process_data", json=rogue, headers=api_headers).status_code == 403
+
+    # 5. Unsigned client metadata (machine_name/status_short) ignored in favor of canonical server values + duplicate replay -> 409
+    ts_unique = (datetime.now(timezone.utc) + timedelta(microseconds=17)).isoformat()
+    valid = {
+        "device_id": "Device-000",
+        "temperature": 22.5,
+        "vibration": 0.25,
+        "power_usage": 2.5,
+        "pressure": 110.0,
+        "timestamp": ts_unique,
+        "machine_name": "SPOOFED_MACHINE",
+        "status_short": "SPOOFED_STATUS",
+    }
+    valid["signature"] = _sign(valid)
+    r_first = client.post("/api/process_data", json=valid, headers=api_headers)
+    assert r_first.status_code == 200
+    latest_dev = backend_main.system_state["latest_by_device"]["Device-000"]
+    assert latest_dev["machine_name"] != "SPOOFED_MACHINE"
+    assert latest_dev["status_short"] == "Machine operating within safe parameters"
+
+    # Replaying identical signed packet within freshness window must return 409
+    r_replay = client.post("/api/process_data", json=valid, headers=api_headers)
+    assert r_replay.status_code == 409
+
+    # Admin JWT can also ingest a fresh packet
+    admin_headers = _login_user_headers(client, "admin.ingest@example.com", role="admin")
+    valid_admin = dict(valid, timestamp=(datetime.now(timezone.utc) + timedelta(microseconds=29)).isoformat())
+    valid_admin["signature"] = _sign(valid_admin)
+    assert client.post("/api/process_data", json=valid_admin, headers=admin_headers).status_code == 200
+
+
+class _FakeResult:
+    def __init__(self, inserted_id=None, matched_count=0):
+        self.inserted_id = inserted_id
+        self.matched_count = matched_count
+
+
+class _FakeCollection:
+    def __init__(self):
+        self.docs = []
+        self._seq = 1
+
+    async def find_one(self, query):
+        for doc in self.docs:
+            if "$or" in query:
+                if any(doc.get(k) == v for clause in query["$or"] for k, v in clause.items()):
+                    return dict(doc)
+            elif all(doc.get(k) == v for k, v in query.items()):
+                return dict(doc)
+        return None
+
+    async def insert_one(self, doc):
+        copy = dict(doc)
+        copy.setdefault("_id", f"doc-{self._seq}")
+        self._seq += 1
+        self.docs.append(copy)
+        return _FakeResult(inserted_id=copy["_id"])
+
+    async def update_one(self, query, update):
+        for doc in self.docs:
+            if all(doc.get(k) == v for k, v in query.items()):
+                doc.update(update.get("$set", {}))
+                return _FakeResult(matched_count=1)
+        return _FakeResult(matched_count=0)
+
+    async def update_many(self, query, update):
+        matched = 0
+        for doc in self.docs:
+            ok = any(doc.get(k) == v for clause in query["$or"] for k, v in clause.items()) if "$or" in query else all(doc.get(k) == v for k, v in query.items())
+            if ok:
+                doc.update(update.get("$set", {}))
+                matched += 1
+        return _FakeResult(matched_count=matched)
+
+    async def count_documents(self, query):
+        if not query:
+            return len(self.docs)
+        cnt = 0
+        for doc in self.docs:
+            if query == {"resolved": True}:
+                if doc.get("resolved") is True:
+                    cnt += 1
+            else:
+                cnt += 1
+        return cnt
+
+    def aggregate(self, pipeline):
+        class _Cur:
+            async def to_list(self, n):
+                return []
+        return _Cur()
+
+
+class _FakeDb:
+    def __init__(self):
+        self.cols = {
+            "sensor_data": _FakeCollection(),
+            "fraud_alerts": _FakeCollection(),
+            "blockchain_blocks": _FakeCollection(),
+            "users": _FakeCollection(),
+        }
+
+    def __getitem__(self, name):
+        return self.cols.setdefault(name, _FakeCollection())
+
+
+def test_fraud_report_user_ownership_and_admin_only_resolve_matrix(client, monkeypatch):
+    import database as db_mod
+    from routes import fraud as fraud_mod
+
+    user_headers = _login_user_headers(client, "reporter.user@example.com")
+    admin_headers = _login_user_headers(client, "resolver.admin@example.com", role="admin")
+    api_headers = {"X-API-Key": os.environ["DEPIN_API_KEY"]}
+
+    # DB unavailable -> real HTTP 503 (never HTTP 200 error dict)
+    monkeypatch.setattr(db_mod, "db", None)
+    assert client.post(
+        "/api/report-fraud",
+        json={"device_id": "Device-001", "alert_type": "sensor_tampering", "severity": "high", "message": "Step spike observed"},
+        headers=user_headers,
+    ).status_code == 503
+    assert client.post("/api/fraud-alerts/missing-id/resolve", headers=admin_headers).status_code == 503
+
+    fake_db = _FakeDb()
+    fake_db["users"].docs.extend([
+        {"_id": "u1", "email": "reporter.user@example.com", "role": "user"},
+        {"_id": "a1", "email": "resolver.admin@example.com", "role": "admin"},
+    ])
+    fake_db["sensor_data"].docs.append({"_id": "sensor-1", "device_id": "Device-002", "is_anomaly": True, "resolved": False})
+    monkeypatch.setattr(db_mod, "db", fake_db)
+    monkeypatch.setattr(fraud_mod, "get_canonical_stats", lambda: _async_stats())
+
+    # Bounds validation
+    assert client.post("/api/report-fraud", json={"device_id": "BadNode", "alert_type": "sensor_tampering", "severity": "high", "message": "bad"}, headers=user_headers).status_code == 422
+    assert client.post("/api/report-fraud", json={"device_id": "Device-001", "alert_type": "sensor_tampering", "severity": "extreme", "message": "bad"}, headers=user_headers).status_code == 422
+    assert client.post("/api/report-fraud", json={"device_id": "Device-001", "alert_type": "sensor_tampering", "severity": "high", "message": "Valid report", "anomaly_data": {"blob": "x" * 4500}}, headers=user_headers).status_code == 422
+
+    # Valid authenticated user report -> 201, reported_by bound from JWT sub, sensor_data unchanged
+    r_report = client.post(
+        "/api/report-fraud",
+        json={
+            "device_id": "Device-001",
+            "alert_type": "sensor_tampering",
+            "severity": "high",
+            "message": "Manual tamper inspection logged",
+            "reported_by": "spoofed@evil.com",
+        },
+        headers=user_headers,
+    )
+    assert r_report.status_code == 201
+    report_id = r_report.json()["id"]
+    assert r_report.json()["reported_by"] == "reporter.user@example.com"
+    assert len(fake_db["sensor_data"].docs) == 1
+    assert fake_db["fraud_alerts"].docs[0]["reported_by"] == "reporter.user@example.com"
+
+    # Unauthenticated & X-API-Key & normal user blocked from resolve
+    assert client.post(f"/api/fraud-alerts/{report_id}/resolve").status_code == 401
+    assert client.post(f"/api/fraud-alerts/{report_id}/resolve", headers=api_headers).status_code == 401
+    assert client.post(f"/api/fraud-alerts/{report_id}/resolve", headers=user_headers).status_code == 403
+
+    # Unknown ID returns 404 (not fake 200 success)
+    assert client.post("/api/fraud-alerts/nonexistent-999/resolve", headers=admin_headers).status_code == 404
+
+    # Admin resolves user-submitted fraud_alerts doc -> True -> duplicate resolved=True -> 409 -> toggle back False
+    r_res1 = client.post(
+        f"/api/fraud-alerts/{report_id}/resolve",
+        json={"resolution_note": "Verified cable fault"},
+        headers=admin_headers,
+    )
+    assert r_res1.status_code == 200
+    assert r_res1.json()["resolved"] is True
+    assert r_res1.json()["resolved_by"] == "resolver.admin@example.com"
+    assert r_res1.json()["resolution_note"] == "Verified cable fault"
+
+    r_dup_resolve = client.post(f"/api/fraud-alerts/{report_id}/resolve", json={"resolved": True}, headers=admin_headers)
+    assert r_dup_resolve.status_code == 409
+
+    r_reopen = client.post(f"/api/fraud-alerts/{report_id}/resolve", headers=admin_headers)
+    assert r_reopen.status_code == 200
+    assert r_reopen.json()["resolved"] is False
+
+    # Admin also resolves sensor_data excursion document cleanly
+    r_sensor_res = client.post("/api/fraud-alerts/sensor-1/resolve", headers=admin_headers)
+    assert r_sensor_res.status_code == 200
+    assert r_sensor_res.json()["resolved"] is True
+    assert fake_db["sensor_data"].docs[0]["resolved"] is True
+
+
+async def _async_stats():
+    return {
+        "active_devices": 33,
+        "total_scans": 1,
+        "anomalies": 1,
+        "normal_scans": 0,
+        "critical_anomalies": 1,
+        "resolved_alerts": 1,
+        "pending_alerts": 0,
+        "total_blocks": 1,
+        "transactions": 1,
+        "uptime": 100.0,
+        "source": "mock",
+    }
 
 

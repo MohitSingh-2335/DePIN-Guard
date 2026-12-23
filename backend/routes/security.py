@@ -1,14 +1,22 @@
 import time
+from typing import Literal
 from datetime import datetime, timezone
 from fastapi import APIRouter, HTTPException, Request
-from pydantic import BaseModel, ValidationError
+from pydantic import BaseModel, Field, ValidationError, field_validator
 import database as db_mod
 
 router = APIRouter()
 
 
 class AttackTestRequest(BaseModel):
-    attack_type: str = "all"  # "bruteforce", "flood", "malformed", "slowite", "all"
+    attack_type: Literal["bruteforce", "flood", "malformed", "slowite", "injection", "all"] = "all"
+
+    @field_validator("attack_type", mode="before")
+    @classmethod
+    def _normalize_attack_type(cls, value):
+        if isinstance(value, str):
+            return value.strip().lower()
+        return value
 
 
 @router.get("/security/status")

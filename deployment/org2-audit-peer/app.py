@@ -12,7 +12,7 @@ from typing import Any, Dict, List, Optional, Tuple
 from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey, Ed25519PublicKey
 from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
-from fastapi import FastAPI, Header, HTTPException
+from fastapi import FastAPI, Header, HTTPException, Query
 from pydantic import BaseModel
 
 try:
@@ -124,6 +124,14 @@ def _db_cursor(commit: bool = False):
             conn.close()
 
 
+def _is_reset_enabled() -> bool:
+    return os.getenv("ALLOW_PRODUCTION_RESET", "false").strip().lower() in ("true", "1", "yes")
+
+
+def _skip_ddl_enabled() -> bool:
+    return os.getenv("ORG2_SKIP_DDL", "false").strip().lower() in ("true", "1", "yes")
+
+
 def init_db():
     global _db_ready
     now_iso = datetime.now(timezone.utc).isoformat()
@@ -132,6 +140,31 @@ def init_db():
         0, "0", GENESIS_MERKLE, GENESIS_HASH, GENESIS_HASH, GENESIS_HASH, "Fleet-Genesis",
         0, 0.0, 0.0, "OrdererMSP", "", "", "", MNT_PUB_HEX, now_iso, now_iso,
     )
+    if _skip_ddl_enabled():
+        try:
+            with _db_cursor() as cur:
+                cur.execute("SELECT 1 FROM ledger_blocks WHERE block_index = 0")
+                if cur.fetchone() is None:
+                    raise RuntimeError("ORG2_SKIP_DDL=true requires pre-migrated ledger_blocks with Genesis (#0)")
+                cur.execute("SELECT COUNT(*) FROM world_state")
+                cur.fetchone()
+                if _use_postgres():
+                    cur.execute(
+                        "SELECT t.tgname FROM pg_trigger t "
+                        "JOIN pg_class c ON c.oid = t.tgrelid "
+                        "WHERE c.relname = 'ledger_blocks' AND NOT t.tgisinternal"
+                    )
+                    triggers = {row[0] for row in cur.fetchall()}
+                    required = {"trg_prevent_ledger_update", "trg_prevent_ledger_delete"}
+                    if not required.issubset(triggers):
+                        raise RuntimeError(f"ORG2_SKIP_DDL=true missing append-only triggers: {sorted(required - triggers)}")
+        except RuntimeError:
+            raise
+        except Exception as exc:
+            raise RuntimeError(f"ORG2_SKIP_DDL=true requires pre-migrated schema: {exc}") from exc
+        _db_ready = True
+        return
+
     with _db_cursor(commit=True) as cur:
         cur.execute("""
             CREATE TABLE IF NOT EXISTS ledger_blocks (
@@ -151,8 +184,8 @@ def init_db():
             )
         """)
         if _use_postgres():
-            # Drop legacy no-op rules so row triggers raise errors on UPDATE/DELETE.
-            # /api/reset still uses TRUNCATE behind API key auth.
+            # Row-level triggers block UPDATE/DELETE mutations for non-DDL paths;
+            # TRUNCATE still requires table ownership, so runtime should use a non-owner role + ALLOW_PRODUCTION_RESET=false.
             cur.execute("DROP RULE IF EXISTS prevent_block_update ON ledger_blocks")
             cur.execute("DROP RULE IF EXISTS prevent_block_delete ON ledger_blocks")
             cur.execute("""
@@ -194,11 +227,16 @@ def _row_to_block(row) -> Dict[str, Any]:
     }
 
 
-def fetch_blocks(limit: int = 20, ascending: bool = False) -> List[Dict[str, Any]]:
+def fetch_blocks(limit: int = 20, ascending: bool = False, min_index: int = 0) -> List[Dict[str, Any]]:
     _ensure_db()
     order, p = ("ASC" if ascending else "DESC"), _ph()
+    safe_limit = max(1, min(int(limit), 5000))
+    safe_min = max(0, int(min_index))
     with _db_cursor() as cur:
-        cur.execute(f"SELECT {BLOCK_COLS} FROM ledger_blocks ORDER BY block_index {order} LIMIT {p}", (max(1, min(limit, 5000)),))
+        cur.execute(
+            f"SELECT {BLOCK_COLS} FROM ledger_blocks WHERE block_index >= {p} ORDER BY block_index {order} LIMIT {p}",
+            (safe_min, safe_limit),
+        )
         return [_row_to_block(r) for r in cur.fetchall()]
 
 
@@ -278,6 +316,8 @@ def network_status():
         "contract_spec": "blockchain/chaincode-go/chaincode/smartcontract.go",
         "storage_backend": _storage_backend(), "key_mode": MNT_KEY_MODE,
         "mfr_key_pinned": bool(os.getenv("MANUFACTURER_PUBLIC_KEY", "").strip()),
+        "reset_enabled": _is_reset_enabled(),
+        "skip_ddl": _skip_ddl_enabled(),
         "mnt_public_key": MNT_PUB_HEX, "total_committed_blocks": total, "latest_block_hash": latest_hash,
     }
 
@@ -297,13 +337,17 @@ def endorse_and_commit(req: EndorseRequest):
     if record_id != make_record_id(req.device_id, req.timestamp):
         raise HTTPException(status_code=422, detail="record_id does not match sha256(device_id:timestamp)")
 
+    normalized_mfr_pub = req.mfr_public_key.strip().lower()
     proposal_msg = make_proposal_message(record_id, req.device_id, req.payload_hash, req.is_anomaly, req.anomaly_score, req.threshold, req.timestamp)
-    if not _verify_sig(req.mfr_public_key, proposal_msg, req.mfr_signature):
+    if not _verify_sig(normalized_mfr_pub, proposal_msg, req.mfr_signature):
         raise HTTPException(status_code=403, detail="Invalid ManufacturerMSP Ed25519 signature")
 
     _ensure_db()
     p = _ph()
     with _db_cursor(commit=True) as cur:
+        if _use_postgres():
+            # Serialize cross-container serverless commits via transaction-scoped PostgreSQL advisory lock
+            cur.execute("SELECT pg_advisory_xact_lock(hashtext('depin_org2_ledger_append'))")
         cur.execute(f"SELECT 1 FROM world_state WHERE record_id = {p}", (record_id,))
         if cur.fetchone() is not None:
             raise HTTPException(status_code=409, detail=f"Record {record_id} already exists in world_state")
@@ -320,7 +364,7 @@ def endorse_and_commit(req: EndorseRequest):
             f"INSERT INTO ledger_blocks ({BLOCK_COLS}) VALUES ({', '.join([p] * 17)})",
             (next_idx, prev_hash, merkle_root, req.payload_hash, block_hash, record_id, req.device_id,
              int(req.is_anomaly), float(req.anomaly_score), float(req.threshold), "ManufacturerMSP + MaintenanceMSP",
-             req.mfr_signature, req.mfr_public_key, mnt_signature, MNT_PUB_HEX, req.timestamp, committed_at),
+             req.mfr_signature, normalized_mfr_pub, mnt_signature, MNT_PUB_HEX, req.timestamp, committed_at),
         )
         cur.execute(
             f"INSERT INTO world_state (record_id, device_id, is_anomaly, anomaly_score, data_hash, block_index, committed_at) VALUES ({', '.join([p] * 7)})",
@@ -331,23 +375,58 @@ def endorse_and_commit(req: EndorseRequest):
     return {
         "status": "COMMITTED", "index": next_idx, "hash": block_hash, "prev_hash": prev_hash,
         "merkle_root": merkle_root, "payload_hash": req.payload_hash, "record_id": record_id,
-        "mfr_signature": req.mfr_signature, "mfr_public_key": req.mfr_public_key,
+        "mfr_signature": req.mfr_signature, "mfr_public_key": normalized_mfr_pub,
         "mnt_signature": mnt_signature, "mnt_public_key": MNT_PUB_HEX,
         "validator": "ManufacturerMSP + MaintenanceMSP", "channel": "mychannel", "storage_backend": _storage_backend(),
     }
 
 
 @app.get("/api/blocks")
-def get_blocks(limit: int = 50):
+def get_blocks(
+    limit: int = Query(50, ge=1, le=5000),
+    order: str = "desc",
+    min_index: int = Query(0, ge=0),
+):
     total, _ = fetch_summary()
-    return {"total_blocks": total, "channel": "mychannel", "storage_backend": _storage_backend(), "blocks": fetch_blocks(limit=limit, ascending=False)}
+    ascending = str(order).strip().lower() == "asc"
+    return {
+        "total_blocks": total,
+        "channel": "mychannel",
+        "storage_backend": _storage_backend(),
+        "order": "asc" if ascending else "desc",
+        "blocks": fetch_blocks(limit=limit, ascending=ascending, min_index=min_index),
+    }
 
 
 @app.get("/api/verify")
-def verify_org2_ledger(limit: int = 2000):
-    blocks = fetch_blocks(limit=limit, ascending=True)
+def verify_org2_ledger(limit: Optional[int] = Query(default=None, ge=1, le=50000)):
+    pinned_mfr = os.getenv("MANUFACTURER_PUBLIC_KEY", "").strip().lower()
+    if not pinned_mfr and os.getenv("APP_ENV", "production").strip().lower() != "dev":
+        raise HTTPException(status_code=503, detail="MANUFACTURER_PUBLIC_KEY is not configured")
+
+    total_blocks, _ = fetch_summary()
+    target_limit = min(limit, total_blocks) if limit is not None else total_blocks
+    if total_blocks == 0 or target_limit == 0:
+        return {
+            "verified": False, "status": "EMPTY_LEDGER", "checked_blocks": 0,
+            "total_blocks": total_blocks, "truncated": False, "issues": ["No blocks"],
+        }
+
+    blocks: List[Dict[str, Any]] = []
+    min_index = 0
+    while len(blocks) < target_limit:
+        batch_size = min(2000, target_limit - len(blocks))
+        batch = fetch_blocks(limit=batch_size, ascending=True, min_index=min_index)
+        if not batch:
+            break
+        blocks.extend(batch)
+        min_index = int(batch[-1]["index"]) + 1
+
     if not blocks:
-        return {"verified": False, "status": "EMPTY_LEDGER", "checked_blocks": 0, "issues": ["No blocks"]}
+        return {
+            "verified": False, "status": "EMPTY_LEDGER", "checked_blocks": 0,
+            "total_blocks": total_blocks, "truncated": False, "issues": ["No blocks"],
+        }
 
     issues: List[str] = []
     if blocks[0]["index"] != 0 or blocks[0]["hash"] != GENESIS_HASH:
@@ -359,8 +438,17 @@ def verify_org2_ledger(limit: int = 2000):
             issues.append(f"Index gap at block #{idx}")
         if blk["prev_hash"] != prev_blk["hash"]:
             issues.append(f"prev_hash mismatch at block #{idx}")
-        proposal_msg = make_proposal_message(blk["record_id"], blk["device_id"], blk["payload_hash"], blk["is_anomaly"], blk["anomaly_score"], blk["threshold"], blk["timestamp"])
-        if not _verify_sig(blk["mfr_public_key"], proposal_msg, blk["mfr_signature"]):
+        expected_record_id = make_record_id(blk["device_id"], blk["timestamp"])
+        if str(blk.get("record_id", "")).strip().lower() != expected_record_id:
+            issues.append(f"record_id mismatch at block #{idx}")
+        blk_mfr_pub = str(blk.get("mfr_public_key", "")).strip().lower()
+        if pinned_mfr and blk_mfr_pub != pinned_mfr:
+            issues.append(f"Unpinned ManufacturerMSP public key at block #{idx}")
+        blk_mnt_pub = str(blk.get("mnt_public_key", "")).strip().lower()
+        if blk_mnt_pub and blk_mnt_pub != MNT_PUB_HEX:
+            issues.append(f"Unpinned MaintenanceMSP public key at block #{idx}")
+        proposal_msg = make_proposal_message(expected_record_id, blk["device_id"], blk["payload_hash"], blk["is_anomaly"], blk["anomaly_score"], blk["threshold"], blk["timestamp"])
+        if not _verify_sig(blk_mfr_pub, proposal_msg, blk["mfr_signature"]):
             issues.append(f"Invalid ManufacturerMSP signature at block #{idx}")
         if not _verify_sig(MNT_PUB_HEX, make_endorse_message(proposal_msg, idx, blk["prev_hash"]), blk["mnt_signature"]):
             issues.append(f"Invalid MaintenanceMSP signature at block #{idx}")
@@ -374,22 +462,47 @@ def verify_org2_ledger(limit: int = 2000):
         if blk["hash"] != compute_block_hash(idx, blk["prev_hash"], blk["merkle_root"], blk["payload_hash"], blk["timestamp"], blk["mfr_signature"], blk["mnt_signature"]):
             issues.append(f"Block hash mismatch at block #{idx}")
 
-    return {"verified": not issues, "status": "VERIFIED" if not issues else "TAMPERED", "storage_backend": _storage_backend(), "checked_blocks": len(blocks), "issues": issues[:20]}
+    truncated = len(blocks) < total_blocks
+    verified = (not issues) and (not truncated)
+    status = "TAMPERED" if issues else ("PARTIAL_RANGE" if truncated else "VERIFIED")
+    return {
+        "verified": verified, "status": status, "storage_backend": _storage_backend(),
+        "checked_blocks": len(blocks), "total_blocks": total_blocks, "truncated": truncated,
+        "verified_from_index": blocks[0]["index"], "verified_to_index": blocks[-1]["index"],
+        "issues": issues[:20],
+    }
 
 
 @app.post("/api/reset")
 def reset_org2_ledger(x_api_key: Optional[str] = Header(default=None)):
+    global _cached_summary, _db_ready
+    if not _is_reset_enabled():
+        raise HTTPException(
+            status_code=403,
+            detail="Org 2 ledger reset is disabled by default; set ALLOW_PRODUCTION_RESET=true for break-glass maintenance",
+        )
     expected_key = os.getenv("DEPIN_API_KEY", "").strip()
     if not expected_key:
         raise HTTPException(status_code=503, detail="DEPIN_API_KEY is not configured")
     if not x_api_key or not hmac.compare_digest(x_api_key, expected_key):
         raise HTTPException(status_code=403, detail="Valid X-API-Key required to reset Org 2 ledger")
     _ensure_db()
+    now_iso = datetime.now(timezone.utc).isoformat()
+    p = _ph()
+    genesis_vals = (
+        0, "0", GENESIS_MERKLE, GENESIS_HASH, GENESIS_HASH, GENESIS_HASH, "Fleet-Genesis",
+        0, 0.0, 0.0, "OrdererMSP", "", "", "", MNT_PUB_HEX, now_iso, now_iso,
+    )
     with _db_cursor(commit=True) as cur:
-        cur.execute("TRUNCATE TABLE world_state, ledger_blocks" if _use_postgres() else "DELETE FROM world_state")
-        if not _use_postgres():
+        if _use_postgres():
+            cur.execute("SELECT pg_advisory_xact_lock(hashtext('depin_org2_ledger_append'))")
+            cur.execute("TRUNCATE TABLE world_state, ledger_blocks")
+        else:
+            cur.execute("DELETE FROM world_state")
             cur.execute("DELETE FROM ledger_blocks")
-    init_db()
+        cur.execute(f"INSERT INTO ledger_blocks ({BLOCK_COLS}) VALUES ({', '.join([p] * 17)})", genesis_vals)
+    _cached_summary = (1, GENESIS_HASH)
+    _db_ready = True
     total, latest_hash = fetch_summary()
     return {"status": "reset", "total_blocks": total, "latest_hash": latest_hash}
 

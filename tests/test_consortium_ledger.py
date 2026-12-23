@@ -3,7 +3,7 @@ import importlib.util
 import inspect
 import os
 import sqlite3
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from fastapi.testclient import TestClient
@@ -232,7 +232,12 @@ def test_org2_node_endorsement_duplicate_guard_and_sqlite_tamper_detection(tmp_p
     assert r_verify_bad.json()["verified"] is False
     assert r_verify_bad.json()["status"] == "TAMPERED"
 
-    # API-key authenticated reset restores Genesis-only state
+    # Reset endpoint must fail closed by default (403) before break-glass opt-in
+    monkeypatch.delenv("ALLOW_PRODUCTION_RESET", raising=False)
+    assert hf_client.post("/api/reset", headers={"X-API-Key": os.environ["DEPIN_API_KEY"]}).status_code == 403
+
+    # Break-glass reset restores Genesis-only state when explicitly enabled
+    monkeypatch.setenv("ALLOW_PRODUCTION_RESET", "true")
     r_reset = hf_client.post("/api/reset", headers={"X-API-Key": os.environ["DEPIN_API_KEY"]})
     assert r_reset.status_code == 200
     assert r_reset.json()["total_blocks"] == 1
@@ -291,21 +296,32 @@ def test_backend_consortium_pipeline_and_cross_peer_verify(client, tmp_path, mon
         payload["signature"] = backend_main._sensor_signature(backend_main.SensorData(**payload))
 
         api_headers = {"X-API-Key": os.environ["DEPIN_API_KEY"]}
+        client.post("/api/signup", json={"email": "ledger.op@example.com", "password": "TestPassword123", "full_name": "Ledger Op"})
+        jwt_tok = client.post("/api/login", json={"email": "ledger.op@example.com", "password": "TestPassword123"}).json()["access_token"]
+        jwt_headers = {"Authorization": f"Bearer {jwt_tok}"}
+
         r_proc = client.post("/api/process_data", json=payload, headers=api_headers)
         assert r_proc.status_code == 200
         assert r_proc.json()["anomaly"] is True
 
-        r_chain = client.get("/api/blockchain", headers=api_headers)
+        # X-API-Key cannot read /api/blockchain endpoints; Bearer JWT succeeds
+        assert client.get("/api/blockchain", headers=api_headers).status_code == 401
+        assert client.get("/api/blockchain/verify", headers=api_headers).status_code == 401
+
+        r_chain = client.get("/api/blockchain", headers=jwt_headers)
         assert r_chain.status_code == 200
         chain_body = r_chain.json()
         assert chain_body["gateway_status"]["ready"] is True
         assert chain_body["gateway_status"]["mode"] == "consortium_2org"
         assert chain_body["org1_public_key"]
 
-        r_verify = client.get("/api/blockchain/verify", headers=api_headers)
+        r_verify = client.get("/api/blockchain/verify", headers=jwt_headers)
         assert r_verify.status_code == 200
         v_body = r_verify.json()
         assert v_body["verified"] is True
+        assert v_body["local_integrity_verified"] is True
+        assert v_body["consortium_verified"] is True
+        assert v_body["org2_reachable"] is True
         assert v_body["status"] == "VERIFIED"
         assert v_body["dual_signed_blocks"] == 1
         assert v_body["cross_peer_status"] == "SYNCED"
@@ -328,7 +344,7 @@ def test_backend_consortium_pipeline_and_cross_peer_verify(client, tmp_path, mon
         assert cd_res["ledger_anchored"] is False
         assert cd_res["tx_hash"] is None
 
-        r_verify_cd = client.get("/api/blockchain/verify", headers=api_headers)
+        r_verify_cd = client.get("/api/blockchain/verify", headers=jwt_headers)
         assert r_verify_cd.status_code == 200
         assert r_verify_cd.json()["verified"] is True
         assert r_verify_cd.json()["dual_signed_blocks"] == 1
@@ -355,18 +371,32 @@ def test_backend_consortium_pipeline_and_cross_peer_verify(client, tmp_path, mon
         assert len(block_2["batch_hashes"]) == 2
         assert block_2["payload_hash"] == ledger.make_batch_digest(block_2["batch_hashes"])
 
-        r_chain_batch = client.get("/api/blockchain", headers=api_headers)
+        r_chain_batch = client.get("/api/blockchain", headers=jwt_headers)
         assert r_chain_batch.status_code == 200
         assert r_chain_batch.json()["total_blocks"] == 3
         assert r_chain_batch.json()["transactions"] == 4
         assert r_chain_batch.json()["anomalies_anchored"] == 3
 
-        r_verify_batch = client.get("/api/blockchain/verify", headers=api_headers)
+        r_verify_batch = client.get("/api/blockchain/verify", headers=jwt_headers)
         assert r_verify_batch.status_code == 200
         assert r_verify_batch.json()["verified"] is True
         assert r_verify_batch.json()["dual_signed_blocks"] == 2
         assert r_verify_batch.json()["cross_peer_status"] == "SYNCED"
         assert r_verify_batch.json()["cross_peer_matched"] == 2
+
+        # Truncated limit=2 on a 3-block chain must compare matching ascending ranges (no false MISMATCH) and mark PARTIAL_RANGE
+        r_partial_lim = client.get("/api/blockchain/verify?limit=2", headers=jwt_headers)
+        assert r_partial_lim.status_code == 200
+        p_body = r_partial_lim.json()
+        assert p_body["cross_peer_status"] != "MISMATCH"
+        assert p_body["truncated"] is True
+        assert p_body["verified"] is False
+        assert p_body["status"] == "PARTIAL_RANGE"
+        assert p_body["verified_range"]["from_index"] == 0
+
+        # Invalid limit bounds rejected cleanly (DG-13)
+        assert client.get("/api/blockchain/verify?limit=0", headers=jwt_headers).status_code == 422
+        assert client.get("/api/blockchain/verify?limit=5001", headers=jwt_headers).status_code == 422
 
         tampered_batch = [dict(b) for b in backend_main.system_state["blockchain"]["all_blocks"]]
         tampered_batch[2] = dict(tampered_batch[2], batch_hashes=["11" * 32, tampered_batch[2]["batch_hashes"][1]])
@@ -383,10 +413,11 @@ def test_backend_consortium_pipeline_and_cross_peer_verify(client, tmp_path, mon
         finally:
             conn.close()
 
-        r_mismatch = client.get("/api/blockchain/verify", headers=api_headers)
+        r_mismatch = client.get("/api/blockchain/verify", headers=jwt_headers)
         assert r_mismatch.status_code == 200
         m_body = r_mismatch.json()
         assert m_body["verified"] is False
+        assert m_body["consortium_verified"] is False
         assert m_body["status"] == "MISMATCH"
         assert m_body["cross_peer_status"] == "MISMATCH"
     finally:
@@ -451,6 +482,10 @@ def test_org2_reset_and_endorse_fail_closed_when_env_missing(tmp_path, monkeypat
     hf_mod.init_db()
     hf_client = TestClient(hf_mod.app)
 
+    monkeypatch.delenv("ALLOW_PRODUCTION_RESET", raising=False)
+    assert hf_client.post("/api/reset").status_code == 403
+
+    monkeypatch.setenv("ALLOW_PRODUCTION_RESET", "true")
     r_reset = hf_client.post("/api/reset")
     assert r_reset.status_code == 503
 
@@ -499,9 +534,408 @@ def test_verify_chain_rejects_mismatched_merkle_root():
 
 
 def test_fraud_alerts_stats_includes_total_blocks(client):
-    api_headers = {"X-API-Key": os.environ["DEPIN_API_KEY"]}
-    resp = client.get("/api/fraud-alerts", headers=api_headers)
+    assert client.get("/api/fraud-alerts", headers={"X-API-Key": os.environ["DEPIN_API_KEY"]}).status_code == 401
+    client.post("/api/signup", json={"email": "fraud.viewer@example.com", "password": "TestPassword123", "full_name": "Viewer"})
+    tok = client.post("/api/login", json={"email": "fraud.viewer@example.com", "password": "TestPassword123"}).json()["access_token"]
+    resp = client.get("/api/fraud-alerts", headers={"Authorization": f"Bearer {tok}"})
     assert resp.status_code == 200
     assert "total_blocks" in resp.json()["stats"]
+
+
+def _make_org1_only_block(index: int, prev_hash: str, priv_key, pub_hex: str, ts: str, score: float = 0.72):
+    device_id = f"Device-{index:03d}"
+    payload_hash = hashlib.sha256(f"org1-only-{index}".encode("utf-8")).hexdigest()
+    record_id = ledger.make_record_id(device_id, ts)
+    merkle = ledger.make_merkle_root(device_id, payload_hash, score)
+    proposal = ledger.make_proposal_message(record_id, device_id, payload_hash, True, score, 0.163046, ts)
+    mfr_sig = ledger.sign_message(priv_key, proposal)
+    blk_hash = ledger.compute_block_hash(index, prev_hash, merkle, payload_hash, ts, mfr_sig, "")
+    return {
+        "index": index,
+        "prev_hash": prev_hash,
+        "hash": blk_hash,
+        "merkle_root": merkle,
+        "payload_hash": payload_hash,
+        "record_id": record_id,
+        "device_id": device_id,
+        "is_anomaly": True,
+        "anomaly_score": score,
+        "threshold": 0.163046,
+        "timestamp": ts,
+        "mfr_signature": mfr_sig,
+        "mfr_public_key": pub_hex,
+        "mnt_signature": "",
+        "mnt_public_key": "",
+        "ledger_mode": "org1_hash_chain",
+        "status": "pending_org2_endorsement",
+    }
+
+
+def test_verify_chain_all_6_regression_cases_and_key_normalization():
+    dual_blocks, mfr_pub, mnt_pub = _make_signed_chain(count=2)
+    mfr_priv, org1_pub, _ = ledger.get_org1_identity("unit-test-mfr")
+
+    # 1. All non-genesis blocks unsigned -> LEGACY_UNSIGNED, verified=False
+    unsigned_1 = {
+        "index": 1, "prev_hash": ledger.GENESIS_HASH, "device_id": "Device-001",
+        "timestamp": "2026-12-08T00:00:01+00:00", "payload_hash": hashlib.sha256(b"u1").hexdigest(),
+        "merkle_root": "", "anomaly_score": 0.5, "mfr_signature": "", "hash": "",
+    }
+    unsigned_1["merkle_root"] = ledger.make_merkle_root("Device-001", unsigned_1["payload_hash"], 0.5)
+    unsigned_1["hash"] = ledger.compute_block_hash(1, ledger.GENESIS_HASH, unsigned_1["merkle_root"], unsigned_1["payload_hash"], unsigned_1["timestamp"], "", "")
+    all_unsigned = [dual_blocks[0], unsigned_1]
+    r_all_u = ledger.verify_chain(all_unsigned)
+    assert r_all_u["verified"] is False
+    assert r_all_u["status"] == "LEGACY_UNSIGNED"
+    assert r_all_u["legacy_unsigned_blocks"] == 1
+    assert r_all_u["reason"]
+
+    # 2a. Mixed unsigned + Org1-only (unsigned first AND unsigned middle) -> PARTIALLY_UNSIGNED, never ORG1_ONLY/verified=True
+    org1_after_u = _make_org1_only_block(2, unsigned_1["hash"], mfr_priv, org1_pub, "2026-12-08T00:00:02+00:00")
+    r_mixed_o1 = ledger.verify_chain([dual_blocks[0], unsigned_1, org1_after_u], pinned_mfr_pub=org1_pub)
+    assert r_mixed_o1["verified"] is False
+    assert r_mixed_o1["status"] == "PARTIALLY_UNSIGNED"
+    assert r_mixed_o1["legacy_unsigned_blocks"] == 1
+    assert r_mixed_o1["org1_only_blocks"] == 1
+
+    # 2b. Mixed unsigned + dual-signed -> PARTIALLY_UNSIGNED, never VERIFIED/verified=True
+    mnt_priv = Ed25519PrivateKey.from_private_bytes(hashlib.sha256(b"unit-test-mnt").digest())
+    b1_prop = ledger.make_proposal_message(dual_blocks[1]["record_id"], dual_blocks[1]["device_id"], dual_blocks[1]["payload_hash"], True, dual_blocks[1]["anomaly_score"], 0.163046, dual_blocks[1]["timestamp"])
+    b1_relink_mnt = ledger.sign_message(mnt_priv, ledger.make_endorse_message(b1_prop, 2, unsigned_1["hash"]))
+    b1_relink_hash = ledger.compute_block_hash(2, unsigned_1["hash"], dual_blocks[1]["merkle_root"], dual_blocks[1]["payload_hash"], dual_blocks[1]["timestamp"], dual_blocks[1]["mfr_signature"], b1_relink_mnt)
+    b2_dual_after_u = dict(dual_blocks[1], index=2, prev_hash=unsigned_1["hash"], mnt_signature=b1_relink_mnt, hash=b1_relink_hash)
+    r_mixed_dual = ledger.verify_chain([dual_blocks[0], unsigned_1, b2_dual_after_u], pinned_mfr_pub=mfr_pub, pinned_mnt_pub=mnt_pub)
+    assert r_mixed_dual["verified"] is False
+    assert r_mixed_dual["status"] == "PARTIALLY_UNSIGNED"
+    assert r_mixed_dual["legacy_unsigned_blocks"] == 1
+    assert r_mixed_dual["dual_signed_blocks"] == 1
+
+    # 3 & 4. Tampered legacy unsigned payload & tampered legacy stored hash -> TAMPERED
+    tampered_legacy_payload = [dual_blocks[0], dict(unsigned_1, anomaly_score=99.0)]
+    r_tlp = ledger.verify_chain(tampered_legacy_payload)
+    assert r_tlp["verified"] is False
+    assert r_tlp["status"] == "TAMPERED"
+
+    tampered_legacy_hash = [dual_blocks[0], dict(unsigned_1, hash="ff" * 32)]
+    r_tlh = ledger.verify_chain(tampered_legacy_hash)
+    assert r_tlh["verified"] is False
+    assert r_tlh["status"] == "TAMPERED"
+
+    # 5. Missing Genesis / index gap -> TAMPERED
+    r_no_gen = ledger.verify_chain([dual_blocks[1]])
+    assert r_no_gen["verified"] is False
+    assert r_no_gen["status"] == "TAMPERED"
+
+    # 6. Pure valid ORG1_ONLY passes locally + mixed-case pubkeys normalized + bad record_id rejected
+    pure_o1 = [dual_blocks[0], _make_org1_only_block(1, ledger.GENESIS_HASH, mfr_priv, org1_pub.upper(), "2026-12-08T00:00:01+00:00")]
+    r_o1 = ledger.verify_chain(pure_o1, pinned_mfr_pub=f"  {org1_pub.upper()}  ")
+    assert r_o1["verified"] is True
+    assert r_o1["status"] == "ORG1_ONLY"
+
+    r_norm_dual = ledger.verify_chain(dual_blocks, pinned_mfr_pub=mfr_pub.upper(), pinned_mnt_pub=mnt_pub.upper())
+    assert r_norm_dual["verified"] is True
+    assert r_norm_dual["status"] == "VERIFIED"
+
+    bad_rec = [dict(b) for b in dual_blocks]
+    bad_rec[1]["record_id"] = "ab" * 32
+    r_bad_rec = ledger.verify_chain(bad_rec, pinned_mfr_pub=mfr_pub, pinned_mnt_pub=mnt_pub)
+    assert r_bad_rec["verified"] is False
+    assert any("record_id" in issue for issue in r_bad_rec["issues"])
+
+
+def test_verify_endpoint_cross_peer_modes_org2_pinning_and_coordinated_reset(client, tmp_path, monkeypatch):
+    import asyncio
+    import database as db_mod
+    import org2_peer_client as fabric_manager
+    from routes import auth as auth_mod
+
+    if hasattr(backend_main.limiter, "reset"):
+        backend_main.limiter.reset()
+    client.post("/api/signup", json={"email": "admin.ledger@example.com", "password": "AdminPassword123", "full_name": "Admin"})
+    auth_mod.fallback_users["admin.ledger@example.com"]["role"] = "admin"
+    admin_tok = client.post("/api/login", json={"email": "admin.ledger@example.com", "password": "AdminPassword123"}).json()["access_token"]
+    admin_headers = {"Authorization": f"Bearer {admin_tok}"}
+
+    orig_all = list(backend_main.system_state["blockchain"]["all_blocks"])
+    orig_gw = os.environ.get("FABRIC_GATEWAY_URL", "")
+    mfr_priv, mfr_pub, _ = ledger.get_org1_identity("unit-test-mfr")
+
+    try:
+        # 1. Mixed unsigned + Org1-only in endpoint -> verified=False end-to-end
+        unsigned_b1 = {"index": 1, "prev_hash": ledger.GENESIS_HASH, "device_id": "Device-001", "timestamp": "2026-12-08T00:00:01+00:00", "payload_hash": "aa" * 32, "merkle_root": ledger.make_merkle_root("Device-001", "aa" * 32, 0.5), "anomaly_score": 0.5, "mfr_signature": ""}
+        unsigned_b1["hash"] = ledger.compute_block_hash(1, ledger.GENESIS_HASH, unsigned_b1["merkle_root"], unsigned_b1["payload_hash"], unsigned_b1["timestamp"], "", "")
+        b2_o1 = _make_org1_only_block(2, unsigned_b1["hash"], backend_main.ORG1_PRIV_KEY, backend_main.ORG1_PUB_HEX, "2026-12-08T00:00:02+00:00")
+        backend_main.system_state["blockchain"]["all_blocks"] = [orig_all[0], unsigned_b1, b2_o1]
+        monkeypatch.setenv("FABRIC_GATEWAY_URL", "")
+        r_mix = client.get("/api/blockchain/verify", headers=admin_headers).json()
+        assert r_mix["verified"] is False
+        assert r_mix["local_integrity_verified"] is False
+        assert r_mix["status"] == "PARTIALLY_UNSIGNED"
+
+        # 2. Pure ORG1_ONLY when Org 2 unconfigured -> verified=True, consortium_verified=False
+        b1_o1 = _make_org1_only_block(1, ledger.GENESIS_HASH, backend_main.ORG1_PRIV_KEY, backend_main.ORG1_PUB_HEX, "2026-12-08T00:00:01+00:00")
+        backend_main.system_state["blockchain"]["all_blocks"] = [orig_all[0], b1_o1]
+        r_o1 = client.get("/api/blockchain/verify", headers=admin_headers).json()
+        assert r_o1["verified"] is True
+        assert r_o1["local_integrity_verified"] is True
+        assert r_o1["consortium_verified"] is False
+        assert r_o1["status"] == "ORG1_ONLY"
+
+        # 3. Same local ORG1_ONLY or dual-signed when Org 2 IS configured but OFFLINE -> verified=False (DG-05 / 7.3)
+        monkeypatch.setenv("FABRIC_GATEWAY_URL", "http://127.0.0.1:29998")
+        fabric_manager.fabric_client._status_cache = None
+        r_off = client.get("/api/blockchain/verify", headers=admin_headers).json()
+        assert r_off["local_integrity_verified"] is True
+        assert r_off["org2_reachable"] is False
+        assert r_off["consortium_verified"] is False
+        assert r_off["verified"] is False
+        assert r_off["cross_peer_status"] == "OFFLINE"
+
+        # 4. Org 2 ORG2_SKIP_DDL, pinned MANUFACTURER_PUBLIC_KEY in /api/verify, and coordinated reset preflight
+        db_file = str(tmp_path / "org2_preflight.db")
+        monkeypatch.setenv("ORG2_DATABASE_URL", "")
+        monkeypatch.setenv("ORG2_SQLITE_PATH", db_file)
+        monkeypatch.setenv("ORG2_SKIP_DDL", "true")
+        hf_mod = _load_hf_org2_module(db_file)
+        hf_mod.SQLITE_FALLBACK_PATH = db_file
+        import pytest
+        with pytest.raises(RuntimeError, match="ORG2_SKIP_DDL=true"):
+            hf_mod.init_db()
+
+        monkeypatch.setenv("ORG2_SKIP_DDL", "false")
+        hf_mod.init_db()
+        monkeypatch.setenv("ORG2_SKIP_DDL", "true")
+        hf_mod._db_ready = False
+        hf_mod.init_db()  # Succeeds cleanly against pre-migrated schema without running DDL
+
+        hf_client = TestClient(hf_mod.app)
+        fake_base = "http://org2-preflight.test"
+        monkeypatch.setenv("FABRIC_GATEWAY_URL", fake_base)
+        monkeypatch.setenv("MAINTENANCE_PUBLIC_KEY", hf_mod.MNT_PUB_HEX)
+        monkeypatch.setattr(fabric_manager.requests, "get", lambda u, params=None, timeout=6.0: hf_client.get(u.replace(fake_base, ""), params=params))
+        monkeypatch.setattr(fabric_manager.requests, "post", lambda u, json=None, headers=None, timeout=6.0: hf_client.post(u.replace(fake_base, ""), json=json, headers=headers))
+
+        # Org 1 ALLOW_PRODUCTION_RESET=true while Org 2 refuses reset -> 409 and Org 1 untouched (7.2)
+        monkeypatch.setenv("ALLOW_PRODUCTION_RESET", "true")
+        # Override Org 2 network_status reset_enabled check dynamically via monkeypatch
+        monkeypatch.setattr(hf_mod, "_is_reset_enabled", lambda: False)
+        r_refused = client.post("/api/data/reset", headers=admin_headers)
+        assert r_refused.status_code == 409
+        assert len(backend_main.system_state["blockchain"]["all_blocks"]) == 2
+
+        # Org 2 forged hash rejection (1.1)
+        bad_resp = type("Resp", (), {
+            "status_code": 200,
+            "json": lambda self: {
+                "index": 1, "prev_hash": ledger.GENESIS_HASH, "record_id": ledger.make_record_id("Device-001", "2026-12-08T00:00:01+00:00"),
+                "merkle_root": ledger.make_merkle_root("Device-001", "aa" * 32, 0.5), "hash": "00" * 32,
+                "mnt_signature": ledger.sign_message(hf_mod.MNT_PRIV_KEY, ledger.make_endorse_message(ledger.make_proposal_message(ledger.make_record_id("Device-001", "2026-12-08T00:00:01+00:00"), "Device-001", "aa" * 32, True, 0.5, 0.163046, "2026-12-08T00:00:01+00:00"), 1, ledger.GENESIS_HASH)),
+                "mnt_public_key": hf_mod.MNT_PUB_HEX,
+            },
+        })()
+        orig_post = fabric_manager.requests.post
+        try:
+            monkeypatch.setattr(fabric_manager.requests, "post", lambda *a, **kw: bad_resp)
+            res_forged_hash = fabric_manager.fabric_client.endorse_and_commit(
+                ledger.make_record_id("Device-001", "2026-12-08T00:00:01+00:00"),
+                "Device-001", "aa" * 32, True, 0.5, 0.163046,
+                "2026-12-08T00:00:01+00:00", "00" * 64, mfr_pub,
+            )
+            assert res_forged_hash["status"] == "error"
+            assert "forged block_hash" in res_forged_hash["error"]
+        finally:
+            monkeypatch.setattr(fabric_manager.requests, "post", orig_post)
+
+        # Dual-signed local block missing on wiped Org 2 -> MISMATCH & NO_SHARED_BLOCKS fail closed
+        dual_chain, _, _ = _make_signed_chain(count=1)
+        backend_main.system_state["blockchain"]["all_blocks"] = dual_chain
+        r_wiped_org2 = client.get("/api/blockchain/verify", headers=admin_headers).json()
+        assert r_wiped_org2["verified"] is False
+        assert r_wiped_org2["consortium_verified"] is False
+        assert r_wiped_org2["status"] == "MISMATCH"
+        assert any("missing on Org 2 peer" in i for i in r_wiped_org2["issues"])
+
+        # Org 2 /api/verify pins MANUFACTURER_PUBLIC_KEY against block key mismatch (1.4)
+        prop_ts = "2026-12-08T01:02:03+00:00"
+        prop_ph = hashlib.sha256(b"pinned-check").hexdigest()
+        prop_rid = ledger.make_record_id("Device-004", prop_ts)
+        prop_msg = ledger.make_proposal_message(prop_rid, "Device-004", prop_ph, True, 0.9, 0.163046, prop_ts)
+        prop_sig = ledger.sign_message(mfr_priv, prop_msg)
+        assert hf_client.post("/api/endorse-and-commit", json={
+            "record_id": prop_rid, "device_id": "Device-004", "payload_hash": prop_ph,
+            "is_anomaly": True, "anomaly_score": 0.9, "threshold": 0.163046,
+            "timestamp": prop_ts, "mfr_signature": prop_sig, "mfr_public_key": mfr_pub,
+        }).status_code == 200
+        monkeypatch.setenv("MANUFACTURER_PUBLIC_KEY", "ff" * 32)
+        v_unpinned = hf_client.get("/api/verify").json()
+        assert v_unpinned["verified"] is False
+        assert any("Unpinned ManufacturerMSP" in issue for issue in v_unpinned["issues"])
+        monkeypatch.delenv("MANUFACTURER_PUBLIC_KEY", raising=False)
+
+        # MongoDB failure AFTER Org 2 commit fails loudly (HTTP 500) and leaves RAM/pending_hashes uncorrupted (DG-11)
+        class _FailInsertBlocks:
+            async def find_one(self, *a, **kw):
+                return {"index": 0, "hash": ledger.GENESIS_HASH}
+            async def insert_one(self, *a, **kw):
+                raise RuntimeError("Simulated Mongo write outage")
+            async def count_documents(self, *a, **kw):
+                return 1
+
+        class _NoopCol:
+            def find(self, *a, **kw):
+                class _C:
+                    async def to_list(self, length=None):
+                        return []
+                return _C()
+            async def insert_one(self, *a, **kw):
+                return type("R", (), {"inserted_id": "s1"})()
+            async def count_documents(self, *a, **kw):
+                return 0
+            def aggregate(self, *a, **kw):
+                class _C:
+                    async def to_list(self, *args, **kwargs):
+                        return []
+                return _C()
+
+        class _MockFailDb:
+            def __getitem__(self, name):
+                return _FailInsertBlocks() if name == "blockchain_blocks" else _NoopCol()
+
+        orig_db = db_mod.db
+        orig_pending = list(backend_main.system_state["blockchain"]["pending_hashes"])
+        orig_blocks = list(backend_main.system_state["blockchain"]["all_blocks"])
+        backend_main.system_state["blockchain"]["pending_hashes"] = ["keep-hash"]
+        monkeypatch.setattr(db_mod, "db", _MockFailDb())
+        try:
+            fail_sensor = backend_main.SensorData(
+                device_id="Device-010", temperature=99.5, vibration=9.8,
+                power_usage=49.0, pressure=245.0,
+                timestamp=(datetime.now(timezone.utc) + timedelta(microseconds=91)).isoformat(), signature="",
+            )
+            fail_sensor.signature = backend_main._sensor_signature(fail_sensor)
+            from fastapi import HTTPException as _HTTPExc
+            with pytest.raises(_HTTPExc) as exc_db:
+                asyncio.run(backend_main._execute_telemetry_pipeline(fail_sensor, anchor_ledger=True))
+            assert exc_db.value.status_code == 500
+            assert backend_main.system_state["blockchain"]["pending_hashes"] == ["keep-hash"]
+            assert len(backend_main.system_state["blockchain"]["all_blocks"]) == len(orig_blocks)
+        finally:
+            monkeypatch.setattr(db_mod, "db", orig_db)
+            backend_main.system_state["blockchain"]["pending_hashes"] = orig_pending
+            backend_main.system_state["blockchain"]["all_blocks"] = orig_blocks
+    finally:
+        backend_main.system_state["blockchain"]["all_blocks"] = orig_all
+        monkeypatch.setenv("FABRIC_GATEWAY_URL", orig_gw)
+        fabric_manager.fabric_client._status_cache = None
+
+
+def test_org2_record_id_tamper_concurrent_anchoring_and_coordinated_reset(client, tmp_path, monkeypatch):
+    import asyncio
+    import sqlite3
+    import org2_peer_client as fabric_manager
+    from routes import auth as auth_mod
+
+    if hasattr(backend_main.limiter, "reset"):
+        backend_main.limiter.reset()
+    client.post("/api/signup", json={"email": "admin.concurrent@example.com", "password": "AdminPassword123", "full_name": "Admin"})
+    auth_mod.fallback_users["admin.concurrent@example.com"]["role"] = "admin"
+    admin_tok = client.post("/api/login", json={"email": "admin.concurrent@example.com", "password": "AdminPassword123"}).json()["access_token"]
+    admin_headers = {"Authorization": f"Bearer {admin_tok}"}
+
+    orig_all = list(backend_main.system_state["blockchain"]["all_blocks"])
+    orig_pending = list(backend_main.system_state["blockchain"]["pending_hashes"])
+    orig_gw = os.environ.get("FABRIC_GATEWAY_URL", "")
+    orig_mfr_pub = os.environ.get("MANUFACTURER_PUBLIC_KEY", "")
+    orig_mnt_pub = os.environ.get("MAINTENANCE_PUBLIC_KEY", "")
+    mfr_priv, mfr_pub, _ = ledger.get_org1_identity("concurrent-mfr")
+
+    db_file = str(tmp_path / "org2_concurrent.db")
+    monkeypatch.setenv("ORG2_DATABASE_URL", "")
+    monkeypatch.setenv("ORG2_SQLITE_PATH", db_file)
+    monkeypatch.setenv("ORG2_SKIP_DDL", "false")
+    hf_mod = _load_hf_org2_module(db_file)
+    hf_mod.SQLITE_FALLBACK_PATH = db_file
+    hf_mod.init_db()
+    hf_client = TestClient(hf_mod.app)
+
+    fake_base = "http://org2-concurrent.test"
+    monkeypatch.setenv("FABRIC_GATEWAY_URL", fake_base)
+    monkeypatch.setenv("MAINTENANCE_PUBLIC_KEY", hf_mod.MNT_PUB_HEX)
+    monkeypatch.delenv("MANUFACTURER_PUBLIC_KEY", raising=False)
+    monkeypatch.setattr(fabric_manager.requests, "get", lambda u, params=None, timeout=6.0: hf_client.get(u.replace(fake_base, ""), params=params))
+    monkeypatch.setattr(fabric_manager.requests, "post", lambda u, json=None, headers=None, timeout=6.0: hf_client.post(u.replace(fake_base, ""), json=json, headers=headers))
+    fabric_manager.fabric_client._status_cache = None
+
+    try:
+        # 1. Direct record_id tampering in Org 2 SQLite must fail /api/verify (7.4)
+        prop_ts = "2026-12-08T02:03:04+00:00"
+        prop_ph = hashlib.sha256(b"tamper-record-id").hexdigest()
+        prop_rid = ledger.make_record_id("Device-005", prop_ts)
+        prop_msg = ledger.make_proposal_message(prop_rid, "Device-005", prop_ph, True, 0.85, 0.163046, prop_ts)
+        prop_sig = ledger.sign_message(mfr_priv, prop_msg)
+        assert hf_client.post("/api/endorse-and-commit", json={
+            "record_id": prop_rid, "device_id": "Device-005", "payload_hash": prop_ph,
+            "is_anomaly": True, "anomaly_score": 0.85, "threshold": 0.163046,
+            "timestamp": prop_ts, "mfr_signature": prop_sig, "mfr_public_key": mfr_pub,
+        }).status_code == 200
+
+        conn = sqlite3.connect(db_file)
+        conn.execute("UPDATE ledger_blocks SET record_id = ? WHERE block_index = 1", ("ff" * 32,))
+        conn.commit()
+        conn.close()
+
+        r_tampered = hf_client.get("/api/verify").json()
+        assert r_tampered["verified"] is False
+        assert any("record_id mismatch" in issue for issue in r_tampered["issues"])
+
+        # 2. Coordinated full-success reset when BOTH peers allow reset (7.2)
+        monkeypatch.setenv("ALLOW_PRODUCTION_RESET", "true")
+        monkeypatch.setattr(hf_mod, "_is_reset_enabled", lambda: True)
+        r_reset_ok = client.post("/api/data/reset", headers=admin_headers)
+        assert r_reset_ok.status_code == 200
+        assert len(backend_main.system_state["blockchain"]["all_blocks"]) == 1
+        assert hf_client.get("/api/verify").json()["total_blocks"] == 1
+
+        # 3. Concurrent asyncio.gather anomaly anchoring produces sequential blocks #1 and #2 (1.2)
+        monkeypatch.setenv("MANUFACTURER_PUBLIC_KEY", backend_main.ORG1_PUB_HEX)
+        backend_main.system_state["blockchain"]["pending_hashes"] = []
+        s1 = backend_main.SensorData(
+            device_id="Device-001", temperature=99.5, vibration=9.8, power_usage=49.0, pressure=245.0,
+            timestamp=(datetime.now(timezone.utc) + timedelta(microseconds=101)).isoformat(), signature="",
+        )
+        s2 = backend_main.SensorData(
+            device_id="Device-002", temperature=99.5, vibration=9.8, power_usage=49.0, pressure=245.0,
+            timestamp=(datetime.now(timezone.utc) + timedelta(microseconds=202)).isoformat(), signature="",
+        )
+        s1.signature = backend_main._sensor_signature(s1)
+        s2.signature = backend_main._sensor_signature(s2)
+
+        async def _run_concurrent():
+            return await asyncio.gather(
+                backend_main._execute_telemetry_pipeline(s1, anchor_ledger=True),
+                backend_main._execute_telemetry_pipeline(s2, anchor_ledger=True),
+            )
+
+        res1, res2 = asyncio.run(_run_concurrent())
+        assert res1["anomaly"] is True and res2["anomaly"] is True
+
+        blocks = backend_main.system_state["blockchain"]["all_blocks"]
+        assert [b["index"] for b in blocks] == [0, 1, 2]
+        assert blocks[1]["prev_hash"] == blocks[0]["hash"]
+        assert blocks[2]["prev_hash"] == blocks[1]["hash"]
+
+        v_live = client.get("/api/blockchain/verify", headers=admin_headers).json()
+        assert v_live["verified"] is True
+        assert v_live["consortium_verified"] is True
+        assert v_live["checked_blocks"] == 3
+        assert v_live["remote_blocks"] == 3
+        assert v_live["cross_peer_matched"] == 2
+    finally:
+        backend_main.system_state["blockchain"]["all_blocks"] = orig_all
+        backend_main.system_state["blockchain"]["pending_hashes"] = orig_pending
+        monkeypatch.setenv("FABRIC_GATEWAY_URL", orig_gw)
+        monkeypatch.setenv("MANUFACTURER_PUBLIC_KEY", orig_mfr_pub)
+        monkeypatch.setenv("MAINTENANCE_PUBLIC_KEY", orig_mnt_pub)
+        fabric_manager.fabric_client._status_cache = None
 
 
