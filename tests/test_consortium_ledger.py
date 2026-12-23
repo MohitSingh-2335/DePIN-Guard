@@ -664,7 +664,7 @@ def test_verify_endpoint_cross_peer_modes_org2_pinning_and_coordinated_reset(cli
         # 1. Mixed unsigned + Org1-only in endpoint -> verified=False end-to-end
         unsigned_b1 = {"index": 1, "prev_hash": ledger.GENESIS_HASH, "device_id": "Device-001", "timestamp": "2026-12-08T00:00:01+00:00", "payload_hash": "aa" * 32, "merkle_root": ledger.make_merkle_root("Device-001", "aa" * 32, 0.5), "anomaly_score": 0.5, "mfr_signature": ""}
         unsigned_b1["hash"] = ledger.compute_block_hash(1, ledger.GENESIS_HASH, unsigned_b1["merkle_root"], unsigned_b1["payload_hash"], unsigned_b1["timestamp"], "", "")
-        b2_o1 = _make_org1_only_block(2, unsigned_b1["hash"], mfr_priv, backend_main.ORG1_PUB_HEX, "2026-12-08T00:00:02+00:00")
+        b2_o1 = _make_org1_only_block(2, unsigned_b1["hash"], backend_main.ORG1_PRIV_KEY, backend_main.ORG1_PUB_HEX, "2026-12-08T00:00:02+00:00")
         backend_main.system_state["blockchain"]["all_blocks"] = [orig_all[0], unsigned_b1, b2_o1]
         monkeypatch.setenv("FABRIC_GATEWAY_URL", "")
         r_mix = client.get("/api/blockchain/verify", headers=admin_headers).json()
