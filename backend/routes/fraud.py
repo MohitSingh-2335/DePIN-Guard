@@ -1,21 +1,62 @@
+import json
 import math
 from datetime import datetime, timezone
-from typing import Optional
-from fastapi import APIRouter
-from pydantic import BaseModel
+from typing import Any, Dict, Literal, Optional
+from fastapi import APIRouter, Depends, HTTPException, Request, status
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 import database as db_mod
 from database import get_canonical_stats
+
+try:
+    from routes.auth import limiter, require_admin_jwt, require_user_jwt
+except ImportError:
+    from backend.routes.auth import limiter, require_admin_jwt, require_user_jwt
 
 router = APIRouter()
 
 
 class FraudAlert(BaseModel):
-    device_id: Optional[str] = None
-    alert_type: str
-    severity: str
-    message: str
-    confidence: Optional[float] = None
-    anomaly_data: Optional[dict] = None
+    model_config = ConfigDict(allow_inf_nan=False)
+
+    device_id: str = Field(..., pattern=r"^Device-(?:0[0-2][0-9]|03[0-2])$")
+    alert_type: Literal[
+        "anomaly_excursion",
+        "sensor_tampering",
+        "intrusion_attempt",
+        "frequency_anomaly",
+        "spoofing_attempt",
+        "maintenance_fault",
+        "other",
+    ]
+    severity: Literal["low", "medium", "high", "critical"]
+    message: str = Field(..., min_length=3, max_length=500)
+    confidence: Optional[float] = Field(default=None, ge=0.0, le=100.0)
+    anomaly_data: Optional[Dict[str, Any]] = None
+
+    @field_validator("message")
+    @classmethod
+    def _strip_message(cls, value: str) -> str:
+        cleaned = value.strip()
+        if len(cleaned) < 3:
+            raise ValueError("message must contain at least 3 non-whitespace characters")
+        return cleaned
+
+    @field_validator("anomaly_data")
+    @classmethod
+    def _validate_anomaly_data(cls, value: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+        if value is None:
+            return None
+        if len(value) > 20:
+            raise ValueError("anomaly_data cannot exceed 20 keys")
+        raw = json.dumps(value, allow_nan=False)
+        if len(raw.encode("utf-8")) > 4096:
+            raise ValueError("anomaly_data payload exceeds 4096 bytes")
+        return value
+
+
+class ResolveAlertRequest(BaseModel):
+    resolved: Optional[bool] = None
+    resolution_note: Optional[str] = Field(default=None, max_length=500)
 
 
 def _compute_alert_confidence(doc: dict) -> float:
@@ -40,27 +81,34 @@ def _compute_alert_confidence(doc: dict) -> float:
     return round(min(99.4, max(55.0, raw_conf)), 1)
 
 
-@router.post("/report-fraud")
-async def report_fraud(alert: FraudAlert):
+@router.post("/report-fraud", status_code=status.HTTP_201_CREATED)
+@limiter.limit("20/minute")
+async def report_fraud(request: Request, alert: FraudAlert, identity: dict = Depends(require_user_jwt)):
     mongo_db = db_mod.db
     if mongo_db is None:
-        return {"status": "error", "message": "Database not connected"}
+        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="Database not connected")
     try:
-        conf_val = _compute_alert_confidence(alert.model_dump() if hasattr(alert, "model_dump") else alert.dict())
+        alert_dict = alert.model_dump() if hasattr(alert, "model_dump") else alert.dict()
+        conf_val = _compute_alert_confidence(alert_dict)
+        now_iso = datetime.now(timezone.utc).isoformat()
         doc = {
-            "device_id": alert.device_id or "unknown",
+            "device_id": alert.device_id,
             "alert_type": alert.alert_type,
             "severity": alert.severity,
             "message": alert.message,
             "confidence": conf_val,
             "resolved": False,
+            "source": "user_report",
+            "reported_by": identity["user"],
             "anomaly_data": alert.anomaly_data or {},
-            "timestamp": datetime.now(timezone.utc).isoformat(),
+            "timestamp": now_iso,
         }
         res = await mongo_db["fraud_alerts"].insert_one(doc)
-        return {"status": "saved", "id": str(res.inserted_id)}
+        return {"status": "saved", "id": str(res.inserted_id), "reported_by": identity["user"]}
+    except HTTPException:
+        raise
     except Exception as exc:
-        return {"status": "error", "message": str(exc)}
+        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=f"Failed to save fraud report: {exc}")
 
 
 @router.get("/fraud-alerts")
@@ -160,31 +208,60 @@ async def get_all_fraud_alerts(device_id: Optional[str] = None, limit: int = 100
 
 @router.post("/fraud-alerts/{alert_id}/resolve")
 @router.post("/api/fraud-alerts/{alert_id}/resolve")
-async def resolve_fraud_alert(alert_id: str):
+async def resolve_fraud_alert(
+    alert_id: str,
+    body: Optional[ResolveAlertRequest] = None,
+    identity: dict = Depends(require_admin_jwt),
+):
     mongo_db = db_mod.db
     if mongo_db is None:
-        return {"status": "error", "message": "Database not connected"}
+        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="Database not connected")
     try:
         from bson import ObjectId
         oid = ObjectId(alert_id) if ObjectId.is_valid(alert_id) else None
-        query = {"_id": oid} if oid is not None else {"_id": alert_id}
+        id_query = {"_id": oid} if oid is not None else {"_id": alert_id}
+        fraud_query = {"$or": [id_query, {"sensor_doc_id": alert_id}, {"id": alert_id}]}
 
-        # Toggle resolved flag in sensor_data and fraud_alerts so both stay in sync
-        existing_sensor = await mongo_db["sensor_data"].find_one(query)
-        new_resolved = True
+        existing_sensor = await mongo_db["sensor_data"].find_one(id_query)
+        existing_fraud = await mongo_db["fraud_alerts"].find_one(fraud_query)
+        if existing_sensor is None and existing_fraud is None:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Alert not found")
+
+        current_doc = existing_sensor if existing_sensor is not None else existing_fraud
+        current_resolved = bool(current_doc.get("resolved", False))
+        if body is not None and body.resolved is not None:
+            if bool(body.resolved) == current_resolved:
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT,
+                    detail=f"Alert is already {'resolved' if current_resolved else 'unresolved'}",
+                )
+            new_resolved = bool(body.resolved)
+        else:
+            new_resolved = not current_resolved
+
+        now_iso = datetime.now(timezone.utc).isoformat()
+        update_fields: Dict[str, Any] = {
+            "resolved": new_resolved,
+            "resolved_by": identity["user"] if new_resolved else None,
+            "resolved_at": now_iso if new_resolved else None,
+            "updated_by": identity["user"],
+            "updated_at": now_iso,
+        }
+        if body is not None and body.resolution_note is not None and body.resolution_note.strip():
+            update_fields["resolution_note"] = body.resolution_note.strip()
+
         if existing_sensor is not None:
-            new_resolved = not bool(existing_sensor.get("resolved", False))
-            await mongo_db["sensor_data"].update_one(query, {"$set": {"resolved": new_resolved}})
+            await mongo_db["sensor_data"].update_one(id_query, {"$set": update_fields})
+        await mongo_db["fraud_alerts"].update_many(fraud_query, {"$set": update_fields})
 
-        await mongo_db["fraud_alerts"].update_many(
-            {"$or": [query, {"sensor_doc_id": alert_id}, {"id": alert_id}]},
-            {"$set": {"resolved": new_resolved}}
-        )
         c_stats = await get_canonical_stats()
         return {
             "status": "success",
             "resolved": new_resolved,
             "alert_id": alert_id,
+            "resolved_by": update_fields["resolved_by"],
+            "resolved_at": update_fields["resolved_at"],
+            "resolution_note": update_fields.get("resolution_note"),
             "stats": {
                 "total_alerts": c_stats["anomalies"],
                 "critical_alerts": c_stats["critical_anomalies"],
@@ -193,5 +270,7 @@ async def resolve_fraud_alert(alert_id: str):
                 "total_blocks": c_stats["total_blocks"],
             },
         }
+    except HTTPException:
+        raise
     except Exception as exc:
-        return {"status": "error", "message": str(exc)}
+        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=f"Failed to resolve fraud alert: {exc}")
