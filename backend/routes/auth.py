@@ -5,7 +5,7 @@ from typing import Optional
 import jwt
 import bcrypt
 from dotenv import load_dotenv
-from fastapi import APIRouter, HTTPException, Depends, Request
+from fastapi import APIRouter, HTTPException, Depends, Request, status
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 from pydantic import BaseModel
 from slowapi import Limiter
@@ -21,6 +21,7 @@ except ImportError:
 
 router = APIRouter(tags=["Authentication"])
 bearer_scheme = HTTPBearer(auto_error=True)
+optional_bearer_scheme = HTTPBearer(auto_error=False)
 limiter = Limiter(key_func=get_remote_address)
 
 SECRET_KEY = os.getenv("JWT_SECRET_KEY")
@@ -121,6 +122,39 @@ async def get_user_role(email: str) -> str:
     if not db_user:
         return ""
     return str(db_user.get("role", "user")).strip().lower()
+
+
+async def require_user_jwt(
+    request: Request,
+    auth: Optional[HTTPAuthorizationCredentials] = Depends(optional_bearer_scheme),
+) -> dict:
+    token = None
+    if auth and auth.credentials:
+        token = auth.credentials
+    else:
+        auth_header = request.headers.get("Authorization", "")
+        if auth_header.startswith("Bearer "):
+            token = auth_header.split(" ", 1)[1].strip()
+
+    if not token:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Bearer access token required",
+        )
+    payload = verify_access_token_payload(token)
+    return {"auth": "jwt", "user": payload["sub"]}
+
+
+async def require_admin_jwt(
+    identity: dict = Depends(require_user_jwt),
+) -> dict:
+    role = await get_user_role(identity["user"])
+    if role != "admin":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Admin role required",
+        )
+    return {**identity, "role": role}
 
 
 @router.post("/signup")
