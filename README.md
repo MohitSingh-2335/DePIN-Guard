@@ -38,7 +38,7 @@ For component responsibilities, security boundaries, database triggers, and the 
 | Check | Scope | Result | Details |
 |---|---|---|---|
 | **6-Channel LSTM Autoencoder** | Held-out 20% split (`3,426` sequences) | `78.72%` acc (`78.55%` majority baseline) · `51.16%` prec · `17.96%` rec · `26.59%` F1 · `603` FN | [AI Evaluation](docs/reports/ai_evaluation.md) |
-| **Automated Tests** | Auth, RBAC, HMAC, WebSocket, CORS, audit log, AI checks | `34 passed` | `pytest tests/ -v` |
+| **Automated Tests** | Auth, RBAC, HMAC, replay, bounds, WebSocket, CORS, audit log, AI checks | `39 passed` | `pytest tests/ -v` |
 | **Frontend Build & Lint** | ESLint + Vite production bundle | Passing (`770` modules) | `npm run lint && npm run build` |
 
 ---
@@ -67,7 +67,7 @@ For optional model evaluation, install `ai-service/requirements.txt` and run `py
 - [Data Card](docs/data-card.md)
 - [AI Evaluation Report](docs/reports/ai_evaluation.md)
 - [Changelog](CHANGELOG.md)
-- Incident Reports: [2026-12-22 Security & Audit Hardening](docs/incidents/2026-12-22-audit-hardening-and-honesty-fixes.md) · [2026-12-17 Neon Compute & Batching](docs/incidents/2026-12-17-neon-compute-and-batch-anchoring.md) · [2026-12-08 Audit Log & Hydration](docs/incidents/2026-12-08-consortium-ledger-and-hydration-fix.md) · [2026-12-04 Security & Threshold](docs/incidents/2026-12-04-security-and-threshold-alignment.md)
+- Incident Reports: [2026-12-26 Production Ops Closure](docs/incidents/2026-12-26-production-ops-and-least-privilege-verification.md) · [2026-12-23 PR #3 Security & Ledger Hardening](docs/incidents/2026-12-23-pr3-security-and-ledger-hardening.md) · [2026-12-22 Security & Audit Hardening](docs/incidents/2026-12-22-audit-hardening-and-honesty-fixes.md) · [2026-12-17 Neon Compute & Batching](docs/incidents/2026-12-17-neon-compute-and-batch-anchoring.md) · [2026-12-08 Audit Log & Hydration](docs/incidents/2026-12-08-consortium-ledger-and-hydration-fix.md) · [2026-12-04 Security & Threshold](docs/incidents/2026-12-04-security-and-threshold-alignment.md)
 
 ---
 
@@ -75,7 +75,7 @@ For optional model evaluation, install `ai-service/requirements.txt` and run `py
 
 - **Data Alignment:** Sensor telemetry and PLC data come from separate CSVs joined by row position because the PLC dataset has no timestamp column.
 - **Model Recall:** With a single shared threshold (`0.163046`) across 33 simulated nodes, held-out accuracy (`78.72%`) is only slightly above the always-normal baseline (`78.55%`) and drift recall is `17.96%`.
-- **Audit Log Design:** Uses two-service Ed25519 signatures and SHA-256 hash chaining rather than a deployed Hyperledger Fabric network; reference Go chaincode remains in `blockchain/` for documentation.
+- **Audit Log Design:** Uses two-service Ed25519 signatures and SHA-256 hash chaining rather than a deployed Hyperledger Fabric network; Org 2 runs under least-privilege Neon role `depin_org2_writer` (`SELECT, INSERT` only, `ORG2_SKIP_DDL=true`, `ALLOW_PRODUCTION_RESET=false`) alongside append-only row triggers, and reference Go chaincode remains in `blockchain/` for documentation.
 
 ---
 
