@@ -4,6 +4,14 @@ Notable milestones and fixes for `DePIN-Guard`. Small formatting and chore edits
 
 ---
 
+## [1.4.1] - 2026-12-26
+
+### Security
+- Merged PR #3 (`b587023`, CI `#51351482264` passing with `39` pytest tests): fail-closed `verify_chain()` on unsigned legacy blocks, key hex normalization, `record_id` validation and Org 2 `MANUFACTURER_PUBLIC_KEY` pinning, cross-peer hash/merkle recomputation with ascending pagination, `pg_advisory_xact_lock` + asyncio anchor lock, MongoDB-before-RAM commit order, strict `X-API-Key` ingestion-only scoping with Admin-JWT-only reset/export/resolve, `300s` HMAC freshness window + bounded process-local replay cache, `Device-000`..`Device-032` allowlist, server-derived display metadata, non-finite JSON `422` handling, `ORG2_SKIP_DDL` checks, and default-deny coordinated resets ([PR #3 Hardening Report](docs/incidents/2026-12-23-pr3-security-and-ledger-hardening.md)).
+- Completed PR #3 core production ops closure ([2026-12-26 Production Ops Closure](docs/incidents/2026-12-26-production-ops-and-least-privilege-verification.md)): confirmed Render single-worker Start Command (`uvicorn main:app --host 0.0.0.0 --port $PORT`, no `WEB_CONCURRENCY`, `1` instance), switched Vercel Org 2 (`depin-guard-org2`) to least-privilege Neon role `depin_org2_writer` (`SELECT, INSERT` only; `UPDATE`/`DELETE`/`TRUNCATE`/`CREATE` false) with `ORG2_SKIP_DDL=true` and `ALLOW_PRODUCTION_RESET=false`, and verified live `65/65` dual-org sync (`64` dual-signed blocks, `0` issues) including a newly committed post-migration block (`#64`).
+
+---
+
 ## [1.4.0] - 2026-12-22
 
 ### Security
