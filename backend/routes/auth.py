@@ -339,7 +339,6 @@ class ChangePassword(BaseModel):
 
 
 @router.post("/change-password")
-@router.post("/api/change-password")
 @limiter.limit("10/minute")
 async def change_password(request: Request, data: ChangePassword, credentials: HTTPAuthorizationCredentials = Depends(bearer_scheme)):
     email = verify_jwt_token(credentials.credentials)
@@ -371,7 +370,6 @@ async def change_password(request: Request, data: ChangePassword, credentials: H
 
 
 @router.delete("/profile")
-@router.delete("/api/profile")
 async def delete_profile(credentials: HTTPAuthorizationCredentials = Depends(bearer_scheme)):
     email = verify_jwt_token(credentials.credentials)
     mongo_db = db_module.db

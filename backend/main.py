@@ -37,16 +37,11 @@ import jwt
 from slowapi import _rate_limit_exceeded_handler
 from slowapi.errors import RateLimitExceeded
 
-try:
-    from apscheduler.schedulers.background import BackgroundScheduler
-except ImportError:
-    BackgroundScheduler = None
-
 from database import (
     connect_to_mongo, close_mongo_connection, SensorDataModel, FraudAlertModel,
     save_sensor_data, save_fraud_alert, get_canonical_stats,
     get_database_size, get_collection_stats, export_all_data,
-    record_request_health, get_measured_uptime,
+    record_request_health, get_measured_uptime, is_mongo_connected, get_last_db_error,
 )
 from routes.stream import (
     broadcast_data,
@@ -102,6 +97,10 @@ def _is_reset_enabled() -> bool:
     return os.getenv("ALLOW_PRODUCTION_RESET", "false").strip().lower() in ("true", "1", "yes")
 
 
+def _is_dev() -> bool:
+    return os.getenv("APP_ENV", "production").strip().lower() == "dev"
+
+
 # Process-local bounded TTL deduplication cache for (device_id, timestamp, signature).
 # Assumes a single active ingestion writer (single Uvicorn worker); does not deduplicate across restarts or multiple workers.
 _replay_cache: "OrderedDict[tuple, float]" = OrderedDict()
@@ -152,10 +151,6 @@ def load_ai_metrics() -> dict:
         "precision": 51.16,
         "recall": 17.96,
         "f1_score": 26.59,
-        "gnn_accuracy": 89.52,
-        "gnn_precision": 85.93,
-        "gnn_recall": 61.0,
-        "gnn_f1": 71.35,
         "threshold": _ANOMALY_THRESHOLD,
     }
 
@@ -184,21 +179,14 @@ system_state = {
         "total_analyses": 0,
         "anomalies_found": 0,
         "accuracy": _default_metrics.get("lstm_accuracy", 78.72),
-        "active_models_count": 2,
+        "active_models_count": 1,
         "available_models": [
-            "PyTorch 6-Channel Temporal LSTM Autoencoder",
-            "PyTorch DeviceGCN Graph Neural Network"
+            "PyTorch 6-Channel Temporal LSTM Autoencoder"
         ],
         "lstm_accuracy": _default_metrics.get("lstm_accuracy", 78.72),
         "lstm_precision": _default_metrics.get("precision", 51.16),
         "lstm_recall": _default_metrics.get("recall", 17.96),
         "lstm_f1": _default_metrics.get("f1_score", 26.59),
-        "gnn_accuracy": _default_metrics.get("gnn_accuracy", 89.52),
-        "gnn_precision": _default_metrics.get("gnn_precision", 85.93),
-        "gnn_recall": _default_metrics.get("gnn_recall", 61.0),
-        "gnn_f1": _default_metrics.get("gnn_f1", 71.35),
-        "gnn_flagged_nodes": 0,
-        "gnn_last_run": None,
         "recent_results": [],
     },
     "latest_by_device": {},
@@ -258,10 +246,6 @@ async def _hydrate_system_state():
             system_state["ai"]["lstm_precision"] = ai_metrics.get("precision", 51.16)
             system_state["ai"]["lstm_recall"] = ai_metrics.get("recall", 17.96)
             system_state["ai"]["lstm_f1"] = ai_metrics.get("f1_score", 26.59)
-            system_state["ai"]["gnn_accuracy"] = ai_metrics.get("gnn_accuracy", 89.52)
-            system_state["ai"]["gnn_precision"] = ai_metrics.get("gnn_precision", 85.93)
-            system_state["ai"]["gnn_recall"] = ai_metrics.get("gnn_recall", 61.0)
-            system_state["ai"]["gnn_f1"] = ai_metrics.get("gnn_f1", 71.35)
 
             system_state["blockchain"]["total_blocks"] = c_stats["total_blocks"]
             system_state["blockchain"]["transactions"] = c_stats["transactions"]
@@ -370,64 +354,11 @@ except ImportError as e:
     BLOCKCHAIN_ACTIVE = False
     print(f"Blockchain mode: Org1 SHA-256 Hash-Chain Ledger ({e})")
 
-# ---------------------------------------------------------------------------
-# GNN model integration & scheduler
-# ---------------------------------------------------------------------------
-try:
-    import torch
-    sys.path.append(os.path.join(ROOT_DIR, "ai-service"))
-    from gnn_model import DeviceGCN, build_factory_adjacency_matrix
-    GNN_MODEL_PATH = os.path.join(ROOT_DIR, "ai-service", "gnn_model.pth")
-    gnn_model = DeviceGCN(in_features=6, hidden_dim=16, num_classes=2)
-    if os.path.exists(GNN_MODEL_PATH):
-        gnn_model.load_state_dict(torch.load(GNN_MODEL_PATH, map_location="cpu"))
-        gnn_model.eval()
-        GNN_ACTIVE = True
-        gnn_adj = build_factory_adjacency_matrix(33)
-        print("Graph Neural Network active: DeviceGCN loaded (in_features=6)")
-    else:
-        GNN_ACTIVE = False
-except Exception as e:
-    GNN_ACTIVE = False
-    print(f"Notice: GNN model not loaded ({e})")
-
-
-def run_gnn_analysis():
-    if not GNN_ACTIVE:
-        return
-    try:
-        from iot.data_ingestor import DEVICES
-        x_nodes = anomaly_detector.get_node_features(DEVICES)
-        if x_nodes is None:
-            return
-        x_tensor = torch.tensor(x_nodes, dtype=torch.float32)
-        with torch.inference_mode():
-            out = gnn_model(x_tensor, gnn_adj)
-            probs = torch.exp(out)[:, 1]
-            flagged = int((probs > 0.5).sum().item())
-            system_state["ai"]["gnn_flagged_nodes"] = flagged
-            system_state["ai"]["gnn_last_run"] = datetime.now(timezone.utc).isoformat()
-            print(f"[GNN] Evaluated 33 factory machines | Inter-device cascade anomalies: {flagged}")
-        import gc
-        del x_nodes, x_tensor, out
-        gc.collect()
-    except Exception as exc:
-        print(f"[GNN] Execution notice: {exc}")
-
-
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     await connect_to_mongo()
     print("MongoDB connection check complete.")
     await _setup_system_state()
-    run_gnn_analysis()
-
-    scheduler = None
-    if BackgroundScheduler is not None:
-        scheduler = BackgroundScheduler()
-        scheduler.add_job(run_gnn_analysis, "interval", minutes=5)
-        scheduler.start()
-        print(f"[Scheduler] Started - GNN trigger every 5 minutes | threshold={_ANOMALY_THRESHOLD}")
 
     feeder_task = asyncio.create_task(autonomous_feeder_loop())
 
@@ -439,10 +370,8 @@ async def lifespan(app: FastAPI):
     except asyncio.CancelledError:
         pass
 
-    if scheduler is not None:
-        scheduler.shutdown()
     await close_mongo_connection()
-    print("[Scheduler] Stopped cleanly")
+    print("[Backend] Stopped cleanly")
 
 
 # ---------------------------------------------------------------------------
@@ -555,7 +484,7 @@ if not http_logger.handlers:
 async def audit_logger(request: Request, call_next):
     start = _time.time()
     response = await call_next(request)
-    if request.url.path not in ("/", "/health", "/api/health", "/favicon.ico"):
+    if request.url.path not in ("/", "/health", "/ready", "/api/health", "/favicon.ico"):
         mark_viewer_activity()
     record_request_health(response.status_code)
     duration = (_time.time() - start) * 1000
@@ -660,22 +589,57 @@ def read_root():
 
 @app.get("/health")
 def health_check():
-    blockchain_status = {"ready": False, "reason": "fabric manager unavailable"}
-    if BLOCKCHAIN_ACTIVE:
-        try:
-            blockchain_status = fabric_client.network_status()
-        except Exception as exc:
-            blockchain_status = {"ready": False, "error": str(exc)}
+    """Neon-safe health summary using cached Org 2 status (never triggers live Neon pings)."""
+    blockchain_status = {"ready": False, "reason": "peer client unavailable", "cache_age_seconds": None}
+    org2_configured = bool(fabric_client is not None and fabric_client.is_configured())
+    if BLOCKCHAIN_ACTIVE and fabric_client is not None:
+        blockchain_status = fabric_client.get_cached_status()
+    mongo_ok = is_mongo_connected()
+    ready = bool(mongo_ok or _is_dev())
+    degraded = bool((not mongo_ok) or (org2_configured and not blockchain_status.get("ready")))
     return {
-        "status": "healthy",
+        "status": "degraded" if degraded else "healthy",
+        "ready": ready,
         "service": "backend",
+        "mongodb_connected": mongo_ok,
+        "org2_configured": org2_configured,
         "blockchain_active": BLOCKCHAIN_ACTIVE,
         "blockchain_status": blockchain_status,
+        "cache_age_seconds": blockchain_status.get("cache_age_seconds"),
     }
+
+
+@app.get("/ready")
+def readiness_check():
+    """Machine-readable readiness probe; returns 503 when production MongoDB is disconnected."""
+    org2_configured = bool(fabric_client is not None and fabric_client.is_configured())
+    blockchain_status = (
+        fabric_client.get_cached_status()
+        if (BLOCKCHAIN_ACTIVE and fabric_client is not None)
+        else {"ready": False, "reason": "peer client unavailable", "cache_age_seconds": None}
+    )
+    mongo_ok = is_mongo_connected()
+    org2_ready = bool(blockchain_status.get("ready")) if org2_configured else None
+    ready = bool(mongo_ok or _is_dev())
+    degraded = bool((not mongo_ok) or (org2_configured and not org2_ready))
+    payload = {
+        "ready": ready,
+        "degraded": degraded,
+        "app_env": "dev" if _is_dev() else "production",
+        "mongodb_connected": mongo_ok,
+        "mongodb_error": None if mongo_ok else get_last_db_error(),
+        "org2_configured": org2_configured,
+        "org2_ready": org2_ready,
+        "org2_cache_age_seconds": blockchain_status.get("cache_age_seconds"),
+    }
+    if not ready:
+        return JSONResponse(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, content=payload)
+    return payload
 
 
 @app.get("/api/health")
 def api_health_check():
+    """Lightweight liveness probe with zero database or peer network calls."""
     return {
         "status": "healthy",
         "service": "depin-guard-backend",
@@ -982,21 +946,14 @@ async def get_ai_analysis():
                 "anomalies_found": c_stats["anomalies"],
                 "normal_scans": c_stats["normal_scans"],
                 "accuracy": ai_metrics.get("lstm_accuracy", 78.72),
-                "active_models_count": 2,
+                "active_models_count": 1,
                 "available_models": [
-                    "PyTorch 6-Channel Temporal LSTM Autoencoder",
-                    "PyTorch DeviceGCN Graph Neural Network"
+                    "PyTorch 6-Channel Temporal LSTM Autoencoder"
                 ],
                 "lstm_accuracy": ai_metrics.get("lstm_accuracy", 78.72),
                 "lstm_precision": ai_metrics.get("precision", 51.16),
                 "lstm_recall": ai_metrics.get("recall", 17.96),
                 "lstm_f1": ai_metrics.get("f1_score", 26.59),
-                "gnn_accuracy": ai_metrics.get("gnn_accuracy", 89.52),
-                "gnn_precision": ai_metrics.get("gnn_precision", 85.93),
-                "gnn_recall": ai_metrics.get("gnn_recall", 61.0),
-                "gnn_f1": ai_metrics.get("gnn_f1", 71.35),
-                "gnn_flagged_nodes": system_state["ai"].get("gnn_flagged_nodes", 0),
-                "gnn_last_run": system_state["ai"].get("gnn_last_run"),
                 "recent_results": results,
                 "source": c_stats["source"],
             }
@@ -1120,6 +1077,13 @@ async def _execute_telemetry_pipeline(data: SensorData, anchor_ledger: bool = Tr
     # 0. Enforce full-payload HMAC signature and freshness on every ingestion path
     _verify_sensor_payload(data)
 
+    import database as db_mod
+    if not _is_dev() and db_mod.db is None:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Database unavailable; persistence-dependent write rejected",
+        )
+
     # 1. Real 6-channel PyTorch LSTM Autoencoder inference
     ai_result = anomaly_detector.predict(
         device_id=data.device_id,
@@ -1179,6 +1143,11 @@ async def _execute_telemetry_pipeline(data: SensorData, anchor_ledger: bool = Tr
         timestamp=now_dt,
     )
     inserted_sensor_id = await save_sensor_data(sensor_doc)
+    if db_mod.db is not None and inserted_sensor_id is None:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Failed to persist sensor telemetry",
+        )
 
     # 3. If anomaly, save alert to fraud_alerts; anchor batched consortium block unless cooldown skipped it
     tx_count = 1
@@ -1585,6 +1554,13 @@ async def reset_telemetry_data(request: Request):
         raise HTTPException(
             status_code=403,
             detail="Ledger/telemetry reset is disabled by default; set ALLOW_PRODUCTION_RESET=true for maintenance",
+        )
+
+    import database as db_mod
+    if not _is_dev() and db_mod.db is None:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Database unavailable; reset aborted",
         )
 
     global _last_ledger_anchor_ts

@@ -12,7 +12,21 @@ from dotenv import load_dotenv
 ROOT_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 load_dotenv(os.path.join(ROOT_DIR, ".env"))
 
-BACKEND_URL = os.getenv("BACKEND_URL", "http://localhost:8000").rstrip("/") + "/api/process_data"
+def build_ingest_url(raw_url: str) -> str:
+    base = (raw_url or "http://localhost:8000").strip().rstrip("/")
+    if base.endswith("/api/process_data") or base.endswith("/api/process-data"):
+        return base
+    return base + "/api/process_data"
+
+
+def next_backoff_seconds(consecutive_errors: int, base_delay: float, max_delay: float = 30.0) -> float:
+    if consecutive_errors <= 0:
+        return max(0.0, float(base_delay))
+    exp = min(consecutive_errors - 1, 5)
+    return min(max_delay, max(float(base_delay), float(base_delay) * (2 ** exp)))
+
+
+BACKEND_URL = build_ingest_url(os.getenv("BACKEND_URL", "http://localhost:8000"))
 API_KEY = os.getenv("DEPIN_API_KEY", "")
 STREAM_DELAY = float(os.getenv("STREAM_DELAY_SECONDS", "5.0"))
 CONTINUOUS_LOOP = os.getenv("CONTINUOUS_LOOP", "true").lower() in ("true", "1", "yes")
@@ -190,7 +204,7 @@ def load_industrial_datasets(start_ts_offset: int = 275, max_timestamps: int = 1
         vals = timestamps[ts]
         plc = plc_rows[idx] if idx < len(plc_rows) else {"pressure": 0.0, "valve_status": "NORMAL", "emergency_stop": False}
         fault = "emergency_stop" if plc["emergency_stop"] else vals["fault_type"]
-        cur_avg = round(sum(vals["currents"]) / len(vals["currents"]), 2) if vals["currents"] else 0.12
+        cur_avg = round(sum(vals["currents"]) / len(vals["currents"]), 3) if vals["currents"] else 0.12
         volt_avg = round(sum(vals["voltages"]) / len(vals["voltages"]), 2) if vals["voltages"] else 217.5
         records.append({
             "temperature": vals["temp"],
@@ -212,19 +226,21 @@ def load_industrial_datasets(start_ts_offset: int = 275, max_timestamps: int = 1
     return records
 
 
-def stream_data(max_records: int = None):
+def stream_data(max_records: int = None, continuous_loop: bool = None):
     records = load_industrial_datasets()
+    loop_forever = CONTINUOUS_LOOP if continuous_loop is None else bool(continuous_loop)
     target_limit = max_records or (int(os.getenv("MAX_RECORDS")) if os.getenv("MAX_RECORDS") else None)
 
     print("Starting DePIN-Guard IoT Data Streamer...")
     print(f"Target URL: {BACKEND_URL}")
     print(f"Dataset Size: {len(records)} continuous synchronized records")
     print(f"Devices count: {len(DEVICES)}")
-    print(f"Stream delay: {STREAM_DELAY}s | Continuous loop: {CONTINUOUS_LOOP}")
+    print(f"Stream delay: {STREAM_DELAY}s | Continuous loop: {loop_forever}")
 
     total_sent = 0
     successful_sent = 0
     error_count = 0
+    consecutive_errors = 0
     device_idx = 0
 
     # Start at beginning of fused anomaly slice
@@ -239,6 +255,9 @@ def stream_data(max_records: int = None):
         while True:
             if target_limit and total_sent >= target_limit:
                 print(f"Reached specified limit of {target_limit} records. Exiting.")
+                break
+            if not loop_forever and total_sent >= len(records):
+                print(f"Completed single dataset pass of {len(records)} records (CONTINUOUS_LOOP=false). Exiting.")
                 break
 
             device_id = DEVICES[device_idx % len(DEVICES)]
@@ -279,24 +298,34 @@ def stream_data(max_records: int = None):
                 resp = requests.post(BACKEND_URL, json=payload, headers=headers, timeout=10)
                 total_sent += 1
                 if resp.status_code == 200:
+                    if consecutive_errors > 0:
+                        print(f"[Telemetry] Connection recovered after {consecutive_errors} consecutive error(s).")
                     successful_sent += 1
+                    consecutive_errors = 0
                 else:
                     error_count += 1
-                    if error_count == 1:
-                        print(f"Backend returned HTTP status {resp.status_code}: {resp.text[:120]}")
+                    consecutive_errors += 1
+                    if consecutive_errors == 1 or consecutive_errors % 10 == 0:
+                        print(f"Backend returned HTTP status {resp.status_code} (consecutive_errors={consecutive_errors}): {resp.text[:120]}")
             except requests.exceptions.ConnectionError:
+                total_sent += 1
                 error_count += 1
-                if error_count == 1:
-                    print(f"Connection error to {BACKEND_URL}. Backend may be offline.")
+                consecutive_errors += 1
+                if consecutive_errors == 1 or consecutive_errors % 10 == 0:
+                    print(f"Connection error to {BACKEND_URL} (consecutive_errors={consecutive_errors}). Backend may be offline.")
             except Exception as exc:
+                total_sent += 1
                 error_count += 1
-                if error_count == 1:
-                    print(f"Request error: {exc}")
+                consecutive_errors += 1
+                if consecutive_errors == 1 or consecutive_errors % 10 == 0:
+                    print(f"Request error (consecutive_errors={consecutive_errors}): {exc}")
 
             if total_sent > 0 and total_sent % 30 == 0:
                 print(f"[Telemetry] Sent: {total_sent} | Success: {successful_sent} | Errors: {error_count} | Last Device: {device_id}")
 
-            time.sleep(STREAM_DELAY)
+            sleep_s = next_backoff_seconds(consecutive_errors, STREAM_DELAY) if consecutive_errors > 0 else STREAM_DELAY
+            if sleep_s > 0:
+                time.sleep(sleep_s)
 
     except KeyboardInterrupt:
         print("\nStreamer stopped by user.")

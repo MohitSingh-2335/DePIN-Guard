@@ -23,6 +23,7 @@ except ImportError:
 MONGODB_URI = os.getenv("MONGODB_URI", "mongodb://localhost:27017/depin_guard")
 mongodb_client: Optional[AsyncClient] = None
 db: Optional[AsyncDatabase] = None
+_last_db_error: Optional[str] = None
 
 _runtime_health = {
     "total_requests": 0,
@@ -46,9 +47,10 @@ def get_measured_uptime() -> float:
 
 
 async def connect_to_mongo():
-    global mongodb_client, db
+    global mongodb_client, db, _last_db_error
     if AsyncClient is None:
         db = None
+        _last_db_error = "MongoDB driver not installed"
         print("MongoDB driver not installed. Running with local in-memory fallback.")
         return
 
@@ -61,19 +63,29 @@ async def connect_to_mongo():
                 tlsAllowInvalidCertificates=False,
                 retryWrites=True,
                 w="majority",
-                serverSelectionTimeoutMS=3000,
-                connectTimeoutMS=5000,
+                serverSelectionTimeoutMS=10000,
+                connectTimeoutMS=10000,
             )
         else:
             mongodb_client = AsyncClient(MONGODB_URI, serverSelectionTimeoutMS=2000)
 
         await mongodb_client.admin.command("ping")
         db = mongodb_client["depin_guard"]
+        _last_db_error = None
         print("Connected to MongoDB database.")
         await create_indexes()
     except Exception as exc:
         db = None
+        _last_db_error = str(exc)
         print(f"MongoDB not reachable ({exc}). Running with local in-memory fallback.")
+
+
+def is_mongo_connected() -> bool:
+    return db is not None and mongodb_client is not None
+
+
+def get_last_db_error() -> Optional[str]:
+    return _last_db_error
 
 
 async def close_mongo_connection():

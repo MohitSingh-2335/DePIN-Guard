@@ -25,7 +25,7 @@ jobs:
 
     - name: Run Backend Syntax and Unit Tests
       run: |
-        python -m py_compile backend/main.py backend/ai_engine.py backend/database.py backend/org2_peer_client.py backend/ledger.py deployment/org2-audit-peer/app.py iot/data_ingestor.py
+        python -m py_compile run.py backend/main.py backend/ai_engine.py backend/database.py backend/org2_peer_client.py backend/ledger.py backend/routes/auth.py backend/routes/fraud.py backend/routes/security.py backend/routes/stream.py ai-service/train_lstm.py ai-service/train_gnn.py ai-service/gnn_model.py ai-service/evaluate_models.py deployment/org2-audit-peer/app.py iot/data_ingestor.py
         pytest tests/ -v
 
     - name: Set up Node.js

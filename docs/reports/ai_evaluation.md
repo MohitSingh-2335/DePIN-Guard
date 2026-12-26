@@ -26,3 +26,24 @@ How well do the 6-channel PyTorch LSTM Autoencoder and 2-layer DeviceGCN classif
 ## Verification & Known Limitations
 - Verified by running `python ai-service/evaluate_models.py` and `pytest tests/test_ai_engine.py` on `2026-12-22`.
 - **Known Limitations:** Synthetic spike checks must not be cited as field failure accuracy; `sensor_data.csv` and `plc_industrial_control_dataset.csv` are joined by row index without shared timestamps; `DeviceGCN` treats 33 consecutive rows as 33 simultaneous machines and does not use `torch-geometric`.
+
+## Preserved Offline DeviceGCN Reference & Discrepancy Analysis
+- **Actual Architecture (`ai-service/gnn_model.py`):** Custom pure-PyTorch 2-layer Kipf & Welling `GraphConvolution` (`nn.Linear` + `torch.matmul(adj_norm, support)`), `DeviceGCN(6, 16, 2)` (`146` parameters), with dense symmetric normalized adjacency ($D^{-1/2} A D^{-1/2}$). **Does not use PyTorch Geometric (`torch_geometric`).**
+- **Historical Backend Integration:** Prior to PR #4, `backend/main.py` loaded `ai-service/gnn_model.pth` and ran `run_gnn_analysis()` every 5 minutes via `APScheduler`. PR #4 retired only the runtime scheduler integration (to fix the background `deque` race `DG-19` and keep live runtime claims accurate). All source files, scripts, saved checkpoint (`ai-service/gnn_model.pth`), `ai-service/metrics.json`, and offline tests remain preserved.
+- **Exact Cause of `89.52%` vs `89.61%`:** `ai-service/train_gnn.py` leaves 5 channels unrounded (rounding only `Energy_Consumption`), yielding `TP=452, FP=74, TN=2650, FN=289` (`89.52%` acc, `85.93%` prec, `61.00%` rec, `71.35%` F1, matching `ai-service/metrics.json`). `ai-service/evaluate_models.py` rounds `temp`/`vib`/`pwr`/`voltage`/`pressure` to 2 decimals and `current_avg` to 3 decimals (max scaled diff `0.001767`), flipping `3 / 3,465` borderline predictions (`TP=453, FP=72, TN=2652, FN=288`, `89.61%` acc, `71.56%` F1). `float64 -> float32` scaling caused `0` flips.
+- **Additional Caveats:** The `3,465` test nodes are `105` non-overlapping 33-row windows of one single row-joined stream (`rows 13,794..17,258`). `scaler.save` was fit on normal rows inside `0..13,823`, overlapping `30` rows (`13,794..13,823`) of test snapshot `418`; excluding snapshot `418` (`3,432` rows) gives `89.51%` acc / `71.38%` F1. A zero-ML `pressure < 19.47` rule gives `85.11%` acc / `46.58%` F1 (`TP=225, FP=0`) on the same rows.
+
+## Reproducible Offline DeviceGCN Demo Commands (No Retraining)
+```bash
+python ai-service/gnn_model.py
+python ai-service/evaluate_models.py
+pytest tests/test_ai_engine.py -v
+```
+
+## Future GNN Improvement Task (ML Roadmap)
+Runtime `DeviceGCN` inference may only be reconsidered after all of the following are validated offline:
+1. Acquire synchronized multi-device timestamped telemetry (replacing row-joined single-stream pseudo-nodes).
+2. Construct physically meaningful inter-device graph edges grounded in real topology or measured correlations.
+3. Unify rounding and preprocessing across training, evaluation, and ingestion scripts with fixed random seeds.
+4. Enforce strictly leakage-free chronological train / validation / test splits (eliminating the `30`-row scaler overlap and gap-bridging windows).
+5. Compare fairly against non-graph baselines (always-normal, range rules, and a freshly trained standalone MLP) before restoring runtime GNN inference.

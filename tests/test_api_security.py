@@ -64,7 +64,10 @@ def test_jwt_signup_login_and_dashboard_access_without_api_key(client):
     assert r_ai.status_code == 200
     ai_json = r_ai.json()
     assert ai_json["lstm_accuracy"] == 78.72
-    assert ai_json["gnn_accuracy"] == 89.52
+    assert ai_json["active_models_count"] == 1
+    assert ai_json["available_models"] == ["PyTorch 6-Channel Temporal LSTM Autoencoder"]
+    assert "gnn_accuracy" not in ai_json
+    assert "gnn_flagged_nodes" not in ai_json
 
 
 def test_process_data_hmac_and_schema_enforcement(client):
@@ -595,5 +598,71 @@ async def _async_stats():
         "uptime": 100.0,
         "source": "mock",
     }
+
+
+def test_pr4_aliases_removed_health_readiness_and_prod_db_down_503(client, monkeypatch):
+    import database as db_mod
+    import org2_peer_client as fabric_manager
+
+    # 1. Dead /api/api/* aliases removed (404), canonical routes still exist (401 unauthenticated)
+    assert client.post("/api/api/change-password", json={}).status_code == 404
+    assert client.delete("/api/api/profile").status_code == 404
+    assert client.post("/api/api/fraud-alerts/abc/resolve").status_code == 404
+
+    assert client.post("/api/change-password", json={}).status_code in (401, 403)
+    assert client.delete("/api/profile").status_code in (401, 403)
+    assert client.post("/api/fraud-alerts/abc/resolve").status_code in (401, 403)
+
+    # 2. /api/health is lightweight; /health uses cached Org 2 status without live HTTP calls
+    def _no_network(*a, **kw):
+        raise AssertionError("Health endpoint must not trigger live Org 2 HTTP probe")
+
+    monkeypatch.setenv("FABRIC_GATEWAY_URL", "https://org2.invalid")
+    monkeypatch.setattr(fabric_manager.requests, "get", _no_network)
+    fabric_manager.fabric_client._status_cache = {"ready": False, "mode": "consortium_2org", "checks": {"gateway": False}}
+    fabric_manager.fabric_client._status_cache_ts = 0.0
+
+    r_live = client.get("/api/health")
+    assert r_live.status_code == 200
+    assert "mongodb_connected" not in r_live.json()
+
+    r_health = client.get("/health")
+    assert r_health.status_code == 200
+    h_json = r_health.json()
+    assert h_json["status"] == "degraded"
+    assert "cache_age_seconds" in h_json
+    assert h_json["cache_age_seconds"] is not None
+
+    # 3. APP_ENV=production DB-down returns 503 on /ready and write paths (no silent RAM fallback)
+    monkeypatch.setenv("APP_ENV", "production")
+    monkeypatch.setattr(db_mod, "db", None)
+    monkeypatch.setattr(db_mod, "mongodb_client", None)
+    r_ready_down = client.get("/ready")
+    assert r_ready_down.status_code == 503
+    assert r_ready_down.json()["ready"] is False
+    assert r_ready_down.json()["mongodb_connected"] is False
+
+    ts = (datetime.now(timezone.utc) + timedelta(microseconds=555)).isoformat()
+    payload = {
+        "device_id": "Device-000", "temperature": 22.5, "vibration": 0.25,
+        "power_usage": 2.5, "pressure": 110.0, "timestamp": ts,
+    }
+    payload["signature"] = _sign(payload)
+    r_write_down = client.post(
+        "/api/process_data",
+        json=payload,
+        headers={"X-API-Key": os.environ["DEPIN_API_KEY"]},
+    )
+    assert r_write_down.status_code == 503
+
+    # 4. Production MongoDB connected + Org 2 unreachable -> /ready 200 with degraded=True
+    monkeypatch.setattr(db_mod, "db", object())
+    monkeypatch.setattr(db_mod, "mongodb_client", object())
+    r_ready_deg = client.get("/ready")
+    assert r_ready_deg.status_code == 200
+    rd = r_ready_deg.json()
+    assert rd["ready"] is True
+    assert rd["degraded"] is True
+    assert rd["org2_ready"] is False
 
 

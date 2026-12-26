@@ -71,7 +71,7 @@ class AnomalyDetector:
             raise FileNotFoundError(f"Anomaly threshold file not found: {self.threshold_path}")
 
         self.model = LSTMAutoencoder(input_dim=6, hidden_dim=64)
-        self.model.load_state_dict(torch.load(self.model_path, map_location=torch.device("cpu")))
+        self.model.load_state_dict(torch.load(self.model_path, map_location=torch.device("cpu"), weights_only=True))
         self.model.eval()
 
         with open(self.scaler_params_path, "r", encoding="utf-8") as f:
@@ -160,7 +160,7 @@ class AnomalyDetector:
                 description = f"Temperature excursion ({temperature:.1f} °C outside normal 20.9-24.9 °C) | LSTM MSE: {loss:.4f} > {self.threshold:.4f}"
                 recommendation = "Thermal boundary violation. Check cooling fluid circulation and ventilation."
             elif power_usage > 4.85:
-                description = f"Power consumption surge ({power_usage:.2f} kW > 4.85 kW nominal) | LSTM MSE: {loss:.4f} > {self.threshold:.4f}"
+                description = f"Power consumption surge ({power_usage:.2f} kWh > 4.85 kWh nominal) | LSTM MSE: {loss:.4f} > {self.threshold:.4f}"
                 recommendation = "Electrical load overload. Verify motor phases and drive inverter."
             else:
                 deviating = []

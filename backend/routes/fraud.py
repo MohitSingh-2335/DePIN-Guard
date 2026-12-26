@@ -207,7 +207,6 @@ async def get_all_fraud_alerts(device_id: Optional[str] = None, limit: int = 100
 
 
 @router.post("/fraud-alerts/{alert_id}/resolve")
-@router.post("/api/fraud-alerts/{alert_id}/resolve")
 async def resolve_fraud_alert(
     alert_id: str,
     body: Optional[ResolveAlertRequest] = None,

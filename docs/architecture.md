@@ -12,7 +12,7 @@ This document explains how the current system works, which pieces are live versu
 | **MongoDB Atlas M0** | Live | Stores `sensor_data`, `fraud_alerts`, `blockchain_blocks` (unique index on `index`), and `users` | `backend/database.py` |
 | **Org 2 Peer Service** | Live (Vercel + Neon PostgreSQL) | Independent Ed25519 endorser and append-only PostgreSQL audit-log peer | `deployment/org2-audit-peer/app.py` |
 | **Standalone IoT Streamer** | Optional CLI | Replays CSV datasets with HMAC-SHA256 signing against backend API | `iot/data_ingestor.py` |
-| **DeviceGCN (`146` params)** | Offline experiment (still scheduled in backend) | 33-node snapshot classifier; does not use `torch-geometric`; removal from scheduler queued as a separate small follow-up | `ai-service/gnn_model.py`, `ai-service/train_gnn.py` |
+| **DeviceGCN (`146` params)** | Offline experiment only (retired from backend runtime in PR #4) | Pure-PyTorch 2-layer GCN on 33-row snapshots (does not use `torch-geometric`); preserved in `ai-service/` for offline demo & future validated redesign ([AI Evaluation](reports/ai_evaluation.md)) | `ai-service/gnn_model.py`, `ai-service/train_gnn.py` |
 | **Hyperledger Fabric Go Chaincode** | Reference only (not deployed) | Historical capstone smart contract and network YAML configs; not executed on free-tier hosting | `blockchain/` |
 
 ## 2. Data & Request Flows

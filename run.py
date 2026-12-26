@@ -37,6 +37,21 @@ def wait_for_service(url: str, name: str, timeout: int = 20) -> bool:
     return False
 
 
+def stop_processes(processes: list):
+    for p in processes:
+        if p.poll() is None:
+            try:
+                p.terminate()
+            except Exception:
+                pass
+    for p in processes:
+        if p.poll() is None:
+            try:
+                p.wait(timeout=3)
+            except Exception:
+                pass
+
+
 def main():
     print("==================================================")
     print("Starting DePIN-Guard Unified Autonomous Stack")
@@ -56,10 +71,13 @@ def main():
             cwd=os.path.join(ROOT_DIR, "backend"),
             env=backend_env,
         )
-        processes.append(backend_proc)
+        processes.append(("backend", backend_proc))
 
-        # 2. Wait for Backend Service to become healthy
-        wait_for_service("http://127.0.0.1:8000/api/health", "Backend Service")
+        # 2. Wait for Backend Service to become healthy (fail fast on timeout)
+        if not wait_for_service("http://127.0.0.1:8000/api/health", "Backend Service"):
+            print("Error: Backend Service failed health check; stopping stack.")
+            stop_processes([p for _, p in processes])
+            sys.exit(1)
 
         # 3. Start IoT Data Ingestion Streamer
         print("Starting IoT Industrial Data Ingestion Streamer...")
@@ -70,7 +88,7 @@ def main():
             cwd=os.path.join(ROOT_DIR, "iot"),
             env=iot_env,
         )
-        processes.append(iot_proc)
+        processes.append(("iot", iot_proc))
 
         # 4. Start Frontend dev server if npm is installed
         npm_cmd = shutil.which("npm.cmd") or shutil.which("npm")
@@ -80,7 +98,7 @@ def main():
                 [npm_cmd, "run", "dev"],
                 cwd=os.path.join(ROOT_DIR, "frontend"),
             )
-            processes.append(frontend_proc)
+            processes.append(("frontend", frontend_proc))
 
         print("\nAll DePIN-Guard services are active.")
         print("- Backend API & Auth: http://localhost:8000")
@@ -89,20 +107,17 @@ def main():
         print("Press Ctrl+C to stop all services cleanly.\n")
 
         while True:
+            for name, proc in processes:
+                rc = proc.poll()
+                if rc is not None:
+                    print(f"Error: Child service '{name}' exited unexpectedly with code {rc}; stopping stack.")
+                    stop_processes([p for _, p in processes])
+                    sys.exit(rc if rc != 0 else 1)
             time.sleep(1)
 
     except KeyboardInterrupt:
         print("\nStopping all DePIN-Guard services...")
-        for p in processes:
-            try:
-                p.terminate()
-            except Exception:
-                pass
-        for p in processes:
-            try:
-                p.wait(timeout=3)
-            except Exception:
-                pass
+        stop_processes([p for _, p in processes])
         print("All services stopped.")
 
 
