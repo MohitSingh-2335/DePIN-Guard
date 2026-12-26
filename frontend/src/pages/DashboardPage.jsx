@@ -245,7 +245,7 @@ const DashboardPage = () => {
               </span>
             </div>
             <p className="page-subtitle">
-              Real-time 6-channel industrial telemetry, PyTorch LSTM Autoencoder + DeviceGCN inference, and SHA-256 ledger anchoring
+              Real-time 6-channel industrial telemetry, PyTorch LSTM Autoencoder inference, and SHA-256 ledger anchoring
             </p>
           </div>
           <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
@@ -442,7 +442,7 @@ const DashboardPage = () => {
                 <span style={{ color: '#10b981', fontWeight: 600, display: 'block', marginBottom: '2px' }}>
                   Immutable Consortium Chain-of-Custody
                 </span>
-                Every anomaly is evaluated by the LSTM Autoencoder &amp; DeviceGCN, hashed via SHA-256, and permanently recorded to the consortium ledger. Physical sensor readings cannot be secretly manipulated, deleted, or backdated after an industrial incident.
+                Every anomaly is evaluated by the PyTorch LSTM Autoencoder, hashed via SHA-256, and signed across Org 1 and Org 2. Reading provenance can be verified against the hash-chain audit log.
               </div>
             </div>
 
@@ -457,7 +457,6 @@ const DashboardPage = () => {
             }}>
               <div><strong style={{ color: '#cbd5e1' }}>Multi-Sensor Fusion:</strong> 6 channels (Temp, Vib, Pwr, Pressure, Curr, Volt)</div>
               <div><strong style={{ color: '#cbd5e1' }}>Edge AI Scoring:</strong> PyTorch LSTM reconstruction MSE vs 0.163046 threshold</div>
-              <div><strong style={{ color: '#cbd5e1' }}>Topology Check:</strong> DeviceGCN inter-machine cascade correlation</div>
               <div><strong style={{ color: '#cbd5e1' }}>Audit Log:</strong> Ed25519 + SHA-256 signed records across Org 1 &amp; Org 2</div>
             </div>
           </div>
