@@ -1,0 +1,1686 @@
+{
+  "schema_version": "1.0",
+  "note": "Checksums and metadata for gitignored local experimental checkpoints (*.pth) plus preserved legacy artifacts. Raw weights and external SKAB CSVs are NOT committed to Git.",
+  "experimental_checkpoints_dir": "ai-service/experiments/checkpoints",
+  "experimental_checkpoints_count": 28,
+  "experimental_checkpoints": [
+    {
+      "filename": "ae_sensor_global_L30_h32_z8.pth",
+      "dataset": "sensor_data_10ch",
+      "task": "ae",
+      "window_length": 30,
+      "seed": 42,
+      "preprocessing": "global_minmax",
+      "architecture": {
+        "input_dim": 10,
+        "hidden_dim": 32,
+        "latent_dim": 8,
+        "output_dim": 10,
+        "total_params": 14962,
+        "trainable_params": 14962
+      },
+      "features": [
+        "Current_1",
+        "Current_2",
+        "Current_3",
+        "Energy_Consumption",
+        "Humidity",
+        "Phase_1_Voltage",
+        "Phase_2_Voltage",
+        "Phase_3_Voltage",
+        "Temperature",
+        "Vibration"
+      ],
+      "loss_features": [
+        "Current_1",
+        "Current_2",
+        "Current_3",
+        "Energy_Consumption",
+        "Humidity",
+        "Phase_1_Voltage",
+        "Phase_2_Voltage",
+        "Phase_3_Voltage",
+        "Temperature",
+        "Vibration"
+      ],
+      "best_epoch": 48,
+      "best_val_loss": 0.003166,
+      "reproduction_script": "ai-service/experiments/run_lstm_experiments.py",
+      "results_file": "ai-service/experiments/results/lstm_results.json",
+      "score_modes": {
+        "final_step_mse": {
+          "train_p95_thr": 0.005805202294141054,
+          "train_p99_thr": 0.008045634254813194,
+          "val_max_f1_thr": 0.007239393228328367,
+          "val_roc_auc": 0.9230436013573438,
+          "val_average_precision": 0.8497374562498841,
+          "val_max_f1": 0.8154121863799283
+        },
+        "whole_window_mse": {
+          "train_p95_thr": 0.004095093812793493,
+          "train_p99_thr": 0.011990520171821117,
+          "val_max_f1_thr": 0.003975276338379741,
+          "val_roc_auc": 0.9047813601456993,
+          "val_average_precision": 0.6004280556761636,
+          "val_max_f1": 0.695026962252846
+        }
+      },
+      "bytes": 64852,
+      "sha256": "2b2d62962cd593a608b8a3caf4b0293c33e044ce5b3574f6e50cf2addf2c0195"
+    },
+    {
+      "filename": "ae_sensor_regctx_L30_h32_z16.pth",
+      "dataset": "sensor_data_10ch",
+      "task": "ae",
+      "window_length": 30,
+      "seed": 42,
+      "preprocessing": "per_regime_minmax_plus_onehot_ctx",
+      "architecture": {
+        "input_dim": 12,
+        "hidden_dim": 32,
+        "latent_dim": 16,
+        "output_dim": 10,
+        "total_params": 15738,
+        "trainable_params": 15738
+      },
+      "features": [
+        "Current_1",
+        "Current_2",
+        "Current_3",
+        "Energy_Consumption",
+        "Humidity",
+        "Phase_1_Voltage",
+        "Phase_2_Voltage",
+        "Phase_3_Voltage",
+        "Temperature",
+        "Vibration",
+        "machine_state_0",
+        "machine_state_1"
+      ],
+      "loss_features": [
+        "Current_1",
+        "Current_2",
+        "Current_3",
+        "Energy_Consumption",
+        "Humidity",
+        "Phase_1_Voltage",
+        "Phase_2_Voltage",
+        "Phase_3_Voltage",
+        "Temperature",
+        "Vibration"
+      ],
+      "best_epoch": 47,
+      "best_val_loss": 0.009048,
+      "reproduction_script": "ai-service/experiments/run_lstm_experiments.py",
+      "results_file": "ai-service/experiments/results/lstm_results.json",
+      "score_modes": {
+        "final_step_mse": {
+          "train_p95_thr": 0.01841476373374462,
+          "train_p99_thr": 0.026418721303343773,
+          "val_max_f1_thr": 0.030197905328528694,
+          "val_roc_auc": 0.9475573849385015,
+          "val_average_precision": 0.9090957943372742,
+          "val_max_f1": 0.8609388839681134
+        },
+        "whole_window_mse": {
+          "train_p95_thr": 0.011819291859865189,
+          "train_p99_thr": 0.014463364146649837,
+          "val_max_f1_thr": 0.01412287350831904,
+          "val_roc_auc": 0.8972252882362562,
+          "val_average_precision": 0.5639757388397294,
+          "val_max_f1": 0.6922600619195046
+        }
+      },
+      "bytes": 68006,
+      "sha256": "12f55cdbfeb525942687349e0a7f13cd65bfca8a3e2be7a039c66aa08fe6c866"
+    },
+    {
+      "filename": "ae_sensor_regctx_L30_h32_z8.pth",
+      "dataset": "sensor_data_10ch",
+      "task": "ae",
+      "window_length": 30,
+      "seed": 42,
+      "preprocessing": "per_regime_minmax_plus_onehot_ctx",
+      "architecture": {
+        "input_dim": 12,
+        "hidden_dim": 32,
+        "latent_dim": 8,
+        "output_dim": 10,
+        "total_params": 15218,
+        "trainable_params": 15218
+      },
+      "features": [
+        "Current_1",
+        "Current_2",
+        "Current_3",
+        "Energy_Consumption",
+        "Humidity",
+        "Phase_1_Voltage",
+        "Phase_2_Voltage",
+        "Phase_3_Voltage",
+        "Temperature",
+        "Vibration",
+        "machine_state_0",
+        "machine_state_1"
+      ],
+      "loss_features": [
+        "Current_1",
+        "Current_2",
+        "Current_3",
+        "Energy_Consumption",
+        "Humidity",
+        "Phase_1_Voltage",
+        "Phase_2_Voltage",
+        "Phase_3_Voltage",
+        "Temperature",
+        "Vibration"
+      ],
+      "best_epoch": 47,
+      "best_val_loss": 0.008953,
+      "reproduction_script": "ai-service/experiments/run_lstm_experiments.py",
+      "results_file": "ai-service/experiments/results/lstm_results.json",
+      "score_modes": {
+        "final_step_mse": {
+          "train_p95_thr": 0.018512019887566566,
+          "train_p99_thr": 0.02683425322175026,
+          "val_max_f1_thr": 0.028536487296672408,
+          "val_roc_auc": 0.9466722626714631,
+          "val_average_precision": 0.90569046597956,
+          "val_max_f1": 0.8556430446194225
+        },
+        "whole_window_mse": {
+          "train_p95_thr": 0.011649406515061855,
+          "train_p99_thr": 0.015249131247401237,
+          "val_max_f1_thr": 0.013292632075138837,
+          "val_roc_auc": 0.8970133864484849,
+          "val_average_precision": 0.5643331761934215,
+          "val_max_f1": 0.6904176904176904
+        }
+      },
+      "bytes": 65876,
+      "sha256": "6adc3d8610bb687841a309c52fd3fdf372deb6643080214e4bdab0acf2e9f5ec"
+    },
+    {
+      "filename": "ae_sensor_regctx_L30_h32_z8_s123.pth",
+      "dataset": "sensor_data_10ch",
+      "task": "ae",
+      "window_length": 30,
+      "seed": 123,
+      "preprocessing": "per_regime_minmax_plus_onehot_ctx",
+      "architecture": {
+        "input_dim": 12,
+        "hidden_dim": 32,
+        "latent_dim": 8,
+        "output_dim": 10,
+        "total_params": 15218,
+        "trainable_params": 15218
+      },
+      "features": [
+        "Current_1",
+        "Current_2",
+        "Current_3",
+        "Energy_Consumption",
+        "Humidity",
+        "Phase_1_Voltage",
+        "Phase_2_Voltage",
+        "Phase_3_Voltage",
+        "Temperature",
+        "Vibration",
+        "machine_state_0",
+        "machine_state_1"
+      ],
+      "loss_features": [
+        "Current_1",
+        "Current_2",
+        "Current_3",
+        "Energy_Consumption",
+        "Humidity",
+        "Phase_1_Voltage",
+        "Phase_2_Voltage",
+        "Phase_3_Voltage",
+        "Temperature",
+        "Vibration"
+      ],
+      "best_epoch": 18,
+      "best_val_loss": 0.009241,
+      "reproduction_script": "ai-service/experiments/run_lstm_experiments.py",
+      "results_file": "ai-service/experiments/results/lstm_results.json",
+      "score_modes": {
+        "final_step_mse": {
+          "train_p95_thr": 0.01885918714106083,
+          "train_p99_thr": 0.029411712661385536,
+          "val_max_f1_thr": 0.03284377254126779,
+          "val_roc_auc": 0.9411938833948132,
+          "val_average_precision": 0.9028916029798607,
+          "val_max_f1": 0.8530465949820788
+        },
+        "whole_window_mse": {
+          "train_p95_thr": 0.012255438603460789,
+          "train_p99_thr": 0.018341632559895515,
+          "val_max_f1_thr": 0.013754746359604665,
+          "val_roc_auc": 0.8932519099004149,
+          "val_average_precision": 0.5638994574554388,
+          "val_max_f1": 0.6891891891891891
+        }
+      },
+      "bytes": 66030,
+      "sha256": "56e02339bfa1a82d51ba9ef77334cbee22d0c01e0a864a9af758f04612cc806d"
+    },
+    {
+      "filename": "ae_sensor_regctx_L30_h32_z8_s7.pth",
+      "dataset": "sensor_data_10ch",
+      "task": "ae",
+      "window_length": 30,
+      "seed": 7,
+      "preprocessing": "per_regime_minmax_plus_onehot_ctx",
+      "architecture": {
+        "input_dim": 12,
+        "hidden_dim": 32,
+        "latent_dim": 8,
+        "output_dim": 10,
+        "total_params": 15218,
+        "trainable_params": 15218
+      },
+      "features": [
+        "Current_1",
+        "Current_2",
+        "Current_3",
+        "Energy_Consumption",
+        "Humidity",
+        "Phase_1_Voltage",
+        "Phase_2_Voltage",
+        "Phase_3_Voltage",
+        "Temperature",
+        "Vibration",
+        "machine_state_0",
+        "machine_state_1"
+      ],
+      "loss_features": [
+        "Current_1",
+        "Current_2",
+        "Current_3",
+        "Energy_Consumption",
+        "Humidity",
+        "Phase_1_Voltage",
+        "Phase_2_Voltage",
+        "Phase_3_Voltage",
+        "Temperature",
+        "Vibration"
+      ],
+      "best_epoch": 20,
+      "best_val_loss": 0.009223,
+      "reproduction_script": "ai-service/experiments/run_lstm_experiments.py",
+      "results_file": "ai-service/experiments/results/lstm_results.json",
+      "score_modes": {
+        "final_step_mse": {
+          "train_p95_thr": 0.018990332260727882,
+          "train_p99_thr": 0.028602447360754013,
+          "val_max_f1_thr": 0.026578930662159418,
+          "val_roc_auc": 0.942011009514185,
+          "val_average_precision": 0.9030976528849578,
+          "val_max_f1": 0.8608923884514436
+        },
+        "whole_window_mse": {
+          "train_p95_thr": 0.012221495620906353,
+          "train_p99_thr": 0.018524179235100746,
+          "val_max_f1_thr": 0.014628684169792355,
+          "val_roc_auc": 0.895069634503121,
+          "val_average_precision": 0.5627316039633254,
+          "val_max_f1": 0.6885448916408669
+        }
+      },
+      "bytes": 65930,
+      "sha256": "7d7b9b55d5267864edeb56fc4dd41408b6ce44b6f5971964a244e78842401da8"
+    },
+    {
+      "filename": "ae_sensor_regctx_L60_h32_z8.pth",
+      "dataset": "sensor_data_10ch",
+      "task": "ae",
+      "window_length": 60,
+      "seed": 42,
+      "preprocessing": "per_regime_minmax_plus_onehot_ctx",
+      "architecture": {
+        "input_dim": 12,
+        "hidden_dim": 32,
+        "latent_dim": 8,
+        "output_dim": 10,
+        "total_params": 15218,
+        "trainable_params": 15218
+      },
+      "features": [
+        "Current_1",
+        "Current_2",
+        "Current_3",
+        "Energy_Consumption",
+        "Humidity",
+        "Phase_1_Voltage",
+        "Phase_2_Voltage",
+        "Phase_3_Voltage",
+        "Temperature",
+        "Vibration",
+        "machine_state_0",
+        "machine_state_1"
+      ],
+      "loss_features": [
+        "Current_1",
+        "Current_2",
+        "Current_3",
+        "Energy_Consumption",
+        "Humidity",
+        "Phase_1_Voltage",
+        "Phase_2_Voltage",
+        "Phase_3_Voltage",
+        "Temperature",
+        "Vibration"
+      ],
+      "best_epoch": 23,
+      "best_val_loss": 0.010293,
+      "reproduction_script": "ai-service/experiments/run_lstm_experiments.py",
+      "results_file": "ai-service/experiments/results/lstm_results.json",
+      "score_modes": {
+        "final_step_mse": {
+          "train_p95_thr": 0.020941533148288727,
+          "train_p99_thr": 0.04087010659277431,
+          "val_max_f1_thr": 0.038006238025354876,
+          "val_roc_auc": 0.9382219828028363,
+          "val_average_precision": 0.8975314568043372,
+          "val_max_f1": 0.8493647912885662
+        },
+        "whole_window_mse": {
+          "train_p95_thr": 0.012402459979057312,
+          "train_p99_thr": 0.02136091310530901,
+          "val_max_f1_thr": 0.013398084615218827,
+          "val_roc_auc": 0.773130853310621,
+          "val_average_precision": 0.31936112932317146,
+          "val_max_f1": 0.5288367546432062
+        }
+      },
+      "bytes": 65876,
+      "sha256": "016617b8f696ace47a9b74988459ec95d42f1933305d68f9f47c0db480da2d62"
+    },
+    {
+      "filename": "ae_skab_14run_L30_h32_z16.pth",
+      "dataset": "skab_v0.9_14run_global",
+      "task": "ae",
+      "window_length": 30,
+      "seed": 42,
+      "preprocessing": "14run_global",
+      "architecture": {
+        "input_dim": 8,
+        "hidden_dim": 32,
+        "latent_dim": 16,
+        "output_dim": 8,
+        "total_params": 15160,
+        "trainable_params": 15160
+      },
+      "features": [
+        "Accelerometer1RMS",
+        "Accelerometer2RMS",
+        "Current",
+        "Pressure",
+        "Temperature",
+        "Thermocouple",
+        "Voltage",
+        "Volume Flow RateRMS"
+      ],
+      "loss_features": [
+        "Accelerometer1RMS",
+        "Accelerometer2RMS",
+        "Current",
+        "Pressure",
+        "Temperature",
+        "Thermocouple",
+        "Voltage",
+        "Volume Flow RateRMS"
+      ],
+      "best_epoch": 50,
+      "best_val_loss": 0.00812,
+      "reproduction_script": "ai-service/experiments/run_lstm_experiments.py",
+      "results_file": "ai-service/experiments/results/lstm_results.json",
+      "score_modes": {
+        "final_step_mse": {
+          "train_p95_thr": 0.02780635179951787,
+          "train_p99_thr": 0.04432518035173416,
+          "val_max_f1_thr": 0.0006907054843440889,
+          "val_roc_auc": 0.5539280828453372,
+          "val_average_precision": 0.45990968536972454,
+          "val_max_f1": 0.5211482669109788
+        },
+        "whole_window_mse": {
+          "train_p95_thr": 0.01251299842260778,
+          "train_p99_thr": 0.01427130401134491,
+          "val_max_f1_thr": 0.005747518115568472,
+          "val_roc_auc": 0.5335151346697744,
+          "val_average_precision": 0.45937230361460274,
+          "val_max_f1": 0.5207156308851224
+        }
+      },
+      "bytes": 65648,
+      "sha256": "045220af9a365fc09b3aff72a6b61fa052d4d35cb39d0fa137f56d48c38a8bd9"
+    },
+    {
+      "filename": "ae_skab_14run_L30_h32_z8.pth",
+      "dataset": "skab_v0.9_14run_global",
+      "task": "ae",
+      "window_length": 30,
+      "seed": 42,
+      "preprocessing": "14run_global",
+      "architecture": {
+        "input_dim": 8,
+        "hidden_dim": 32,
+        "latent_dim": 8,
+        "output_dim": 8,
+        "total_params": 14640,
+        "trainable_params": 14640
+      },
+      "features": [
+        "Accelerometer1RMS",
+        "Accelerometer2RMS",
+        "Current",
+        "Pressure",
+        "Temperature",
+        "Thermocouple",
+        "Voltage",
+        "Volume Flow RateRMS"
+      ],
+      "loss_features": [
+        "Accelerometer1RMS",
+        "Accelerometer2RMS",
+        "Current",
+        "Pressure",
+        "Temperature",
+        "Thermocouple",
+        "Voltage",
+        "Volume Flow RateRMS"
+      ],
+      "best_epoch": 34,
+      "best_val_loss": 0.008296,
+      "reproduction_script": "ai-service/experiments/run_lstm_experiments.py",
+      "results_file": "ai-service/experiments/results/lstm_results.json",
+      "score_modes": {
+        "final_step_mse": {
+          "train_p95_thr": 0.029574278462678186,
+          "train_p99_thr": 0.04712786868214615,
+          "val_max_f1_thr": 0.0007191120522568023,
+          "val_roc_auc": 0.5386458170280803,
+          "val_average_precision": 0.4501306624072856,
+          "val_max_f1": 0.5227686703096539
+        },
+        "whole_window_mse": {
+          "train_p95_thr": 0.012773343455046415,
+          "train_p99_thr": 0.014592914134263993,
+          "val_max_f1_thr": 0.005020942650735378,
+          "val_roc_auc": 0.5126621903610136,
+          "val_average_precision": 0.4396694138841405,
+          "val_max_f1": 0.5200842485331728
+        }
+      },
+      "bytes": 63518,
+      "sha256": "594927ce2d71a874e935248069379ce6755c2e6a4ed3f16a0a72bd92abbeeddb"
+    },
+    {
+      "filename": "ae_skab_14run_L30_h32_z8_s123.pth",
+      "dataset": "skab_v0.9_14run_global",
+      "task": "ae",
+      "window_length": 30,
+      "seed": 123,
+      "preprocessing": "14run_global",
+      "architecture": {
+        "input_dim": 8,
+        "hidden_dim": 32,
+        "latent_dim": 8,
+        "output_dim": 8,
+        "total_params": 14640,
+        "trainable_params": 14640
+      },
+      "features": [
+        "Accelerometer1RMS",
+        "Accelerometer2RMS",
+        "Current",
+        "Pressure",
+        "Temperature",
+        "Thermocouple",
+        "Voltage",
+        "Volume Flow RateRMS"
+      ],
+      "loss_features": [
+        "Accelerometer1RMS",
+        "Accelerometer2RMS",
+        "Current",
+        "Pressure",
+        "Temperature",
+        "Thermocouple",
+        "Voltage",
+        "Volume Flow RateRMS"
+      ],
+      "best_epoch": 4,
+      "best_val_loss": 0.008858,
+      "reproduction_script": "ai-service/experiments/run_lstm_experiments.py",
+      "results_file": "ai-service/experiments/results/lstm_results.json",
+      "score_modes": {
+        "final_step_mse": {
+          "train_p95_thr": 0.030253092013299458,
+          "train_p99_thr": 0.049151599928736724,
+          "val_max_f1_thr": 0.00047786392737179993,
+          "val_roc_auc": 0.5449393319510052,
+          "val_average_precision": 0.45175523751241464,
+          "val_max_f1": 0.5212877990070709
+        },
+        "whole_window_mse": {
+          "train_p95_thr": 0.013227833481505512,
+          "train_p99_thr": 0.015101382881402978,
+          "val_max_f1_thr": 0.0053295702487230305,
+          "val_roc_auc": 0.5222211337162967,
+          "val_average_precision": 0.4442707740497708,
+          "val_max_f1": 0.5191815856777494
+        }
+      },
+      "bytes": 63608,
+      "sha256": "e7cb5e2f3a0e3e55e95c64eb34e7fa740b181768538f2b141d62a8be41ae5248"
+    },
+    {
+      "filename": "ae_skab_14run_L30_h32_z8_s7.pth",
+      "dataset": "skab_v0.9_14run_global",
+      "task": "ae",
+      "window_length": 30,
+      "seed": 7,
+      "preprocessing": "14run_global",
+      "architecture": {
+        "input_dim": 8,
+        "hidden_dim": 32,
+        "latent_dim": 8,
+        "output_dim": 8,
+        "total_params": 14640,
+        "trainable_params": 14640
+      },
+      "features": [
+        "Accelerometer1RMS",
+        "Accelerometer2RMS",
+        "Current",
+        "Pressure",
+        "Temperature",
+        "Thermocouple",
+        "Voltage",
+        "Volume Flow RateRMS"
+      ],
+      "loss_features": [
+        "Accelerometer1RMS",
+        "Accelerometer2RMS",
+        "Current",
+        "Pressure",
+        "Temperature",
+        "Thermocouple",
+        "Voltage",
+        "Volume Flow RateRMS"
+      ],
+      "best_epoch": 19,
+      "best_val_loss": 0.008294,
+      "reproduction_script": "ai-service/experiments/run_lstm_experiments.py",
+      "results_file": "ai-service/experiments/results/lstm_results.json",
+      "score_modes": {
+        "final_step_mse": {
+          "train_p95_thr": 0.029920135717839,
+          "train_p99_thr": 0.046948747411370326,
+          "val_max_f1_thr": 0.0006338059321367537,
+          "val_roc_auc": 0.5445414614438395,
+          "val_average_precision": 0.45298649015708775,
+          "val_max_f1": 0.5232549288269772
+        },
+        "whole_window_mse": {
+          "train_p95_thr": 0.012909532384946942,
+          "train_p99_thr": 0.014737791595980525,
+          "val_max_f1_thr": 0.005377687584444222,
+          "val_roc_auc": 0.5257683079846958,
+          "val_average_precision": 0.44853374109779154,
+          "val_max_f1": 0.5206901817071309
+        }
+      },
+      "bytes": 63572,
+      "sha256": "bd7d74147d962398307cfa9633334e1d0260a73ff9d7a2a09dc35f748fbd30c6"
+    },
+    {
+      "filename": "ae_skab_14run_L60_h32_z8.pth",
+      "dataset": "skab_v0.9_14run_global",
+      "task": "ae",
+      "window_length": 60,
+      "seed": 42,
+      "preprocessing": "14run_global",
+      "architecture": {
+        "input_dim": 8,
+        "hidden_dim": 32,
+        "latent_dim": 8,
+        "output_dim": 8,
+        "total_params": 14640,
+        "trainable_params": 14640
+      },
+      "features": [
+        "Accelerometer1RMS",
+        "Accelerometer2RMS",
+        "Current",
+        "Pressure",
+        "Temperature",
+        "Thermocouple",
+        "Voltage",
+        "Volume Flow RateRMS"
+      ],
+      "loss_features": [
+        "Accelerometer1RMS",
+        "Accelerometer2RMS",
+        "Current",
+        "Pressure",
+        "Temperature",
+        "Thermocouple",
+        "Voltage",
+        "Volume Flow RateRMS"
+      ],
+      "best_epoch": 16,
+      "best_val_loss": 0.008638,
+      "reproduction_script": "ai-service/experiments/run_lstm_experiments.py",
+      "results_file": "ai-service/experiments/results/lstm_results.json",
+      "score_modes": {
+        "final_step_mse": {
+          "train_p95_thr": 0.030004226695746167,
+          "train_p99_thr": 0.049598649032413976,
+          "val_max_f1_thr": 0.0004207627638243139,
+          "val_roc_auc": 0.546651830226669,
+          "val_average_precision": 0.4545535308055293,
+          "val_max_f1": 0.5205355799608846
+        },
+        "whole_window_mse": {
+          "train_p95_thr": 0.012196283834055067,
+          "train_p99_thr": 0.013588262051343919,
+          "val_max_f1_thr": 0.006018512770533562,
+          "val_roc_auc": 0.5134907205688845,
+          "val_average_precision": 0.4465708968436264,
+          "val_max_f1": 0.5163231533022417
+        }
+      },
+      "bytes": 63518,
+      "sha256": "91fff591d9d1f71532956f7c712270a0a256a03a474311f78289912119fa66af"
+    },
+    {
+      "filename": "ae_skab_af_L30_h32_z8.pth",
+      "dataset": "skab_v0.9_af_global",
+      "task": "ae",
+      "window_length": 30,
+      "seed": 42,
+      "preprocessing": "af_global",
+      "architecture": {
+        "input_dim": 8,
+        "hidden_dim": 32,
+        "latent_dim": 8,
+        "output_dim": 8,
+        "total_params": 14640,
+        "trainable_params": 14640
+      },
+      "features": [
+        "Accelerometer1RMS",
+        "Accelerometer2RMS",
+        "Current",
+        "Pressure",
+        "Temperature",
+        "Thermocouple",
+        "Voltage",
+        "Volume Flow RateRMS"
+      ],
+      "loss_features": [
+        "Accelerometer1RMS",
+        "Accelerometer2RMS",
+        "Current",
+        "Pressure",
+        "Temperature",
+        "Thermocouple",
+        "Voltage",
+        "Volume Flow RateRMS"
+      ],
+      "best_epoch": 14,
+      "best_val_loss": 0.017906,
+      "reproduction_script": "ai-service/experiments/run_lstm_experiments.py",
+      "results_file": "ai-service/experiments/results/lstm_results.json",
+      "score_modes": {
+        "final_step_mse": {
+          "train_p95_thr": 0.04396421387791614,
+          "train_p99_thr": 0.07167117267847058,
+          "val_max_f1_thr": 0.33229263698623834,
+          "val_roc_auc": 0.6812625260079952,
+          "val_average_precision": 0.6375888787883048,
+          "val_max_f1": 0.5541961384056586
+        },
+        "whole_window_mse": {
+          "train_p95_thr": 0.018305628001689903,
+          "train_p99_thr": 0.02064197465777397,
+          "val_max_f1_thr": 21.751972732727786,
+          "val_roc_auc": 0.6874609344008852,
+          "val_average_precision": 0.6425360463946508,
+          "val_max_f1": 0.5693023255813954
+        }
+      },
+      "bytes": 63400,
+      "sha256": "a6569399b47b00f9ed52040e7e79cf0a45725deb64bcfe5db98a2761028bbae6"
+    },
+    {
+      "filename": "ae_skab_prefix60_L30_h32_z8.pth",
+      "dataset": "skab_v0.9_14run_prefix60",
+      "task": "ae",
+      "window_length": 30,
+      "seed": 42,
+      "preprocessing": "14run_prefix60",
+      "architecture": {
+        "input_dim": 8,
+        "hidden_dim": 32,
+        "latent_dim": 8,
+        "output_dim": 8,
+        "total_params": 14640,
+        "trainable_params": 14640
+      },
+      "features": [
+        "Accelerometer1RMS",
+        "Accelerometer2RMS",
+        "Current",
+        "Pressure",
+        "Temperature",
+        "Thermocouple",
+        "Voltage",
+        "Volume Flow RateRMS"
+      ],
+      "loss_features": [
+        "Accelerometer1RMS",
+        "Accelerometer2RMS",
+        "Current",
+        "Pressure",
+        "Temperature",
+        "Thermocouple",
+        "Voltage",
+        "Volume Flow RateRMS"
+      ],
+      "best_epoch": 34,
+      "best_val_loss": 1.712453,
+      "reproduction_script": "ai-service/experiments/run_lstm_experiments.py",
+      "results_file": "ai-service/experiments/results/lstm_results.json",
+      "score_modes": {
+        "final_step_mse": {
+          "train_p95_thr": 76.6187728881836,
+          "train_p99_thr": 94.86786521911638,
+          "val_max_f1_thr": 2.4788797108753617,
+          "val_roc_auc": 0.8035425194537302,
+          "val_average_precision": 0.7278746692077831,
+          "val_max_f1": 0.6620437956204379
+        },
+        "whole_window_mse": {
+          "train_p95_thr": 94.32380867004393,
+          "train_p99_thr": 110.4657760620119,
+          "val_max_f1_thr": 2.4301067678229393,
+          "val_roc_auc": 0.8313486936856769,
+          "val_average_precision": 0.7231438257134662,
+          "val_max_f1": 0.7114044737807114
+        }
+      },
+      "bytes": 63572,
+      "sha256": "965fd9e34fc443ec3b63167194d68a453ef2a2a5b460ce0c7ff169302d3d4b4c"
+    },
+    {
+      "filename": "ae_skab_prefix60_floor_a10_L30_h32_z8.pth",
+      "dataset": "skab_v0.9_prefix60_floor_alpha_0.10",
+      "task": "ae",
+      "window_length": 30,
+      "seed": 42,
+      "preprocessing": "causal_prefix60_obs_floor_alpha_0.10",
+      "architecture": {
+        "input_dim": 8,
+        "hidden_dim": 32,
+        "latent_dim": 8,
+        "output_dim": 8,
+        "total_params": 14640,
+        "trainable_params": 14640
+      },
+      "features": [
+        "Accelerometer1RMS",
+        "Accelerometer2RMS",
+        "Current",
+        "Pressure",
+        "Temperature",
+        "Thermocouple",
+        "Voltage",
+        "Volume Flow RateRMS"
+      ],
+      "loss_features": [
+        "Accelerometer1RMS",
+        "Accelerometer2RMS",
+        "Current",
+        "Pressure",
+        "Temperature",
+        "Thermocouple",
+        "Voltage",
+        "Volume Flow RateRMS"
+      ],
+      "best_epoch": 37,
+      "best_val_loss": 0.439795,
+      "reproduction_script": "ai-service/experiments/run_skab_prefix_stability.py",
+      "results_file": "ai-service/experiments/results/skab_prefix_stability_results.json",
+      "score_modes": {
+        "final_step_mse": {
+          "train_p95_thr": 1.215512490272522,
+          "train_p99_thr": 1.8007290470600141,
+          "val_max_f1_thr": 0.11235254223949938,
+          "val_roc_auc": 0.630783316858327,
+          "val_average_precision": 0.5471140995625573,
+          "val_max_f1": 0.5345822530735134
+        },
+        "whole_window_mse": {
+          "train_p95_thr": 0.6023164957761764,
+          "train_p99_thr": 0.7079858589172364,
+          "val_max_f1_thr": 0.31428116687809127,
+          "val_roc_auc": 0.661939416470289,
+          "val_average_precision": 0.5537109694098781,
+          "val_max_f1": 0.5579659840333218
+        }
+      },
+      "bytes": 63752,
+      "sha256": "e87a239b54768f2d6053bef4c6164a14574af13ca6cd2d777ee48fa9dea4574d"
+    },
+    {
+      "filename": "ae_skab_prefix60_floor_a25_L30_h32_z8.pth",
+      "dataset": "skab_v0.9_prefix60_floor_alpha_0.25",
+      "task": "ae",
+      "window_length": 30,
+      "seed": 42,
+      "preprocessing": "causal_prefix60_obs_floor_alpha_0.25",
+      "architecture": {
+        "input_dim": 8,
+        "hidden_dim": 32,
+        "latent_dim": 8,
+        "output_dim": 8,
+        "total_params": 14640,
+        "trainable_params": 14640
+      },
+      "features": [
+        "Accelerometer1RMS",
+        "Accelerometer2RMS",
+        "Current",
+        "Pressure",
+        "Temperature",
+        "Thermocouple",
+        "Voltage",
+        "Volume Flow RateRMS"
+      ],
+      "loss_features": [
+        "Accelerometer1RMS",
+        "Accelerometer2RMS",
+        "Current",
+        "Pressure",
+        "Temperature",
+        "Thermocouple",
+        "Voltage",
+        "Volume Flow RateRMS"
+      ],
+      "best_epoch": 45,
+      "best_val_loss": 0.379034,
+      "reproduction_script": "ai-service/experiments/run_skab_prefix_stability.py",
+      "results_file": "ai-service/experiments/results/skab_prefix_stability_results.json",
+      "score_modes": {
+        "final_step_mse": {
+          "train_p95_thr": 1.0968914449214933,
+          "train_p99_thr": 1.6305717897415202,
+          "val_max_f1_thr": 0.03193133861065869,
+          "val_roc_auc": 0.5812019464094136,
+          "val_average_precision": 0.498181049885733,
+          "val_max_f1": 0.5248073959938366
+        },
+        "whole_window_mse": {
+          "train_p95_thr": 0.5489545464515686,
+          "train_p99_thr": 0.6424933815002447,
+          "val_max_f1_thr": 0.22021944502750074,
+          "val_roc_auc": 0.5584915880976836,
+          "val_average_precision": 0.5037023131104947,
+          "val_max_f1": 0.5265122064997667
+        }
+      },
+      "bytes": 63752,
+      "sha256": "f2e26467a21623b86fe6b1e052f11552661acccbf9b86d6c76ddc2d292d50879"
+    },
+    {
+      "filename": "fc_sensor_global_L30_h32.pth",
+      "dataset": "sensor_data_10ch",
+      "task": "forecast",
+      "window_length": 30,
+      "seed": 42,
+      "preprocessing": "global_minmax",
+      "architecture": {
+        "input_dim": 10,
+        "hidden_dim": 32,
+        "latent_dim": null,
+        "output_dim": 10,
+        "total_params": 5962,
+        "trainable_params": 5962
+      },
+      "features": [
+        "Current_1",
+        "Current_2",
+        "Current_3",
+        "Energy_Consumption",
+        "Humidity",
+        "Phase_1_Voltage",
+        "Phase_2_Voltage",
+        "Phase_3_Voltage",
+        "Temperature",
+        "Vibration"
+      ],
+      "loss_features": [
+        "Current_1",
+        "Current_2",
+        "Current_3",
+        "Energy_Consumption",
+        "Humidity",
+        "Phase_1_Voltage",
+        "Phase_2_Voltage",
+        "Phase_3_Voltage",
+        "Temperature",
+        "Vibration"
+      ],
+      "best_epoch": 49,
+      "best_val_loss": 0.002583,
+      "reproduction_script": "ai-service/experiments/run_lstm_experiments.py",
+      "results_file": "ai-service/experiments/results/lstm_results.json",
+      "score_modes": {
+        "next_step_mse": {
+          "train_p95_thr": 0.003984652017243206,
+          "train_p99_thr": 0.005467117819935083,
+          "val_max_f1_thr": 0.0050697640951977195,
+          "val_roc_auc": 0.9199527075069506,
+          "val_average_precision": 0.8090413774936235,
+          "val_max_f1": 0.7786960514233241
+        }
+      },
+      "bytes": 26546,
+      "sha256": "c02cfca91d70811d9f2cbbfe8ac7fd69e029cb98e5d964a5996335bad0ed3c0d"
+    },
+    {
+      "filename": "fc_sensor_regctx_L30_h32.pth",
+      "dataset": "sensor_data_10ch",
+      "task": "forecast",
+      "window_length": 30,
+      "seed": 42,
+      "preprocessing": "per_regime_minmax_plus_onehot_ctx",
+      "architecture": {
+        "input_dim": 12,
+        "hidden_dim": 32,
+        "latent_dim": null,
+        "output_dim": 10,
+        "total_params": 6218,
+        "trainable_params": 6218
+      },
+      "features": [
+        "Current_1",
+        "Current_2",
+        "Current_3",
+        "Energy_Consumption",
+        "Humidity",
+        "Phase_1_Voltage",
+        "Phase_2_Voltage",
+        "Phase_3_Voltage",
+        "Temperature",
+        "Vibration",
+        "machine_state_0",
+        "machine_state_1"
+      ],
+      "loss_features": [
+        "Current_1",
+        "Current_2",
+        "Current_3",
+        "Energy_Consumption",
+        "Humidity",
+        "Phase_1_Voltage",
+        "Phase_2_Voltage",
+        "Phase_3_Voltage",
+        "Temperature",
+        "Vibration"
+      ],
+      "best_epoch": 45,
+      "best_val_loss": 0.005833,
+      "reproduction_script": "ai-service/experiments/run_lstm_experiments.py",
+      "results_file": "ai-service/experiments/results/lstm_results.json",
+      "score_modes": {
+        "next_step_mse": {
+          "train_p95_thr": 0.011681673210114239,
+          "train_p99_thr": 0.01543325789272785,
+          "val_max_f1_thr": 0.014044096154052332,
+          "val_roc_auc": 0.9242974268733671,
+          "val_average_precision": 0.8386075524669925,
+          "val_max_f1": 0.8068376068376069
+        }
+      },
+      "bytes": 27570,
+      "sha256": "ee7c26a5ce0059465498f54041bb81c9082069fde60728d079c27a5491c0cb4f"
+    },
+    {
+      "filename": "fc_sensor_regctx_L30_h32_s123.pth",
+      "dataset": "sensor_data_10ch",
+      "task": "forecast",
+      "window_length": 30,
+      "seed": 123,
+      "preprocessing": "per_regime_minmax_plus_onehot_ctx",
+      "architecture": {
+        "input_dim": 12,
+        "hidden_dim": 32,
+        "latent_dim": null,
+        "output_dim": 10,
+        "total_params": 6218,
+        "trainable_params": 6218
+      },
+      "features": [
+        "Current_1",
+        "Current_2",
+        "Current_3",
+        "Energy_Consumption",
+        "Humidity",
+        "Phase_1_Voltage",
+        "Phase_2_Voltage",
+        "Phase_3_Voltage",
+        "Temperature",
+        "Vibration",
+        "machine_state_0",
+        "machine_state_1"
+      ],
+      "loss_features": [
+        "Current_1",
+        "Current_2",
+        "Current_3",
+        "Energy_Consumption",
+        "Humidity",
+        "Phase_1_Voltage",
+        "Phase_2_Voltage",
+        "Phase_3_Voltage",
+        "Temperature",
+        "Vibration"
+      ],
+      "best_epoch": 48,
+      "best_val_loss": 0.005765,
+      "reproduction_script": "ai-service/experiments/run_lstm_experiments.py",
+      "results_file": "ai-service/experiments/results/lstm_results.json",
+      "score_modes": {
+        "next_step_mse": {
+          "train_p95_thr": 0.011562913609668612,
+          "train_p99_thr": 0.01535416227765381,
+          "val_max_f1_thr": 0.01635115464868763,
+          "val_roc_auc": 0.9214849655241947,
+          "val_average_precision": 0.8345869823075219,
+          "val_max_f1": 0.8021778584392014
+        }
+      },
+      "bytes": 27684,
+      "sha256": "40216d645bffdec6c314b6469b255a6bedf5d6a26be8dd0d018b4d24ae3f1f4c"
+    },
+    {
+      "filename": "fc_sensor_regctx_L30_h32_s7.pth",
+      "dataset": "sensor_data_10ch",
+      "task": "forecast",
+      "window_length": 30,
+      "seed": 7,
+      "preprocessing": "per_regime_minmax_plus_onehot_ctx",
+      "architecture": {
+        "input_dim": 12,
+        "hidden_dim": 32,
+        "latent_dim": null,
+        "output_dim": 10,
+        "total_params": 6218,
+        "trainable_params": 6218
+      },
+      "features": [
+        "Current_1",
+        "Current_2",
+        "Current_3",
+        "Energy_Consumption",
+        "Humidity",
+        "Phase_1_Voltage",
+        "Phase_2_Voltage",
+        "Phase_3_Voltage",
+        "Temperature",
+        "Vibration",
+        "machine_state_0",
+        "machine_state_1"
+      ],
+      "loss_features": [
+        "Current_1",
+        "Current_2",
+        "Current_3",
+        "Energy_Consumption",
+        "Humidity",
+        "Phase_1_Voltage",
+        "Phase_2_Voltage",
+        "Phase_3_Voltage",
+        "Temperature",
+        "Vibration"
+      ],
+      "best_epoch": 38,
+      "best_val_loss": 0.005783,
+      "reproduction_script": "ai-service/experiments/run_lstm_experiments.py",
+      "results_file": "ai-service/experiments/results/lstm_results.json",
+      "score_modes": {
+        "next_step_mse": {
+          "train_p95_thr": 0.01162035567685961,
+          "train_p99_thr": 0.01544326103292405,
+          "val_max_f1_thr": 0.015523122340781112,
+          "val_roc_auc": 0.9271931248860626,
+          "val_average_precision": 0.8458286940335475,
+          "val_max_f1": 0.804251550044287
+        }
+      },
+      "bytes": 27600,
+      "sha256": "00218e2bbe53ef33bb83f9f6fb364f5d0036b1e63df4fec0f5bed0caacf32a6c"
+    },
+    {
+      "filename": "fc_sensor_regctx_L60_h32.pth",
+      "dataset": "sensor_data_10ch",
+      "task": "forecast",
+      "window_length": 60,
+      "seed": 42,
+      "preprocessing": "per_regime_minmax_plus_onehot_ctx",
+      "architecture": {
+        "input_dim": 12,
+        "hidden_dim": 32,
+        "latent_dim": null,
+        "output_dim": 10,
+        "total_params": 6218,
+        "trainable_params": 6218
+      },
+      "features": [
+        "Current_1",
+        "Current_2",
+        "Current_3",
+        "Energy_Consumption",
+        "Humidity",
+        "Phase_1_Voltage",
+        "Phase_2_Voltage",
+        "Phase_3_Voltage",
+        "Temperature",
+        "Vibration",
+        "machine_state_0",
+        "machine_state_1"
+      ],
+      "loss_features": [
+        "Current_1",
+        "Current_2",
+        "Current_3",
+        "Energy_Consumption",
+        "Humidity",
+        "Phase_1_Voltage",
+        "Phase_2_Voltage",
+        "Phase_3_Voltage",
+        "Temperature",
+        "Vibration"
+      ],
+      "best_epoch": 47,
+      "best_val_loss": 0.005964,
+      "reproduction_script": "ai-service/experiments/run_lstm_experiments.py",
+      "results_file": "ai-service/experiments/results/lstm_results.json",
+      "score_modes": {
+        "next_step_mse": {
+          "train_p95_thr": 0.011721686599776146,
+          "train_p99_thr": 0.014980930034071162,
+          "val_max_f1_thr": 0.01515639099032509,
+          "val_roc_auc": 0.9274709712135966,
+          "val_average_precision": 0.844845921674421,
+          "val_max_f1": 0.8131487889273357
+        }
+      },
+      "bytes": 27570,
+      "sha256": "0c109e2477a20b1bdceb9692a531093f5917db7d53091758440b3e21732e7a48"
+    },
+    {
+      "filename": "fc_skab_14run_L30_h32.pth",
+      "dataset": "skab_v0.9_14run_global",
+      "task": "forecast",
+      "window_length": 30,
+      "seed": 42,
+      "preprocessing": "14run_global",
+      "architecture": {
+        "input_dim": 8,
+        "hidden_dim": 32,
+        "latent_dim": null,
+        "output_dim": 8,
+        "total_params": 5640,
+        "trainable_params": 5640
+      },
+      "features": [
+        "Accelerometer1RMS",
+        "Accelerometer2RMS",
+        "Current",
+        "Pressure",
+        "Temperature",
+        "Thermocouple",
+        "Voltage",
+        "Volume Flow RateRMS"
+      ],
+      "loss_features": [
+        "Accelerometer1RMS",
+        "Accelerometer2RMS",
+        "Current",
+        "Pressure",
+        "Temperature",
+        "Thermocouple",
+        "Voltage",
+        "Volume Flow RateRMS"
+      ],
+      "best_epoch": 20,
+      "best_val_loss": 0.008146,
+      "reproduction_script": "ai-service/experiments/run_lstm_experiments.py",
+      "results_file": "ai-service/experiments/results/lstm_results.json",
+      "score_modes": {
+        "next_step_mse": {
+          "train_p95_thr": 0.030247566942125558,
+          "train_p99_thr": 0.04874969407916069,
+          "val_max_f1_thr": 0.0003102217789273709,
+          "val_roc_auc": 0.548171792502121,
+          "val_average_precision": 0.4521749893223531,
+          "val_max_f1": 0.5221904618624944
+        }
+      },
+      "bytes": 25172,
+      "sha256": "b296209b09e86065c8dd3820de343252bf6e042cfeb79ed6c3a623267234bb1f"
+    },
+    {
+      "filename": "fc_skab_14run_L30_h32_s123.pth",
+      "dataset": "skab_v0.9_14run_global",
+      "task": "forecast",
+      "window_length": 30,
+      "seed": 123,
+      "preprocessing": "14run_global",
+      "architecture": {
+        "input_dim": 8,
+        "hidden_dim": 32,
+        "latent_dim": null,
+        "output_dim": 8,
+        "total_params": 5640,
+        "trainable_params": 5640
+      },
+      "features": [
+        "Accelerometer1RMS",
+        "Accelerometer2RMS",
+        "Current",
+        "Pressure",
+        "Temperature",
+        "Thermocouple",
+        "Voltage",
+        "Volume Flow RateRMS"
+      ],
+      "loss_features": [
+        "Accelerometer1RMS",
+        "Accelerometer2RMS",
+        "Current",
+        "Pressure",
+        "Temperature",
+        "Thermocouple",
+        "Voltage",
+        "Volume Flow RateRMS"
+      ],
+      "best_epoch": 36,
+      "best_val_loss": 0.007923,
+      "reproduction_script": "ai-service/experiments/run_lstm_experiments.py",
+      "results_file": "ai-service/experiments/results/lstm_results.json",
+      "score_modes": {
+        "next_step_mse": {
+          "train_p95_thr": 0.029985721595585338,
+          "train_p99_thr": 0.05194616217166185,
+          "val_max_f1_thr": 0.0001802168815629557,
+          "val_roc_auc": 0.5419277294010603,
+          "val_average_precision": 0.45027906175291205,
+          "val_max_f1": 0.5212877990070709
+        }
+      },
+      "bytes": 25286,
+      "sha256": "0c2c26d9b6ced4c4c42f91f330f3901592a1dfa90306c7d8227807c3b6b76981"
+    },
+    {
+      "filename": "fc_skab_14run_L30_h32_s7.pth",
+      "dataset": "skab_v0.9_14run_global",
+      "task": "forecast",
+      "window_length": 30,
+      "seed": 7,
+      "preprocessing": "14run_global",
+      "architecture": {
+        "input_dim": 8,
+        "hidden_dim": 32,
+        "latent_dim": null,
+        "output_dim": 8,
+        "total_params": 5640,
+        "trainable_params": 5640
+      },
+      "features": [
+        "Accelerometer1RMS",
+        "Accelerometer2RMS",
+        "Current",
+        "Pressure",
+        "Temperature",
+        "Thermocouple",
+        "Voltage",
+        "Volume Flow RateRMS"
+      ],
+      "loss_features": [
+        "Accelerometer1RMS",
+        "Accelerometer2RMS",
+        "Current",
+        "Pressure",
+        "Temperature",
+        "Thermocouple",
+        "Voltage",
+        "Volume Flow RateRMS"
+      ],
+      "best_epoch": 18,
+      "best_val_loss": 0.008021,
+      "reproduction_script": "ai-service/experiments/run_lstm_experiments.py",
+      "results_file": "ai-service/experiments/results/lstm_results.json",
+      "score_modes": {
+        "next_step_mse": {
+          "train_p95_thr": 0.030233685579150914,
+          "train_p99_thr": 0.05007251989096401,
+          "val_max_f1_thr": 0.0003773265513871987,
+          "val_roc_auc": 0.5452994770168302,
+          "val_average_precision": 0.4518729195000374,
+          "val_max_f1": 0.5223970944309927
+        }
+      },
+      "bytes": 25266,
+      "sha256": "ecb08a30e60c3b81b9c26c8d87016838b7952b0b0fbbc2a13690824c41ac994e"
+    },
+    {
+      "filename": "fc_skab_14run_L60_h32.pth",
+      "dataset": "skab_v0.9_14run_global",
+      "task": "forecast",
+      "window_length": 60,
+      "seed": 42,
+      "preprocessing": "14run_global",
+      "architecture": {
+        "input_dim": 8,
+        "hidden_dim": 32,
+        "latent_dim": null,
+        "output_dim": 8,
+        "total_params": 5640,
+        "trainable_params": 5640
+      },
+      "features": [
+        "Accelerometer1RMS",
+        "Accelerometer2RMS",
+        "Current",
+        "Pressure",
+        "Temperature",
+        "Thermocouple",
+        "Voltage",
+        "Volume Flow RateRMS"
+      ],
+      "loss_features": [
+        "Accelerometer1RMS",
+        "Accelerometer2RMS",
+        "Current",
+        "Pressure",
+        "Temperature",
+        "Thermocouple",
+        "Voltage",
+        "Volume Flow RateRMS"
+      ],
+      "best_epoch": 44,
+      "best_val_loss": 0.008038,
+      "reproduction_script": "ai-service/experiments/run_lstm_experiments.py",
+      "results_file": "ai-service/experiments/results/lstm_results.json",
+      "score_modes": {
+        "next_step_mse": {
+          "train_p95_thr": 0.030159781314432615,
+          "train_p99_thr": 0.051912697367370156,
+          "val_max_f1_thr": 0.00023024188296403737,
+          "val_roc_auc": 0.5429455568945221,
+          "val_average_precision": 0.44845435201263817,
+          "val_max_f1": 0.5212877990070709
+        }
+      },
+      "bytes": 25172,
+      "sha256": "6e3f99448d85780d2c32e7706af2168d7d99abdfcbd27219495d3703ab944ec4"
+    },
+    {
+      "filename": "fc_skab_af_L30_h32.pth",
+      "dataset": "skab_v0.9_af_global",
+      "task": "forecast",
+      "window_length": 30,
+      "seed": 42,
+      "preprocessing": "af_global",
+      "architecture": {
+        "input_dim": 8,
+        "hidden_dim": 32,
+        "latent_dim": null,
+        "output_dim": 8,
+        "total_params": 5640,
+        "trainable_params": 5640
+      },
+      "features": [
+        "Accelerometer1RMS",
+        "Accelerometer2RMS",
+        "Current",
+        "Pressure",
+        "Temperature",
+        "Thermocouple",
+        "Voltage",
+        "Volume Flow RateRMS"
+      ],
+      "loss_features": [
+        "Accelerometer1RMS",
+        "Accelerometer2RMS",
+        "Current",
+        "Pressure",
+        "Temperature",
+        "Thermocouple",
+        "Voltage",
+        "Volume Flow RateRMS"
+      ],
+      "best_epoch": 44,
+      "best_val_loss": 0.013951,
+      "reproduction_script": "ai-service/experiments/run_lstm_experiments.py",
+      "results_file": "ai-service/experiments/results/lstm_results.json",
+      "score_modes": {
+        "next_step_mse": {
+          "train_p95_thr": 0.042583706229925015,
+          "train_p99_thr": 0.07084023997187613,
+          "val_max_f1_thr": 18.880766205324225,
+          "val_roc_auc": 0.6831593406495227,
+          "val_average_precision": 0.6362870096703759,
+          "val_max_f1": 0.5565845236226652
+        }
+      },
+      "bytes": 25142,
+      "sha256": "ac5c1d81d6168c590f3d1fea2d0f8fcef828316c256271bcdf87fedfc971ccdd"
+    },
+    {
+      "filename": "fc_skab_prefix60_L30_h32.pth",
+      "dataset": "skab_v0.9_14run_prefix60",
+      "task": "forecast",
+      "window_length": 30,
+      "seed": 42,
+      "preprocessing": "14run_prefix60",
+      "architecture": {
+        "input_dim": 8,
+        "hidden_dim": 32,
+        "latent_dim": null,
+        "output_dim": 8,
+        "total_params": 5640,
+        "trainable_params": 5640
+      },
+      "features": [
+        "Accelerometer1RMS",
+        "Accelerometer2RMS",
+        "Current",
+        "Pressure",
+        "Temperature",
+        "Thermocouple",
+        "Voltage",
+        "Volume Flow RateRMS"
+      ],
+      "loss_features": [
+        "Accelerometer1RMS",
+        "Accelerometer2RMS",
+        "Current",
+        "Pressure",
+        "Temperature",
+        "Thermocouple",
+        "Voltage",
+        "Volume Flow RateRMS"
+      ],
+      "best_epoch": 18,
+      "best_val_loss": 1.258175,
+      "reproduction_script": "ai-service/experiments/run_lstm_experiments.py",
+      "results_file": "ai-service/experiments/results/lstm_results.json",
+      "score_modes": {
+        "next_step_mse": {
+          "train_p95_thr": 908.3792175292969,
+          "train_p99_thr": 958.250601196289,
+          "val_max_f1_thr": 1.933398602083505,
+          "val_roc_auc": 0.7505865200498325,
+          "val_average_precision": 0.6747185482223048,
+          "val_max_f1": 0.6105583195135434
+        }
+      },
+      "bytes": 25266,
+      "sha256": "4e5b3377a93abdae1e46e70fcfc86ed651e0ee50f3df9e4aef7df7c94fe94b24"
+    },
+    {
+      "filename": "fc_skab_prefix60_floor_a10_L30_h32.pth",
+      "dataset": "skab_v0.9_prefix60_floor_alpha_0.10",
+      "task": "forecast",
+      "window_length": 30,
+      "seed": 42,
+      "preprocessing": "causal_prefix60_obs_floor_alpha_0.10",
+      "architecture": {
+        "input_dim": 8,
+        "hidden_dim": 32,
+        "latent_dim": null,
+        "output_dim": 8,
+        "total_params": 5640,
+        "trainable_params": 5640
+      },
+      "features": [
+        "Accelerometer1RMS",
+        "Accelerometer2RMS",
+        "Current",
+        "Pressure",
+        "Temperature",
+        "Thermocouple",
+        "Voltage",
+        "Volume Flow RateRMS"
+      ],
+      "loss_features": [
+        "Accelerometer1RMS",
+        "Accelerometer2RMS",
+        "Current",
+        "Pressure",
+        "Temperature",
+        "Thermocouple",
+        "Voltage",
+        "Volume Flow RateRMS"
+      ],
+      "best_epoch": 23,
+      "best_val_loss": 0.435522,
+      "reproduction_script": "ai-service/experiments/run_skab_prefix_stability.py",
+      "results_file": "ai-service/experiments/results/skab_prefix_stability_results.json",
+      "score_modes": {
+        "next_step_mse": {
+          "train_p95_thr": 1.3049304127693173,
+          "train_p99_thr": 1.965947093963617,
+          "val_max_f1_thr": 0.037662703963647404,
+          "val_roc_auc": 0.6028450477417806,
+          "val_average_precision": 0.5359556589916916,
+          "val_max_f1": 0.5238168172767652
+        }
+      },
+      "bytes": 25430,
+      "sha256": "d5d4ebc0a5862fd27a12e256cc4e5a8846292dc0bdee233bb2f5ba78da0df54b"
+    },
+    {
+      "filename": "fc_skab_prefix60_floor_a25_L30_h32.pth",
+      "dataset": "skab_v0.9_prefix60_floor_alpha_0.25",
+      "task": "forecast",
+      "window_length": 30,
+      "seed": 42,
+      "preprocessing": "causal_prefix60_obs_floor_alpha_0.25",
+      "architecture": {
+        "input_dim": 8,
+        "hidden_dim": 32,
+        "latent_dim": null,
+        "output_dim": 8,
+        "total_params": 5640,
+        "trainable_params": 5640
+      },
+      "features": [
+        "Accelerometer1RMS",
+        "Accelerometer2RMS",
+        "Current",
+        "Pressure",
+        "Temperature",
+        "Thermocouple",
+        "Voltage",
+        "Volume Flow RateRMS"
+      ],
+      "loss_features": [
+        "Accelerometer1RMS",
+        "Accelerometer2RMS",
+        "Current",
+        "Pressure",
+        "Temperature",
+        "Thermocouple",
+        "Voltage",
+        "Volume Flow RateRMS"
+      ],
+      "best_epoch": 20,
+      "best_val_loss": 0.414691,
+      "reproduction_script": "ai-service/experiments/run_skab_prefix_stability.py",
+      "results_file": "ai-service/experiments/results/skab_prefix_stability_results.json",
+      "score_modes": {
+        "next_step_mse": {
+          "train_p95_thr": 1.291573971509933,
+          "train_p99_thr": 1.9405139327049243,
+          "val_max_f1_thr": 0.011511961929500103,
+          "val_roc_auc": 0.5746735911725416,
+          "val_average_precision": 0.4822772923793684,
+          "val_max_f1": 0.5214382428163081
+        }
+      },
+      "bytes": 25430,
+      "sha256": "77358582a36cf7a9f2ed79b4ca97d3856026210ecda412d1515aa449a553ac5b"
+    }
+  ],
+  "preserved_original_artifacts": {
+    "ai-service/lstm_autoencoder.pth": {
+      "bytes": 83884,
+      "sha256": "1772fb800760c9cb807d5d8bc5b9021fab886c50963f7c284e0f6b1bedd2a30c"
+    },
+    "ai-service/gnn_model.pth": {
+      "bytes": 2720,
+      "sha256": "459632b323d3a25538869ef05ea0e4d71a9bab664f0b17fb3df1ca3ee09eb4a8"
+    },
+    "ai-service/scaler.save": {
+      "bytes": 903,
+      "sha256": "1fe746181ab28b429458d05e449f2b1f8eed1b9703329e9f853d97e4137d0546"
+    },
+    "ai-service/scaler_params.json": {
+      "bytes": 458,
+      "sha256": "843a9ca46f0157cda8e9e8a3568ca341c0248afcf028a8aa89547e5372052681"
+    },
+    "ai-service/threshold.txt": {
+      "bytes": 10,
+      "sha256": "4f3837599c7c18e48e069f970b689cd5aa05c763349d36af0f85d7dfa256f28f"
+    },
+    "ai-service/metrics.json": {
+      "bytes": 639,
+      "sha256": "bf91f672bbb741b4c238bd9e0d2544ae9399e851452afeb8e237217f5006dd86"
+    },
+    "data/sensor_data.csv": {
+      "bytes": 10419048,
+      "sha256": "f3069fdb2192c93abd3e0f754ed87fa9c33662ebf04672ee51b782c3648e96ff"
+    },
+    "data/plc_industrial_control_dataset.csv": {
+      "bytes": 6352115,
+      "sha256": "b9ccaa936dd1a83c0411b0627e006ca25cb765019eef055a400feb8ebfb9120d"
+    }
+  },
+  "reproduction_commands": [
+    "python ai-service/experiments/download_skab.py",
+    "python ai-service/experiments/run_baselines.py",
+    "python ai-service/experiments/run_lstm_experiments.py",
+    "python ai-service/experiments/run_skab_prefix_stability.py"
+  ]
+}
