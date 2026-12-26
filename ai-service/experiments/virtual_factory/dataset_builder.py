@@ -529,8 +529,17 @@ def attribute_simultaneous_incidents(
     }
 
 
-def _save_split(split_name: str, data_root: Path) -> dict:
+def _save_split(split_name: str, data_root: Path, allow_overwrite: bool = False) -> dict:
     split_dir = data_root / split_name
+    policy_path = split_dir / "ACCESS_POLICY.json"
+    if policy_path.exists() and not allow_overwrite:
+        existing_policy = json.loads(policy_path.read_text(encoding="utf-8"))
+        if existing_policy.get("sealed") is True:
+            raise FileExistsError(
+                f"Refusing to overwrite existing sealed split: {split_name!r} at {split_dir}"
+            )
+    if split_name == "locked_test" and (split_dir / "CHECKSUMS.json").exists() and not allow_overwrite:
+        raise FileExistsError(f"Refusing to overwrite existing locked_test checksums at {split_dir}")
     split_dir.mkdir(parents=True, exist_ok=True)
     plan = build_split_plan(split_name)
 
@@ -680,13 +689,17 @@ def _save_split(split_name: str, data_root: Path) -> dict:
     return info
 
 
-def generate_and_seal_all(data_root: Path = DATA_ROOT, manifest_path: Path = MANIFEST_OUT_PATH) -> dict:
+def generate_and_seal_all(
+    data_root: Path = DATA_ROOT,
+    manifest_path: Path = MANIFEST_OUT_PATH,
+    allow_overwrite: bool = False,
+) -> dict:
     """Generate train, val, and sealed locked_test partitions outside Git."""
     data_root.mkdir(parents=True, exist_ok=True)
     splits_meta = {}
     for split_name in ("train", "val", "locked_test"):
         print(f"Generating {split_name} (seeds {SPLIT_SEED_RANGES[split_name][0]}..{SPLIT_SEED_RANGES[split_name][1]})...")
-        splits_meta[split_name] = _save_split(split_name, data_root)
+        splits_meta[split_name] = _save_split(split_name, data_root, allow_overwrite=allow_overwrite)
 
     manifest = {
         "schema_version": "1.0",
