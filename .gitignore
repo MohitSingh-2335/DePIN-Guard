@@ -13,6 +13,7 @@ data/*
 !data/sensor_data.csv
 !data/plc_industrial_control_dataset.csv
 !data/requirements.txt
+data_external/
 Final_Report/
 
 # --- AI Service model artifacts (large files - do not commit) ---
