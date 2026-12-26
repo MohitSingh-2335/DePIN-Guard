@@ -41,3 +41,6 @@ Iterative college capstone additions mixed dev fallbacks with production startup
   - Neon PostgreSQL: `PG_RULES: []`, `PG_TRIGGERS: ['trg_prevent_ledger_delete', 'trg_prevent_ledger_update']`.
   - Frontend root: `200`.
 - **Known Limitations:** Live authenticated browser negative tests (e.g., ordinary user `403` on reset/export, refresh token `401`) remain quick manual checks; PostgreSQL row triggers do not block `TRUNCATE`; `DeviceGCN` remains in the 5-minute backend scheduler until a separate cleanup PR; `docs/screenshots/` still shows pre-`v1.4.0` UI labels until recaptured.
+
+## Post-Publication Correction (`2026-12-26`)
+- Historical line 11 above recorded `data/plc_industrial_control_dataset (1).csv` as having "no timestamp column" because none was named `timestamp`. Direct inspection during ML Phase 1 confirmed it contains ISO-8601 `process_time` (`2026-01-01T06:00:00+07:00` to `2026-01-15T03:19:48+07:00`, exact `12.0s` cadence), which is 8 months earlier and `2.5x` faster than `sensor_data.csv` (naive `Sep 2026`, `30.0s`). Both CSVs are synthetic/simulated Kaggle datasets rather than directly measured production telemetry (correcting earlier commit-message wording from Nov 2026). Original historical metrics and text above are preserved intact.
