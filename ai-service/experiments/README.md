@@ -46,7 +46,8 @@ python ai-service/experiments/download_skab.py
 python ai-service/experiments/build_manifests.py
 python ai-service/experiments/run_baselines.py
 python ai-service/experiments/run_lstm_experiments.py
-pytest tests/test_ml_data_pipeline.py tests/test_ml_baselines.py tests/test_ml_lstm.py -v
+python ai-service/experiments/run_skab_prefix_stability.py
+pytest tests/test_ml_data_pipeline.py tests/test_ml_baselines.py tests/test_ml_lstm.py tests/test_ml_prefix_stability.py -v
 ```
 
 ## Offline LSTM & Revised Baseline Artifacts
@@ -54,6 +55,8 @@ pytest tests/test_ml_data_pipeline.py tests/test_ml_baselines.py tests/test_ml_l
 - `ai-service/experiments/results/baseline_results.json`: preserved original baseline results (`84` runs).
 - `ai-service/experiments/results/revised_baseline_results.json`: revised common-warm-up (`61`) baselines with controlled early stopping for MLP, FPR-budget thresholds (`1%`, `5%`, `10%`), and duration-aware event metrics (`21` records).
 - `ai-service/experiments/results/lstm_results.json`: bottleneck LSTM autoencoder and 1-step LSTM forecaster evaluation on `train`/`val` only, including seed sensitivity (`{42, 7, 123}`), SKAB shift ablations, and paired 95% block/run bootstrap CIs (`37` records).
+- `ai-service/experiments/results/skab_prefix_stability_results.json`: bounded `K=60`-observation causal prefix scale-floor follow-up (`alpha in {0.10, 0.25}` plus reloaded raw `alpha=0.0` checkpoints and equivalent prefix baselines, `19` records).
+- `ai-service/experiments/checkpoints_manifest.json`: SHA-256 checksums, configurations, and threshold summaries for all `28` gitignored local checkpoints plus the `8` preserved legacy artifacts.
 - `ai-service/experiments/checkpoints/*.pth`: gitignored PyTorch `state_dict` weights (excluded from Git by `*.pth` and from Docker by `.dockerignore`).
 
 ## Baseline Summary Table
