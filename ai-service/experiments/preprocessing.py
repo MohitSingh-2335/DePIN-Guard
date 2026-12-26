@@ -99,11 +99,12 @@ class TrainFittedScaler:
 
         regimes = df[self.regime_col].to_numpy()
         out = np.empty_like(values, dtype=np.float32)
-        for idx, reg in enumerate(regimes):
+        for reg in pd.unique(pd.Series(regimes)):
             key = str(reg)
             if key not in self._scalers:
                 raise ValueError(f"Unseen regime {key!r} encountered during transform()")
-            out[idx] = self._scalers[key].transform(values[idx : idx + 1])[0].astype(np.float32)
+            mask = regimes == reg
+            out[mask] = self._scalers[key].transform(values[mask]).astype(np.float32)
         return out
 
     def get_config(self) -> dict:
