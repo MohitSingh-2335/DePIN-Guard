@@ -38,7 +38,7 @@ For component responsibilities, security boundaries, database triggers, and the 
 | Check | Scope | Result | Details |
 |---|---|---|---|
 | **6-Channel LSTM Autoencoder** | Held-out 20% split (`3,426` sequences) | `78.72%` acc (`78.55%` majority baseline) · `51.16%` prec · `17.96%` rec · `26.59%` F1 · `603` FN | [AI Evaluation](docs/reports/ai_evaluation.md) |
-| **Automated Tests** | Auth, RBAC, HMAC, replay, bounds, WebSocket, CORS, audit log, AI checks | `39 passed` | `pytest tests/ -v` |
+| **Automated Tests** | Auth, RBAC, HMAC, replay, bounds, WebSocket, CORS, audit log, AI, runtime checks | `41 passed` | `pytest tests/ -v` |
 | **Frontend Build & Lint** | ESLint + Vite production bundle | Passing (`770` modules) | `npm run lint && npm run build` |
 
 ---
