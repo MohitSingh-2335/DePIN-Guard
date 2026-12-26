@@ -178,6 +178,9 @@ def compute_event_metrics(
     delays_seconds: List[float] = []
     n_false_episodes = 0
     total_elapsed_seconds = 0.0
+    total_normal_seconds = 0.0
+    fp_duration_seconds = 0.0
+    alert_duration_seconds = 0.0
 
     keys = [(str(r_arr[i]), str(s_arr[i])) for i in range(n)]
     grouped: Dict[Tuple[str, str], List[int]] = {}
@@ -191,13 +194,23 @@ def compute_event_metrics(
         true_events = extract_events(rt)
         pred_episodes = extract_events(rp)
 
+        # Assign each observation an explicit local duration without crossing unobserved gaps
+        nominal_step = float(step_seconds) if step_seconds is not None else 1.0
+        obs_dur = np.full(len(idx), nominal_step, dtype=np.float64)
         if ts_arr is not None and len(idx) >= 2:
             seg_ts = ts_arr.iloc[idx]
-            total_elapsed_seconds += float((seg_ts.iloc[-1] - seg_ts.iloc[0]).total_seconds())
-            if step_seconds is not None:
-                total_elapsed_seconds += float(step_seconds)
+            diffs = seg_ts.diff().dt.total_seconds().to_numpy(dtype=np.float64)
+            obs_dur[0] = nominal_step
+            obs_dur[1:] = np.where(np.isfinite(diffs[1:]) & (diffs[1:] > 0), diffs[1:], nominal_step)
+            total_elapsed_seconds += float(np.sum(obs_dur))
         elif step_seconds is not None:
-            total_elapsed_seconds += float(len(idx) * step_seconds)
+            total_elapsed_seconds += float(len(idx) * nominal_step)
+        else:
+            total_elapsed_seconds += float(len(idx))
+
+        total_normal_seconds += float(np.sum(obs_dur[rt == 0]))
+        fp_duration_seconds += float(np.sum(obs_dur[(rt == 0) & (rp == 1)]))
+        alert_duration_seconds += float(np.sum(obs_dur[rp == 1]))
 
         n_events += len(true_events)
         for es, ee in true_events:
@@ -227,6 +240,10 @@ def compute_event_metrics(
         duration_units = total_elapsed_seconds / unit_seconds
         false_per_unit = _safe_div(n_false_episodes, duration_units)
 
+    fp_normal_pct = (fp_duration_seconds / total_normal_seconds * 100.0) if total_normal_seconds > 0 else None
+    alert_frac = float(np.mean(yp == 1)) if n > 0 else 0.0
+    continuous_warning = bool(alert_frac >= 0.85)
+
     return {
         "n_events": int(n_events),
         "detected_events": int(detected),
@@ -244,6 +261,146 @@ def compute_event_metrics(
         "duration_units": duration_units,
         "unit_label": unit_label,
         "false_alert_episodes_per_unit": false_per_unit,
+        "total_monitored_seconds": float(total_elapsed_seconds),
+        "total_normal_seconds": float(total_normal_seconds),
+        "fp_points": int(np.sum((yt == 0) & (yp == 1))),
+        "fp_duration_seconds": float(fp_duration_seconds),
+        "fp_normal_time_pct": float(fp_normal_pct) if fp_normal_pct is not None else None,
+        "alert_points": int(np.sum(yp == 1)),
+        "alert_duration_seconds": float(alert_duration_seconds),
+        "alert_fraction": alert_frac,
+        "continuous_alarm_warning": continuous_warning,
+    }
+
+
+def select_threshold_fpr_budget(
+    y_true: Sequence[int],
+    scores: Sequence[float],
+    max_fpr: float,
+) -> dict:
+    """Pick the threshold maximizing recall subject to validation FPR <= max_fpr."""
+    yt = np.asarray(y_true, dtype=np.int64)
+    sc = np.asarray(scores, dtype=np.float64)
+    n_neg = int(np.sum(yt == 0))
+    n_pos = int(np.sum(yt == 1))
+    if n_neg == 0 or n_pos == 0:
+        return {"max_fpr": float(max_fpr), "status": "unavailable", "reason": "single-class ground truth", "threshold": None}
+
+    uniq = np.unique(sc)
+    if len(uniq) > 250:
+        cands = np.unique(np.quantile(sc, np.linspace(0.0, 1.0, 251)))
+    else:
+        cands = uniq
+    # Also include strictly-above-max sentinel (0 positives -> FPR 0%)
+    cands = np.append(cands, float(np.max(sc)) + 1e-12)
+
+    best_key = (-1.0, -1.0, 1.0)
+    best_thr = None
+    best_pm = None
+    for thr in cands:
+        yp = (sc > thr).astype(np.int64)
+        pm = compute_point_metrics(yt, yp)
+        fpr = pm["fpr"]
+        if fpr is None or fpr > max_fpr + 1e-12:
+            continue
+        rec = pm["recall"] if pm["recall"] is not None else 0.0
+        prec = pm["precision"] if pm["precision"] is not None else 0.0
+        key = (rec, prec, -fpr)
+        if key > best_key:
+            best_key = key
+            best_thr = float(thr)
+            best_pm = pm
+
+    if best_thr is None or best_pm is None or (best_pm["tp"] + best_pm["fp"] == 0):
+        return {
+            "max_fpr": float(max_fpr),
+            "status": "unavailable",
+            "reason": "no threshold achieved positive detections within FPR budget",
+            "threshold": None,
+            "point_metrics": best_pm,
+        }
+    return {
+        "max_fpr": float(max_fpr),
+        "status": "ok",
+        "threshold": best_thr,
+        "point_metrics": best_pm,
+    }
+
+
+def bootstrap_paired_metric_diff_ci(
+    y_true: Sequence[int],
+    pred_a: Sequence[int],
+    pred_b: Sequence[int],
+    block_ids: Sequence,
+    metric: str = "f1",
+    n_boot: int = 1000,
+    seed: int = 42,
+) -> dict:
+    """Paired block/run bootstrap 95% CI for metric(A) - metric(B).
+
+    Resamples whole contiguous blocks or experimental runs with replacement so
+    overlapping window dependence is respected.
+    """
+    yt = np.asarray(y_true, dtype=np.int64)
+    pa = np.asarray(pred_a, dtype=np.int64)
+    pb = np.asarray(pred_b, dtype=np.int64)
+    bids = np.asarray(block_ids, dtype=object)
+    uniq_blocks = list(dict.fromkeys(bids.tolist()))
+    n_blocks = len(uniq_blocks)
+    block_indices = [np.flatnonzero(bids == b) for b in uniq_blocks]
+
+    def _eval_metric(t, p) -> Optional[float]:
+        tp = int(np.sum((t == 1) & (p == 1)))
+        fp = int(np.sum((t == 0) & (p == 1)))
+        tn = int(np.sum((t == 0) & (p == 0)))
+        fn = int(np.sum((t == 1) & (p == 0)))
+        if metric == "f1":
+            den = 2 * tp + fp + fn
+            return (2 * tp / den) if den > 0 else None
+        if metric == "recall":
+            den = tp + fn
+            return (tp / den) if den > 0 else None
+        if metric == "balanced_accuracy":
+            if (tp + fn) == 0 or (tn + fp) == 0:
+                return None
+            return 0.5 * ((tp / (tp + fn)) + (tn / (tn + fp)))
+        raise ValueError(f"Unsupported bootstrap metric: {metric!r}")
+
+    va = _eval_metric(yt, pa)
+    vb = _eval_metric(yt, pb)
+    point_diff = (va - vb) if (va is not None and vb is not None) else None
+
+    rng = np.random.default_rng(seed)
+    diffs = []
+    for _ in range(n_boot):
+        pick = rng.integers(0, n_blocks, size=n_blocks)
+        idx = np.concatenate([block_indices[i] for i in pick])
+        ma = _eval_metric(yt[idx], pa[idx])
+        mb = _eval_metric(yt[idx], pb[idx])
+        if ma is not None and mb is not None:
+            diffs.append(ma - mb)
+
+    if not diffs:
+        return {
+            "metric": metric,
+            "n_blocks": n_blocks,
+            "n_boot": n_boot,
+            "valid_draws": 0,
+            "point_diff": point_diff,
+            "ci95_low": None,
+            "ci95_high": None,
+            "note": "No valid bootstrap draws (single-class resamples).",
+        }
+    arr = np.asarray(diffs, dtype=np.float64)
+    return {
+        "metric": metric,
+        "n_blocks": n_blocks,
+        "n_boot": n_boot,
+        "valid_draws": int(len(arr)),
+        "point_diff": float(point_diff) if point_diff is not None else None,
+        "ci95_low": float(np.percentile(arr, 2.5)),
+        "ci95_high": float(np.percentile(arr, 97.5)),
+        "note": f"Paired resampling across {n_blocks} independent blocks/runs (small n limits precision).",
     }
 
 
