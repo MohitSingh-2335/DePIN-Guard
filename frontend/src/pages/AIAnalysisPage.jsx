@@ -13,7 +13,6 @@ const AIAnalysisPage = () => {
     precision: null,
     recall: null,
     f1: null,
-    gnnAccuracy: null,
     modelsActive: null,
   });
   const [aiModels, setAiModels] = useState([]);
@@ -38,7 +37,6 @@ const AIAnalysisPage = () => {
         precision: data.lstm_precision ?? null,
         recall: data.lstm_recall ?? null,
         f1: data.lstm_f1 ?? null,
-        gnnAccuracy: data.gnn_accuracy ?? null,
         modelsActive: data.active_models_count ?? null,
       });
 
@@ -130,9 +128,9 @@ const AIAnalysisPage = () => {
       <div className="ai-analysis-container">
         <div className="page-header">
           <div>
-            <h1 className="page-title">AI Anomaly Detection &amp; GNN Topology</h1>
+            <h1 className="page-title">AI Anomaly Detection</h1>
             <p className="page-subtitle">
-              Real-time 6-channel PyTorch LSTM Autoencoder reconstruction &amp; DeviceGCN graph cascade inference synced with MongoDB
+              Real-time 6-channel PyTorch LSTM Autoencoder reconstruction synced with MongoDB
             </p>
           </div>
           <button className="analyze-button" onClick={fetchAIData}>
