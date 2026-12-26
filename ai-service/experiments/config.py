@@ -76,8 +76,8 @@ SKAB_UNITS = {
 
 SKAB_LABEL_COLS = ("anomaly", "changepoint")
 SKAB_EXPECTED_INTERVAL_SECONDS = 1.0
-# SKAB raw CSVs contain ~5-7% 2.0s sampling jitter from DB write spacing.
-# Manifests report BOTH strict 1.0s counts and jitter-tolerant <=2.0s counts.
+# SKAB raw CSVs contain ~5-7% observed 2.0s intervals (cause not stated upstream).
+# Manifests report BOTH strict 1.0s counts and <=2.0s gap-tolerant counts.
 SKAB_JITTER_TOLERANT_MAX_INTERVAL_SECONDS = 2.0
 
 # Candidate causal window lengths and shared warm-up for apples-to-apples scoring
