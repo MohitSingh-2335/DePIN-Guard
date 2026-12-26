@@ -30,14 +30,14 @@ This document explains how the current system works, which pieces are live versu
    - Self-signup (`POST /api/signup`, `10/min`) always assigns `role: "user"` (ignores client-supplied roles).
    - Login (`POST /api/login`, `10/min`) returns `access` (60 min) and `refresh` (24 h) `HS256` JWTs.
    - Protected HTTP routes and WebSocket `/ws/live?token=...` require `type == "access"`; refresh tokens are rejected (`401`).
-   - Destructive/export endpoints (`POST /api/data/reset`, `GET /api/data/export`) require `role == "admin"` or `X-API-Key`.
+   - Destructive/export/resolution endpoints (`POST /api/data/reset`, `GET /api/data/export`, `POST /api/fraud-alerts/{alert_id}/resolve`) require an **Admin JWT only** (`role == "admin"`). `X-API-Key` (`DEPIN_API_KEY`) is scoped strictly to edge telemetry ingestion (`POST /api/process_data`, `POST /api/process-data`). `POST /api/data/reset` also defaults to deny (`403`) unless `ALLOW_PRODUCTION_RESET=true` on both peers.
    - Browser security: explicit `CORS_ALLOWED_ORIGINS` allowlist (`CORS_ALLOWED_ORIGIN_REGEX` blank by default; wildcard `*.vercel.app` / `*.onrender.com` removed).
    - Rate limits run via `slowapi` in-process memory (`60/min` ingest, `10/min` auth/admin).
 4. **Two-Service Signed Audit Log (Org 1 + Org 2):**
    - This is **not** Hyperledger Fabric or a Merkle tree — it is a two-service Ed25519 + SHA-256 append-only hash-chain audit log.
    - When anomalies anchor (immediate on `/api/process_data`; batched every `1800s` cooldown on the background feeder), Org 1 (`backend/ledger.py`) computes `record_id`, `batch_hashes` digest (`make_batch_digest`), canonical payload digest (`merkle_root` field kept for backward compatibility), and Ed25519 `mfr_signature`.
    - Org 1 calls Org 2 via `backend/org2_peer_client.py`. Org 2 (`deployment/org2-audit-peer/app.py`) verifies the pinned `MANUFACTURER_PUBLIC_KEY`, checks duplicate `record_id` (`409`), counter-signs (`mnt_signature`), and writes to Neon PostgreSQL (`ledger_blocks` + `world_state`).
-   - PostgreSQL `BEFORE UPDATE OR DELETE` triggers raise an exception to block row edits/deletes. Note: `TRUNCATE` is **not** blocked by row triggers (used by API-key-protected `POST /api/reset`).
+   - PostgreSQL `BEFORE UPDATE OR DELETE` triggers raise an exception to block row edits/deletes. Because row triggers do **not** block `TRUNCATE`, production Org 2 runs under least-privilege role `depin_org2_writer` (`SELECT, INSERT` only; `TRUNCATE: false`) with `ORG2_SKIP_DDL=true` and `ALLOW_PRODUCTION_RESET=false`. `POST /api/reset` rejects requests with HTTP `403` before connecting when `ALLOW_PRODUCTION_RESET=false` (and requires owner credentials temporarily for break-glass resets). See [2026-12-26 Production Ops Closure](incidents/2026-12-26-production-ops-and-least-privilege-verification.md).
    - If Org 2 is unreachable, Org 1 stores an Org 1 signed block (`pending_org2_endorsement`) so degraded state stays explicit.
    - Both services recompute hash continuity, payload digests, and Ed25519 signatures on `/api/blockchain/verify` and `/api/verify`.
    - Outside `APP_ENV=dev`, missing `MANUFACTURER_PRIVATE_KEY`, `MAINTENANCE_PRIVATE_KEY`, `MANUFACTURER_PUBLIC_KEY`, `MAINTENANCE_PUBLIC_KEY`, or `DEPIN_API_KEY` fail closed.
@@ -58,13 +58,13 @@ This document explains how the current system works, which pieces are live versu
 
 Required environment-variable **names** (never commit or paste values):
 - **Render (Org 1 backend):** `MONGODB_URI`, `JWT_SECRET_KEY`, `DEPIN_API_KEY`, `MANUFACTURER_PRIVATE_KEY`, `MAINTENANCE_PUBLIC_KEY`, `FABRIC_GATEWAY_URL`, `CORS_ALLOWED_ORIGINS` (clear any wildcard `CORS_ALLOWED_ORIGIN_REGEX`), `APP_ENV` (leave unset or `production`).
-- **Vercel (`depin-guard-org2`, Root Directory `deployment/org2-audit-peer`):** `ORG2_DATABASE_URL`, `MAINTENANCE_PRIVATE_KEY`, `MANUFACTURER_PUBLIC_KEY`, `DEPIN_API_KEY`, `APP_ENV` (leave unset or `production`).
+- **Vercel (`depin-guard-org2`, Root Directory `deployment/org2-audit-peer`):** `ORG2_DATABASE_URL` (`depin_org2_writer` role with `SELECT, INSERT` only in production), `ORG2_SKIP_DDL=true`, `ALLOW_PRODUCTION_RESET=false`, `MAINTENANCE_PRIVATE_KEY`, `MANUFACTURER_PUBLIC_KEY`, `DEPIN_API_KEY`, `APP_ENV` (leave unset or `production`).
 - **Vercel (Frontend):** `VITE_API_URL`, `VITE_AUTH_URL` (never put `DEPIN_API_KEY` in frontend env vars).
 
 Safe rollout order (do not treat free-tier deploys as zero-downtime):
 1. Record current deployment IDs, domains, Root Directories, and env-var names.
 2. Check MongoDB Atlas `blockchain_blocks` has no duplicate `index` values before unique index creation runs.
-3. Verify Neon PostgreSQL role privileges and trigger status (`trg_prevent_ledger_update`, `trg_prevent_ledger_delete`).
+3. Provision least-privilege runtime role (`depin_org2_writer` with `SELECT, INSERT` only), verify RLS disabled, triggers enabled (`trg_prevent_ledger_update`, `trg_prevent_ledger_delete`), and Genesis `#0` present (verified live on `2026-12-26`).
 4. Update `depin-guard-org2` Vercel Root Directory from `deployment/hf-fabric-space` to `deployment/org2-audit-peer` and preview-deploy.
 5. Deploy Org 2, verify `/health`, `/api/verify`, and invalid-signature rejection (`403`).
 6. Deploy Render backend, verify CORS, `/api/health`, `/api/blockchain/verify`, and env checks.
