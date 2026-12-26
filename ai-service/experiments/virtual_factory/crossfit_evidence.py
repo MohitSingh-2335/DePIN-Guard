@@ -39,6 +39,7 @@ from lstm_models import (
     OneStepLSTMForecaster,
     get_device,
     predict_batched_cpu,
+    set_all_seeds,
     train_pytorch_model,
 )
 from metrics import compute_event_metrics, compute_point_metrics, extract_events
@@ -545,6 +546,8 @@ def main() -> None:
                 X_ev_w, y_ev_w, ev_rel_idx = build_causal_windows(Xc[eval_runs_full], n_sens, tr_rids[eval_runs_full], tr_ts[eval_runs_full], seq_len=SEQ_LEN, task=task, min_score_ts=float(COMMON_WARMUP_STEPS))
                 assert len(ev_rel_idx) == len(eval_idx_global)
 
+                # Seed before constructing weights so future runs have full initialization reproducibility
+                set_all_seeds(SEED)
                 if task == "ae":
                     net = BottleneckLSTMAutoencoder(len(ctx_cols), n_sens, HIDDEN_DIM, LATENT_DIM)
                 else:
