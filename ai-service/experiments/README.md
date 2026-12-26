@@ -37,15 +37,15 @@ This folder isolates offline dataset preparation, split manifests, leakage-free 
 - **Pre-registered threshold-selection objective (fixed before viewing validation outcomes):**
   - For deterministic rule/reference baselines (`always_normal`, `minmax_oob`, `regime_minmax_oob`): evaluate their structural threshold directly (`0.0` margin for OOB); also report `train`-normal p95 where applicable (`constant_mean_mse`, `rolling_std`, `abs_diff`).
   - For continuous anomaly-score baselines (`random`, `constant_mean_mse`, `rolling_std`, `abs_diff_rate`, `isolation_forest_raw`, `isolation_forest_causal`, and supervised `mlp_classifier` probability): select the threshold on **`val` maximizing unadjusted point-wise F1** (ties broken by higher precision, then fewer false-alert episodes), evaluated strictly on `COMMON_WARMUP = 60` scoring timestamps. **Locked `SKAB` test runs and `sensor_data` `diagnostic_test` are untouched during Phase 2B.**
-- **Every attempted configuration and negative result is preserved** in `ai-service/experiments/results/phase2b_results.json`.
+- **Every attempted configuration and negative result is preserved** in `ai-service/experiments/results/baseline_results.json`.
 
 ## Commands
 
 ```bash
 python ai-service/experiments/download_skab.py
 python ai-service/experiments/build_manifests.py
-python ai-service/experiments/run_phase2b.py
-pytest tests/test_ml_phase2a.py -v
+python ai-service/experiments/run_baselines.py
+pytest tests/test_ml_data_pipeline.py tests/test_ml_baselines.py -v
 ```
 
 ## Phase 2B Baseline Plan (Not Implemented or Trained Yet)
