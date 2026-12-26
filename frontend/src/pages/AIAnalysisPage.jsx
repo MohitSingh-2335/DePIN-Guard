@@ -147,7 +147,7 @@ const AIAnalysisPage = () => {
             { bg: 'linear-gradient(135deg,#0ea5e9,#0284c7)', value: loading ? '...' : aiStats.totalAnalyses.toLocaleString(), label: 'Total Telemetry Scans (MongoDB)', icon: 'M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z' },
             { bg: 'linear-gradient(135deg,#ef4444,#dc2626)', value: loading ? '...' : aiStats.anomaliesDetected.toLocaleString(), label: 'Flagged Anomalies (MongoDB)', icon: 'M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z' },
             { bg: 'linear-gradient(135deg,#22c55e,#16a34a)', value: loading || aiStats.accuracy === null ? '...' : `${aiStats.accuracy}% / ${aiStats.recall ?? '—'}%`, label: 'LSTM Val. Acc / Recall (F1: ' + (aiStats.f1 ?? '—') + '%)', icon: 'M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z' },
-            { bg: 'linear-gradient(135deg,#8b5cf6,#7c3aed)', value: loading || aiStats.modelsActive === null ? '...' : aiStats.modelsActive, label: 'Configured PyTorch Models', icon: 'M19.428 15.428a2 2 0 00-1.022-.547l-2.387-.477a6 6 0 00-3.86.517l-.318.158a6 6 0 01-3.86.517L6.05 15.21a2 2 0 00-1.806.547M8 4h8l-1 1v5.172a2 2 0 00.586 1.414l5 5c1.26 1.26.367 3.414-1.415 3.414H4.828c-1.782 0-2.674-2.154-1.414-3.414l5-5A2 2 0 009 10.172V5L8 4z' },
+            { bg: 'linear-gradient(135deg,#8b5cf6,#7c3aed)', value: loading || aiStats.modelsActive === null ? '...' : aiStats.modelsActive, label: 'Live Runtime Models', icon: 'M19.428 15.428a2 2 0 00-1.022-.547l-2.387-.477a6 6 0 00-3.86.517l-.318.158a6 6 0 01-3.86.517L6.05 15.21a2 2 0 00-1.806.547M8 4h8l-1 1v5.172a2 2 0 00.586 1.414l5 5c1.26 1.26.367 3.414-1.415 3.414H4.828c-1.782 0-2.674-2.154-1.414-3.414l5-5A2 2 0 009 10.172V5L8 4z' },
           ].map((stat, i) => (
             <div key={i} className="ai-stat-card">
               <div className="ai-stat-icon" style={{ background: stat.bg }}>
@@ -278,6 +278,28 @@ const AIAnalysisPage = () => {
               />
             </>
           )}
+        </div>
+
+        {/* Offline Experimental Research Section (Preserved, Not Active in Runtime) */}
+        <div className="analysis-section" style={{ marginTop: '20px' }}>
+          <div className="section-header" style={{ flexWrap: 'wrap', gap: '8px' }}>
+            <h2 className="section-title">Offline Experimental Model: DeviceGCN (Not Active in Runtime)</h2>
+            <span style={{ fontSize: '0.72rem', fontWeight: 600, padding: '4px 10px', borderRadius: '999px', background: 'rgba(148,163,184,0.16)', color: '#cbd5e1', border: '1px solid rgba(148,163,184,0.3)' }}>
+              OFFLINE RESEARCH ONLY
+            </span>
+          </div>
+          <div className="analysis-card" style={{ borderColor: 'rgba(148,163,184,0.22)' }}>
+            <div className="analysis-description" style={{ marginTop: 0, lineHeight: 1.55 }}>
+              <strong>Implementation:</strong> Pure-PyTorch 2-layer Kipf &amp; Welling GCN (<code>DeviceGCN(6, 16, 2)</code>, 146 parameters) in <code>ai-service/gnn_model.py</code>. Does <strong>not</strong> use PyTorch Geometric. Retired from the live backend scheduler in PR #4 and preserved for offline research and demonstration.
+            </div>
+            <div style={{ marginTop: '10px', fontSize: '0.82rem', color: '#cbd5e1', lineHeight: 1.55 }}>
+              <strong>Historical Offline Metrics (3,465 consecutive row-joined timestamps, not live multi-machine detection):</strong>{' '}
+              <code>89.52%</code> acc / <code>71.35%</code> F1 (<code>train_gnn.py</code> / <code>metrics.json</code>) and <code>89.61%</code> acc / <code>71.56%</code> F1 (<code>evaluate_models.py</code> rounded inputs; 3 predictions differ). A zero-ML <code>pressure &lt; 19.47</code> check scores <code>85.11%</code> acc / <code>46.58%</code> F1 on the same rows, and the scaler fit overlaps 30 test rows.
+            </div>
+            <div style={{ marginTop: '10px', fontSize: '0.78rem', color: '#94a3b8' }}>
+              <strong>Reproduce offline:</strong> <code>python ai-service/evaluate_models.py</code> &middot; Details: <code>docs/reports/ai_evaluation.md</code>
+            </div>
+          </div>
         </div>
 
         {/* Modal Logic */}
