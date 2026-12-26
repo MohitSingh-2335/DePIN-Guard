@@ -31,9 +31,18 @@ class ConsortiumClient:
         return bool(self.gateway_url())
 
     def _cache_status(self, result: Dict[str, Any], now: float) -> Dict[str, Any]:
-        self._status_cache = result
+        self._status_cache = dict(result)
         self._status_cache_ts = now
-        return result
+        return {**self._status_cache, "cache_age_seconds": 0.0}
+
+    def get_cached_status(self) -> Dict[str, Any]:
+        """Return cached Org 2 status and its age without triggering any network or Neon query."""
+        if not self.is_configured():
+            return {**self._offline_status("FABRIC_GATEWAY_URL not configured"), "cache_age_seconds": None}
+        if self._status_cache is None:
+            return {"ready": False, "mode": "consortium_2org", "checks": {"gateway": False}, "reason": "not yet probed", "cache_age_seconds": None}
+        age = max(0.0, round(time.monotonic() - self._status_cache_ts, 1))
+        return {**self._status_cache, "cache_age_seconds": age}
 
     def _offline_status(self, reason: str, url: str = "") -> Dict[str, Any]:
         out = {"ready": False, "mode": "org1_local_chain", "checks": {"gateway": False}, "reason": reason}
@@ -44,10 +53,10 @@ class ConsortiumClient:
     def network_status(self, force_refresh: bool = False) -> Dict[str, Any]:
         url = self.gateway_url()
         if not url:
-            return self._offline_status("FABRIC_GATEWAY_URL not configured")
+            return {**self._offline_status("FABRIC_GATEWAY_URL not configured"), "cache_age_seconds": None}
         now = time.monotonic()
         if not force_refresh and self._status_cache is not None and (now - self._status_cache_ts) < self._status_ttl:
-            return self._status_cache
+            return {**self._status_cache, "cache_age_seconds": max(0.0, round(now - self._status_cache_ts, 1))}
         health_url = f"{url}/health?live=true" if force_refresh else f"{url}/health"
         try:
             res = requests.get(health_url, timeout=self.timeout_seconds)
