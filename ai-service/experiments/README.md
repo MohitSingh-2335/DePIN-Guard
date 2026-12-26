@@ -12,7 +12,8 @@ This folder isolates offline dataset preparation, split manifests, leakage-free 
    - Official source: `https://github.com/waico/SKAB` pinned to tag `v0.9.0` (`80bac4a00d9cd2a277a6fda8f6a6d5936b892bd2`).
    - Citation: Katser, I. D. & Kozitsin, V. O. (2020), *Skoltech Anomaly Benchmark (SKAB)*, Kaggle, `doi:10.34740/KAGGLE/DSV/1693952`.
    - License note: The upstream repo uses `GPL-3.0`; its README does not provide a separate data-only license statement. No GPL code is copied into DePIN-Guard, and raw CSV files stay outside Git under `data_external/`.
-   - Notice: Raw SKAB CSVs use `;` separators, column `"Volume Flow RateRMS"`, ~`5-7%` `2.0s` DB write jitter, and several multi-second gaps (`16-247s`). Manifests report both strict `1.0s` and jitter-tolerant `<= 2.0s` window counts transparently without imputing timestamps.
+   - Notice: Raw SKAB CSVs use `;` separators, column `"Volume Flow RateRMS"`, ~`5-7%` observed `2.0s` intervals (cause not confirmed by upstream documentation), and several larger gaps (`16-247s`). Manifests report both strict `1.0s` and `<= 2.0s` gap-tolerant window counts transparently without imputing timestamps.
+   - To reproduce the local download safely into `data_external/skab_v0.9/` with SHA-256 verification against the manifest, run `python ai-service/experiments/download_skab.py`.
    - Split by **entire experimental runs** (`14` train / `10` val / `11` locked_test; see `splits.py` and `manifests/skab_v0_9_manifest.json` for exact counts). Never concatenate runs together.
 
 ## Machine-State Representation Options (`sensor_data.csv`)
@@ -30,10 +31,20 @@ This folder isolates offline dataset preparation, split manifests, leakage-free 
 - **Resource reporting:** Record `count_torch_parameters()`, checkpoint size, CPU inference latency (ms/sample), training time, and peak RAM against the Render `512 MB` budget.
 - **Result schema:** `make_result_record()` in `metrics.py` (`schema_version = "1.0"`).
 
+## Branching & Pre-Registered Phase 2B Protocol
+
+- **Branch:** All related ML offline preparation and baseline evaluation runs on `ml-improvements` (simple lowercase branch name, renamed from `ml/phase2a-eval-infra`; no separate branch per subphase).
+- **Pre-registered threshold-selection objective (fixed before viewing validation outcomes):**
+  - For deterministic rule/reference baselines (`always_normal`, `minmax_oob`, `regime_minmax_oob`): evaluate their structural threshold directly (`0.0` margin for OOB); also report `train`-normal p95 where applicable (`constant_mean_mse`, `rolling_std`, `abs_diff`).
+  - For continuous anomaly-score baselines (`random`, `constant_mean_mse`, `rolling_std`, `abs_diff_rate`, `isolation_forest_raw`, `isolation_forest_causal`, and supervised `mlp_classifier` probability): select the threshold on **`val` maximizing unadjusted point-wise F1** (ties broken by higher precision, then fewer false-alert episodes), evaluated strictly on `COMMON_WARMUP = 60` scoring timestamps. **Locked `SKAB` test runs and `sensor_data` `diagnostic_test` are untouched during Phase 2B.**
+- **Every attempted configuration and negative result is preserved** in `ai-service/experiments/results/phase2b_results.json`.
+
 ## Commands
 
 ```bash
+python ai-service/experiments/download_skab.py
 python ai-service/experiments/build_manifests.py
+python ai-service/experiments/run_phase2b.py
 pytest tests/test_ml_phase2a.py -v
 ```
 
