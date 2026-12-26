@@ -1,8 +1,12 @@
 import os
 import sys
+import pytest
+
+pytest.importorskip("pandas")
+pytest.importorskip("sklearn")
+
 import numpy as np
 import pandas as pd
-import pytest
 
 ROOT_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 EXP_DIR = os.path.join(ROOT_DIR, "ai-service", "experiments")
@@ -231,6 +235,27 @@ def test_hand_calculated_point_event_and_slice_metrics():
     assert sm_min["by_fault_type"] == "unavailable"
     assert sm_min["by_sensor"] == "unavailable"
     assert sm_min["by_regime"] == "unavailable"
+
+    # Segment boundaries split events & alert episodes AND compute actual elapsed seconds
+    seg_ts = pd.to_datetime([
+        "2026-01-01 00:00:00",
+        "2026-01-01 00:00:02",  # 2s interval inside event 1
+        "2026-01-01 00:00:10",  # new segment
+        "2026-01-01 00:00:11",
+    ])
+    em_seg = compute_event_metrics(
+        y_true=[1, 1, 1, 0],
+        y_pred=[0, 1, 1, 0],
+        run_ids=["r1", "r1", "r1", "r1"],
+        segment_ids=[0, 0, 1, 1],
+        timestamps=seg_ts,
+        step_seconds=1.0,
+        unit_label="second",
+    )
+    assert em_seg["n_events"] == 2  # split across segment 0 and segment 1
+    assert em_seg["detected_events"] == 2
+    assert em_seg["detection_delay_steps"] == [1, 0]
+    assert em_seg["detection_delay_seconds"] == [2.0, 0.0]  # actual elapsed time!
 
 
 def test_skab_loader_synthetic_schema_and_real_optional(tmp_path):
