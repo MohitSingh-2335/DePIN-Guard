@@ -47,7 +47,8 @@ python ai-service/experiments/build_manifests.py
 python ai-service/experiments/run_baselines.py
 python ai-service/experiments/run_lstm_experiments.py
 python ai-service/experiments/run_skab_prefix_stability.py
-pytest tests/test_ml_data_pipeline.py tests/test_ml_baselines.py tests/test_ml_lstm.py tests/test_ml_prefix_stability.py -v
+python ai-service/experiments/virtual_factory/validate_simulator.py
+pytest tests/test_ml_data_pipeline.py tests/test_ml_baselines.py tests/test_ml_lstm.py tests/test_ml_prefix_stability.py tests/test_virtual_factory.py -v
 ```
 
 ## Offline LSTM & Revised Baseline Artifacts
@@ -58,6 +59,15 @@ pytest tests/test_ml_data_pipeline.py tests/test_ml_baselines.py tests/test_ml_l
 - `ai-service/experiments/results/skab_prefix_stability_results.json`: bounded `K=60`-observation causal prefix scale-floor follow-up (`alpha in {0.10, 0.25}` plus reloaded raw `alpha=0.0` checkpoints and equivalent prefix baselines, `19` records).
 - `ai-service/experiments/checkpoints_manifest.json`: SHA-256 checksums, configurations, and threshold summaries for all `28` gitignored local checkpoints plus the `8` preserved legacy artifacts.
 - `ai-service/experiments/checkpoints/*.pth`: gitignored PyTorch `state_dict` weights (excluded from Git by `*.pth` and from Docker by `.dockerignore`).
+
+## Virtual Factory Simulator (`virtual_factory/`)
+
+Isolated 6-component open once-through feed-and-cooling simulator (`C0: Power_Bus`, `C1: Supply_Tank`, `C2: Feed_Pump`, `C3: Control_Valve`, `C4: Process_Vessel`, `C5: Cooling_Unit`, `17` sensors, `7` directed edges) using plain Python + NumPy:
+
+- `ai-service/experiments/virtual_factory/DESIGN.md`: architecture, SI equations, sensors/units, regimes, fault classes, and simplifying assumptions.
+- `ai-service/experiments/virtual_factory/process_simulator.py`: stateful fixed-step simulator (`OpenFeedCoolingSimulator`), strict telemetry vs ground-truth separation, paired counterfactual timeline helper, and metadata leakage guard.
+- `ai-service/experiments/virtual_factory/validate_simulator.py`: runs `600s` dev validation scenarios, `dt` convergence and `900s` recovery probes, writes `results/virtual_factory_validation_summary.json`, and saves PNG plots to gitignored `Final_Report/virtual_factory_plots/`.
+- Future split seeds (`FIXED_FUTURE_SPLIT_PROTOCOL`) reserve `3000..3099` and `vessel_leak` as sealed `locked_test` (not yet generated). Explicitly synthetic educational physics, not a validated digital twin.
 
 ## Baseline Summary Table
 
