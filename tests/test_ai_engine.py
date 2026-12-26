@@ -42,13 +42,21 @@ def test_detector_normal_vs_anomaly_predictions():
 
 
 def test_device_gcn_forward_pass():
+    import os
+
     adj = build_factory_adjacency_matrix(33)
     model = DeviceGCN(in_features=6, hidden_dim=16, num_classes=2)
+    ckpt_path = os.path.abspath(
+        os.path.join(os.path.dirname(__file__), "..", "ai-service", "gnn_model.pth")
+    )
+    assert os.path.exists(ckpt_path)
+    model.load_state_dict(torch.load(ckpt_path, map_location="cpu", weights_only=True))
     model.eval()
     x = torch.randn(33, 6)
     with torch.inference_mode():
         out = model(x, adj)
     assert out.shape == (33, 2)
+    assert torch.isfinite(out).all()
     probs = torch.exp(out).sum(dim=1)
     assert torch.allclose(probs, torch.ones(33), atol=1e-4)
 
