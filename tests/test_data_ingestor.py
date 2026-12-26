@@ -1,5 +1,14 @@
 import main as backend_main
-from iot.data_ingestor import DEVICES, format_status, load_industrial_datasets, sign_payload
+import run as stack_runner
+from iot import data_ingestor
+from iot.data_ingestor import (
+    DEVICES,
+    build_ingest_url,
+    format_status,
+    load_industrial_datasets,
+    next_backoff_seconds,
+    sign_payload,
+)
 
 
 def test_dual_industrial_datasets_load_all_6_channels():
@@ -40,3 +49,39 @@ def test_fleet_devices_and_status_formatter():
 
     critical = format_status("Device-015", temp=35.0, vib=6.2, power=8.5, pressure=10.0, fault_type="emergency_stop")
     assert critical["alert_level"] == "CRITICAL"
+
+
+def test_ingestor_url_rounding_backoff_single_pass_and_run_py(monkeypatch):
+    assert build_ingest_url("http://backend:8000") == "http://backend:8000/api/process_data"
+    assert build_ingest_url("http://backend:8000/") == "http://backend:8000/api/process_data"
+    assert build_ingest_url("http://backend:8000/api/process_data") == "http://backend:8000/api/process_data"
+    assert build_ingest_url("http://backend:8000/api/process-data/") == "http://backend:8000/api/process-data"
+
+    assert next_backoff_seconds(1, 5.0) == 5.0
+    assert next_backoff_seconds(2, 5.0) == 10.0
+    assert next_backoff_seconds(10, 5.0) == 30.0
+
+    # current_avg uses 3-decimal rounding matching ai-service/train_lstm.py
+    rows = load_industrial_datasets(start_ts_offset=0, max_timestamps=5)
+    assert any(round(r["current_avg"], 2) != r["current_avg"] for r in rows)
+
+    sent_payloads = []
+    sample_records = rows[:2]
+    monkeypatch.setattr(data_ingestor, "load_industrial_datasets", lambda: sample_records)
+    monkeypatch.setattr(data_ingestor, "STREAM_DELAY", 0.0)
+
+    class _FakeResp:
+        status_code = 200
+        text = "ok"
+
+    def _fake_post(url, json=None, headers=None, timeout=10):
+        sent_payloads.append((url, json))
+        return _FakeResp()
+
+    monkeypatch.setattr(data_ingestor.requests, "post", _fake_post)
+    data_ingestor.stream_data(continuous_loop=False)
+    assert len(sent_payloads) == 2
+    assert all(url.endswith("/api/process_data") for url, _ in sent_payloads)
+
+    # run.py wait_for_service fails cleanly on unreachable endpoint
+    assert stack_runner.wait_for_service("http://127.0.0.1:29997/api/health", "TestSvc", timeout=1) is False
