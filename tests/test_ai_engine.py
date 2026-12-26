@@ -53,14 +53,37 @@ def test_device_gcn_forward_pass():
     assert torch.allclose(probs, torch.ones(33), atol=1e-4)
 
 
-def test_backend_gnn_scheduler_function_runs_cleanly():
+def test_runtime_gnn_retired_and_units_aligned():
+    import os
     import main as backend_main
 
-    backend_main.anomaly_detector.predict("Device-000", 22.5, 0.25, 2.5, 110.0, 0.12, 217.5)
-    backend_main.run_gnn_analysis()
-    if backend_main.GNN_ACTIVE:
-        assert backend_main.system_state["ai"]["gnn_last_run"] is not None
-        assert 0 <= backend_main.system_state["ai"]["gnn_flagged_nodes"] <= 33
+    assert not hasattr(backend_main, "run_gnn_analysis")
+    assert not hasattr(backend_main, "GNN_ACTIVE")
+    assert backend_main.system_state["ai"]["active_models_count"] == 1
+    assert backend_main.system_state["ai"]["available_models"] == [
+        "PyTorch 6-Channel Temporal LSTM Autoencoder"
+    ]
+
+    detector = AnomalyDetector()
+    res = detector.predict(
+        device_id="Unit-Check-Power",
+        temperature=22.5,
+        vibration=0.5,
+        power_usage=6.5,
+        pressure=110.0,
+        current_avg=1.0,
+        voltage_avg=217.5,
+    )
+    assert res["is_anomaly"] is True
+    assert "kWh" in res["description"]
+    assert " kW " not in res["description"]
+
+    ai_engine_path = os.path.abspath(
+        os.path.join(os.path.dirname(__file__), "..", "backend", "ai_engine.py")
+    )
+    with open(ai_engine_path, "r", encoding="utf-8") as f:
+        src = f.read()
+    assert "weights_only=True" in src
 
 
 def test_detector_fails_loudly_when_artifacts_missing(tmp_path):
