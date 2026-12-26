@@ -45,10 +45,18 @@ This folder isolates offline dataset preparation, split manifests, leakage-free 
 python ai-service/experiments/download_skab.py
 python ai-service/experiments/build_manifests.py
 python ai-service/experiments/run_baselines.py
-pytest tests/test_ml_data_pipeline.py tests/test_ml_baselines.py -v
+python ai-service/experiments/run_lstm_experiments.py
+pytest tests/test_ml_data_pipeline.py tests/test_ml_baselines.py tests/test_ml_lstm.py -v
 ```
 
-## Phase 2B Baseline Plan (Not Implemented or Trained Yet)
+## Offline LSTM & Revised Baseline Artifacts
+
+- `ai-service/experiments/results/baseline_results.json`: preserved original baseline results (`84` runs).
+- `ai-service/experiments/results/revised_baseline_results.json`: revised common-warm-up (`61`) baselines with controlled early stopping for MLP, FPR-budget thresholds (`1%`, `5%`, `10%`), and duration-aware event metrics (`21` records).
+- `ai-service/experiments/results/lstm_results.json`: bottleneck LSTM autoencoder and 1-step LSTM forecaster evaluation on `train`/`val` only, including seed sensitivity (`{42, 7, 123}`), SKAB shift ablations, and paired 95% block/run bootstrap CIs (`37` records).
+- `ai-service/experiments/checkpoints/*.pth`: gitignored PyTorch `state_dict` weights (excluded from Git by `*.pth` and from Docker by `.dockerignore`).
+
+## Baseline Summary Table
 
 Every candidate model will be evaluated on identical splits, targets, and common-warm-up timestamps. Deep models are **not** required to win:
 
