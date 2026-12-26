@@ -31,6 +31,7 @@ from lstm_models import (
     OneStepLSTMForecaster,
     get_device,
     predict_batched_cpu,
+    set_all_seeds,
     train_pytorch_model,
 )
 from metrics import (
@@ -607,6 +608,8 @@ def main() -> None:
             )
             assert np.array_equal(val_idx, np.flatnonzero(va_eval_mask)), f"Misaligned scoring timestamps for {cid} {task}"
 
+            # Seed before constructing weights so future runs have full initialization reproducibility
+            set_all_seeds(SEED)
             if task == "ae":
                 net = BottleneckLSTMAutoencoder(
                     input_dim=len(ctx_cols), output_dim=n_sens, hidden_dim=HIDDEN_DIM, latent_dim=LATENT_DIM
