@@ -2,7 +2,7 @@
   "schema_version": "1.0",
   "note": "Checksums and metadata for gitignored local experimental checkpoints (*.pth) plus preserved legacy artifacts. Raw weights and external SKAB CSVs are NOT committed to Git.",
   "experimental_checkpoints_dir": "ai-service/experiments/checkpoints",
-  "experimental_checkpoints_count": 28,
+  "experimental_checkpoints_count": 40,
   "experimental_checkpoints": [
     {
       "filename": "ae_sensor_global_L30_h32_z8.pth",
@@ -1641,6 +1641,482 @@
       },
       "bytes": 25430,
       "sha256": "77358582a36cf7a9f2ed79b4ca97d3856026210ecda412d1515aa449a553ac5b"
+    },
+    {
+      "filename": "vf_ae_C0_L30_h16_z4.pth",
+      "dataset": "virtual_factory_v1",
+      "component_id": "C0",
+      "task": "ae",
+      "window_length": 30,
+      "seed": 42,
+      "preprocessing": "fit25_standard_sensors_plus_context_targets_sensors_only",
+      "architecture": {
+        "input_dim": 7,
+        "hidden_dim": 16,
+        "latent_dim": 4,
+        "output_dim": 2,
+        "total_params": 3958,
+        "trainable_params": 3958
+      },
+      "features": [
+        "C0.bus_voltage_v",
+        "C0.total_current_a",
+        "regime_is_idle",
+        "regime_is_nominal",
+        "regime_is_high_load",
+        "demand_setpoint_lps",
+        "ambient_temp_c"
+      ],
+      "target_sensors": [
+        "C0.bus_voltage_v",
+        "C0.total_current_a"
+      ],
+      "best_epoch": 48,
+      "best_val_loss": 0.321779,
+      "cal_p95_thr": 1.0471184372901912,
+      "cal_p99_thr": 1.7845692420005796,
+      "reproduction_script": "ai-service/experiments/virtual_factory/local_lstm_eval.py",
+      "results_file": "ai-service/experiments/results/virtual_factory_lstm_results.json",
+      "bytes": 20676,
+      "sha256": "fe1ce0d00c895eadae9aadeb9ae0b0aff22f1235e72745dfacaeb1397f1fccf8"
+    },
+    {
+      "filename": "vf_fc_C0_L30_h16.pth",
+      "dataset": "virtual_factory_v1",
+      "component_id": "C0",
+      "task": "fc",
+      "window_length": 30,
+      "seed": 42,
+      "preprocessing": "fit25_standard_sensors_plus_context_targets_sensors_only",
+      "architecture": {
+        "input_dim": 7,
+        "hidden_dim": 16,
+        "latent_dim": null,
+        "output_dim": 2,
+        "total_params": 1634,
+        "trainable_params": 1634
+      },
+      "features": [
+        "C0.bus_voltage_v",
+        "C0.total_current_a",
+        "regime_is_idle",
+        "regime_is_nominal",
+        "regime_is_high_load",
+        "demand_setpoint_lps",
+        "ambient_temp_c"
+      ],
+      "target_sensors": [
+        "C0.bus_voltage_v",
+        "C0.total_current_a"
+      ],
+      "best_epoch": 14,
+      "best_val_loss": 0.334094,
+      "cal_p95_thr": 1.3444045007228846,
+      "cal_p99_thr": 2.332405800819392,
+      "reproduction_script": "ai-service/experiments/virtual_factory/local_lstm_eval.py",
+      "results_file": "ai-service/experiments/results/virtual_factory_lstm_results.json",
+      "bytes": 9122,
+      "sha256": "904cffe3ca767e8032e25901207fea7114989bc14aea261678f19c3c2c957e7e"
+    },
+    {
+      "filename": "vf_ae_C1_L30_h16_z4.pth",
+      "dataset": "virtual_factory_v1",
+      "component_id": "C1",
+      "task": "ae",
+      "window_length": 30,
+      "seed": 42,
+      "preprocessing": "fit25_standard_sensors_plus_context_targets_sensors_only",
+      "architecture": {
+        "input_dim": 7,
+        "hidden_dim": 16,
+        "latent_dim": 4,
+        "output_dim": 2,
+        "total_params": 3958,
+        "trainable_params": 3958
+      },
+      "features": [
+        "C1.level_m",
+        "C1.inflow_lps",
+        "regime_is_idle",
+        "regime_is_nominal",
+        "regime_is_high_load",
+        "demand_setpoint_lps",
+        "ambient_temp_c"
+      ],
+      "target_sensors": [
+        "C1.level_m",
+        "C1.inflow_lps"
+      ],
+      "best_epoch": 50,
+      "best_val_loss": 0.428772,
+      "cal_p95_thr": 1.4852619111537917,
+      "cal_p99_thr": 2.400188345909118,
+      "reproduction_script": "ai-service/experiments/virtual_factory/local_lstm_eval.py",
+      "results_file": "ai-service/experiments/results/virtual_factory_lstm_results.json",
+      "bytes": 20676,
+      "sha256": "2ce41ff2af9ef3b9fffa3afab1bdb7d6e0bc9ebd235c41e817d447e5676a5dd0"
+    },
+    {
+      "filename": "vf_fc_C1_L30_h16.pth",
+      "dataset": "virtual_factory_v1",
+      "component_id": "C1",
+      "task": "fc",
+      "window_length": 30,
+      "seed": 42,
+      "preprocessing": "fit25_standard_sensors_plus_context_targets_sensors_only",
+      "architecture": {
+        "input_dim": 7,
+        "hidden_dim": 16,
+        "latent_dim": null,
+        "output_dim": 2,
+        "total_params": 1634,
+        "trainable_params": 1634
+      },
+      "features": [
+        "C1.level_m",
+        "C1.inflow_lps",
+        "regime_is_idle",
+        "regime_is_nominal",
+        "regime_is_high_load",
+        "demand_setpoint_lps",
+        "ambient_temp_c"
+      ],
+      "target_sensors": [
+        "C1.level_m",
+        "C1.inflow_lps"
+      ],
+      "best_epoch": 13,
+      "best_val_loss": 0.471619,
+      "cal_p95_thr": 1.8579502522945401,
+      "cal_p99_thr": 3.049886009693134,
+      "reproduction_script": "ai-service/experiments/virtual_factory/local_lstm_eval.py",
+      "results_file": "ai-service/experiments/results/virtual_factory_lstm_results.json",
+      "bytes": 9122,
+      "sha256": "216b4add638e4bf12ff5c5659b294262535da4d2132f2b429fbd8b799d1ad21d"
+    },
+    {
+      "filename": "vf_ae_C2_L30_h16_z4.pth",
+      "dataset": "virtual_factory_v1",
+      "component_id": "C2",
+      "task": "ae",
+      "window_length": 30,
+      "seed": 42,
+      "preprocessing": "fit25_standard_sensors_plus_context_targets_sensors_only",
+      "architecture": {
+        "input_dim": 9,
+        "hidden_dim": 16,
+        "latent_dim": 4,
+        "output_dim": 4,
+        "total_params": 4120,
+        "trainable_params": 4120
+      },
+      "features": [
+        "C2.flow_lps",
+        "C2.discharge_bar",
+        "C2.current_a",
+        "C2.vibration_mms",
+        "regime_is_idle",
+        "regime_is_nominal",
+        "regime_is_high_load",
+        "demand_setpoint_lps",
+        "ambient_temp_c"
+      ],
+      "target_sensors": [
+        "C2.flow_lps",
+        "C2.discharge_bar",
+        "C2.current_a",
+        "C2.vibration_mms"
+      ],
+      "best_epoch": 47,
+      "best_val_loss": 0.014304,
+      "cal_p95_thr": 0.05377438776195043,
+      "cal_p99_thr": 0.09626032404601571,
+      "reproduction_script": "ai-service/experiments/virtual_factory/local_lstm_eval.py",
+      "results_file": "ai-service/experiments/results/virtual_factory_lstm_results.json",
+      "bytes": 21316,
+      "sha256": "ce8a9a1b275bdebc10168cd002857120419f83a35fcd5bbfc67046981e2ba21d"
+    },
+    {
+      "filename": "vf_fc_C2_L30_h16.pth",
+      "dataset": "virtual_factory_v1",
+      "component_id": "C2",
+      "task": "fc",
+      "window_length": 30,
+      "seed": 42,
+      "preprocessing": "fit25_standard_sensors_plus_context_targets_sensors_only",
+      "architecture": {
+        "input_dim": 9,
+        "hidden_dim": 16,
+        "latent_dim": null,
+        "output_dim": 4,
+        "total_params": 1796,
+        "trainable_params": 1796
+      },
+      "features": [
+        "C2.flow_lps",
+        "C2.discharge_bar",
+        "C2.current_a",
+        "C2.vibration_mms",
+        "regime_is_idle",
+        "regime_is_nominal",
+        "regime_is_high_load",
+        "demand_setpoint_lps",
+        "ambient_temp_c"
+      ],
+      "target_sensors": [
+        "C2.flow_lps",
+        "C2.discharge_bar",
+        "C2.current_a",
+        "C2.vibration_mms"
+      ],
+      "best_epoch": 34,
+      "best_val_loss": 0.013373,
+      "cal_p95_thr": 0.046525054611265604,
+      "cal_p99_thr": 0.08170646153390396,
+      "reproduction_script": "ai-service/experiments/virtual_factory/local_lstm_eval.py",
+      "results_file": "ai-service/experiments/results/virtual_factory_lstm_results.json",
+      "bytes": 9762,
+      "sha256": "bffe673f198d54009ee73d30465d64484ac82d1c1e8cf55742b11e01da499694"
+    },
+    {
+      "filename": "vf_ae_C3_L30_h16_z4.pth",
+      "dataset": "virtual_factory_v1",
+      "component_id": "C3",
+      "task": "ae",
+      "window_length": 30,
+      "seed": 42,
+      "preprocessing": "fit25_standard_sensors_plus_context_targets_sensors_only",
+      "architecture": {
+        "input_dim": 8,
+        "hidden_dim": 16,
+        "latent_dim": 4,
+        "output_dim": 3,
+        "total_params": 4039,
+        "trainable_params": 4039
+      },
+      "features": [
+        "C3.valve_pos_pct",
+        "C3.outlet_bar",
+        "C3.delta_p_bar",
+        "regime_is_idle",
+        "regime_is_nominal",
+        "regime_is_high_load",
+        "demand_setpoint_lps",
+        "ambient_temp_c"
+      ],
+      "target_sensors": [
+        "C3.valve_pos_pct",
+        "C3.outlet_bar",
+        "C3.delta_p_bar"
+      ],
+      "best_epoch": 28,
+      "best_val_loss": 0.022185,
+      "cal_p95_thr": 0.07479315847158428,
+      "cal_p99_thr": 0.29418457716703317,
+      "reproduction_script": "ai-service/experiments/virtual_factory/local_lstm_eval.py",
+      "results_file": "ai-service/experiments/results/virtual_factory_lstm_results.json",
+      "bytes": 20996,
+      "sha256": "4000e52ff074ed8b732e00d66cf6a8d1675ac65392b33e753d15930c5bf8f44f"
+    },
+    {
+      "filename": "vf_fc_C3_L30_h16.pth",
+      "dataset": "virtual_factory_v1",
+      "component_id": "C3",
+      "task": "fc",
+      "window_length": 30,
+      "seed": 42,
+      "preprocessing": "fit25_standard_sensors_plus_context_targets_sensors_only",
+      "architecture": {
+        "input_dim": 8,
+        "hidden_dim": 16,
+        "latent_dim": null,
+        "output_dim": 3,
+        "total_params": 1715,
+        "trainable_params": 1715
+      },
+      "features": [
+        "C3.valve_pos_pct",
+        "C3.outlet_bar",
+        "C3.delta_p_bar",
+        "regime_is_idle",
+        "regime_is_nominal",
+        "regime_is_high_load",
+        "demand_setpoint_lps",
+        "ambient_temp_c"
+      ],
+      "target_sensors": [
+        "C3.valve_pos_pct",
+        "C3.outlet_bar",
+        "C3.delta_p_bar"
+      ],
+      "best_epoch": 13,
+      "best_val_loss": 0.016575,
+      "cal_p95_thr": 0.05225866828113794,
+      "cal_p99_thr": 0.0946400202065706,
+      "reproduction_script": "ai-service/experiments/virtual_factory/local_lstm_eval.py",
+      "results_file": "ai-service/experiments/results/virtual_factory_lstm_results.json",
+      "bytes": 9442,
+      "sha256": "ad1322434f29a477e7c53a11565c81c957176b2cba8a751eb06b1591cf93e71e"
+    },
+    {
+      "filename": "vf_ae_C4_L30_h16_z4.pth",
+      "dataset": "virtual_factory_v1",
+      "component_id": "C4",
+      "task": "ae",
+      "window_length": 30,
+      "seed": 42,
+      "preprocessing": "fit25_standard_sensors_plus_context_targets_sensors_only",
+      "architecture": {
+        "input_dim": 8,
+        "hidden_dim": 16,
+        "latent_dim": 4,
+        "output_dim": 3,
+        "total_params": 4039,
+        "trainable_params": 4039
+      },
+      "features": [
+        "C4.level_m",
+        "C4.temp_c",
+        "C4.outflow_lps",
+        "regime_is_idle",
+        "regime_is_nominal",
+        "regime_is_high_load",
+        "demand_setpoint_lps",
+        "ambient_temp_c"
+      ],
+      "target_sensors": [
+        "C4.level_m",
+        "C4.temp_c",
+        "C4.outflow_lps"
+      ],
+      "best_epoch": 5,
+      "best_val_loss": 0.220094,
+      "cal_p95_thr": 0.6648728430271141,
+      "cal_p99_thr": 1.2223902022838564,
+      "reproduction_script": "ai-service/experiments/virtual_factory/local_lstm_eval.py",
+      "results_file": "ai-service/experiments/results/virtual_factory_lstm_results.json",
+      "bytes": 20996,
+      "sha256": "701c3086408f2f6a1e8ae5791c4d14f00b398acefea38c50489f10cb27ada294"
+    },
+    {
+      "filename": "vf_fc_C4_L30_h16.pth",
+      "dataset": "virtual_factory_v1",
+      "component_id": "C4",
+      "task": "fc",
+      "window_length": 30,
+      "seed": 42,
+      "preprocessing": "fit25_standard_sensors_plus_context_targets_sensors_only",
+      "architecture": {
+        "input_dim": 8,
+        "hidden_dim": 16,
+        "latent_dim": null,
+        "output_dim": 3,
+        "total_params": 1715,
+        "trainable_params": 1715
+      },
+      "features": [
+        "C4.level_m",
+        "C4.temp_c",
+        "C4.outflow_lps",
+        "regime_is_idle",
+        "regime_is_nominal",
+        "regime_is_high_load",
+        "demand_setpoint_lps",
+        "ambient_temp_c"
+      ],
+      "target_sensors": [
+        "C4.level_m",
+        "C4.temp_c",
+        "C4.outflow_lps"
+      ],
+      "best_epoch": 27,
+      "best_val_loss": 0.204949,
+      "cal_p95_thr": 0.7299184828996653,
+      "cal_p99_thr": 1.2330775403976393,
+      "reproduction_script": "ai-service/experiments/virtual_factory/local_lstm_eval.py",
+      "results_file": "ai-service/experiments/results/virtual_factory_lstm_results.json",
+      "bytes": 9442,
+      "sha256": "25eec44e909eb57ee1d838e1d577f3f9ee88b98f758e35d4c569148f41c229dc"
+    },
+    {
+      "filename": "vf_ae_C5_L30_h16_z4.pth",
+      "dataset": "virtual_factory_v1",
+      "component_id": "C5",
+      "task": "ae",
+      "window_length": 30,
+      "seed": 42,
+      "preprocessing": "fit25_standard_sensors_plus_context_targets_sensors_only",
+      "architecture": {
+        "input_dim": 8,
+        "hidden_dim": 16,
+        "latent_dim": 4,
+        "output_dim": 3,
+        "total_params": 4039,
+        "trainable_params": 4039
+      },
+      "features": [
+        "C5.outlet_temp_c",
+        "C5.coolant_flow_lps",
+        "C5.current_a",
+        "regime_is_idle",
+        "regime_is_nominal",
+        "regime_is_high_load",
+        "demand_setpoint_lps",
+        "ambient_temp_c"
+      ],
+      "target_sensors": [
+        "C5.outlet_temp_c",
+        "C5.coolant_flow_lps",
+        "C5.current_a"
+      ],
+      "best_epoch": 48,
+      "best_val_loss": 0.004146,
+      "cal_p95_thr": 0.00811761226505041,
+      "cal_p99_thr": 1.2226170229911797,
+      "reproduction_script": "ai-service/experiments/virtual_factory/local_lstm_eval.py",
+      "results_file": "ai-service/experiments/results/virtual_factory_lstm_results.json",
+      "bytes": 20996,
+      "sha256": "4097e9fb7f7d0bb3935b1bc7b95c33ed0999510e4fc2ac618238f1d5c7815c2c"
+    },
+    {
+      "filename": "vf_fc_C5_L30_h16.pth",
+      "dataset": "virtual_factory_v1",
+      "component_id": "C5",
+      "task": "fc",
+      "window_length": 30,
+      "seed": 42,
+      "preprocessing": "fit25_standard_sensors_plus_context_targets_sensors_only",
+      "architecture": {
+        "input_dim": 8,
+        "hidden_dim": 16,
+        "latent_dim": null,
+        "output_dim": 3,
+        "total_params": 1715,
+        "trainable_params": 1715
+      },
+      "features": [
+        "C5.outlet_temp_c",
+        "C5.coolant_flow_lps",
+        "C5.current_a",
+        "regime_is_idle",
+        "regime_is_nominal",
+        "regime_is_high_load",
+        "demand_setpoint_lps",
+        "ambient_temp_c"
+      ],
+      "target_sensors": [
+        "C5.outlet_temp_c",
+        "C5.coolant_flow_lps",
+        "C5.current_a"
+      ],
+      "best_epoch": 34,
+      "best_val_loss": 0.002032,
+      "cal_p95_thr": 0.006436716718599191,
+      "cal_p99_thr": 0.0319827719032761,
+      "reproduction_script": "ai-service/experiments/virtual_factory/local_lstm_eval.py",
+      "results_file": "ai-service/experiments/results/virtual_factory_lstm_results.json",
+      "bytes": 9442,
+      "sha256": "eb8aef06aec7154d31bc7f281a5977ad7660fe653ef1b4a60f27bd645a13bec2"
     }
   ],
   "preserved_original_artifacts": {
