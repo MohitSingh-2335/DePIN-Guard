@@ -126,20 +126,29 @@ def compute_event_metrics(
     step_seconds: Optional[float] = None,
     unit_label: str = "day",
     run_ids: Optional[Sequence[str]] = None,
+    segment_ids: Optional[Sequence] = None,
+    timestamps: Optional[Sequence] = None,
 ) -> dict:
     """Compute event-level detection rate, delay, and false-alert episodes.
 
     Event definition:
-      - Ground-truth event: maximal contiguous run of ``y_true == 1`` within a single run.
-      - Alert episode: maximal contiguous run of ``y_pred == 1`` within a single run.
+      - Ground-truth event: maximal contiguous run of ``y_true == 1`` within a single
+        ``(run_id, segment_id)`` temporal segment (never crossing run or gap breaks).
+      - Alert episode: maximal contiguous run of ``y_pred == 1`` within a single
+        ``(run_id, segment_id)`` temporal segment.
       - A ground-truth event is *detected* if at least one ``y_pred == 1`` falls inside it;
-        its detection delay is ``first_pred_idx - event_start_idx`` (in steps; ``0`` = onset).
-      - A *false alert episode* is an alert episode that overlaps zero ground-truth events.
+        delay is reported in both observation steps and actual elapsed seconds when
+        ``timestamps`` are supplied (falling back to ``step_seconds`` otherwise).
+      - A *false alert episode* is an alert episode overlapping zero ground-truth events.
     """
+    import pandas as pd
+
     yt = np.asarray(y_true, dtype=np.int64)
     yp = np.asarray(y_pred, dtype=np.int64)
     if yt.ndim != 1 or yp.ndim != 1 or yt.shape != yp.shape:
         raise ValueError("y_true and y_pred must be 1D arrays of equal length")
+
+    n = len(yt)
     if run_ids is not None:
         r_arr = np.asarray(run_ids, dtype=object)
         if r_arr.shape != yt.shape:
@@ -147,27 +156,62 @@ def compute_event_metrics(
     else:
         r_arr = np.full(yt.shape, "__single__", dtype=object)
 
+    if segment_ids is not None:
+        s_arr = np.asarray(segment_ids, dtype=object)
+        if s_arr.shape != yt.shape:
+            raise ValueError("segment_ids length must match y_true")
+    else:
+        s_arr = np.full(yt.shape, 0, dtype=object)
+
+    ts_arr = None
+    if timestamps is not None:
+        ts_arr = pd.Series(pd.to_datetime(timestamps)).reset_index(drop=True)
+        if len(ts_arr) != n:
+            raise ValueError("timestamps length must match y_true")
+
     if yt.size == 0:
         return {"n_events": 0, "notes": ["empty input"]}
 
     n_events = 0
     detected = 0
     delays_steps: List[int] = []
+    delays_seconds: List[float] = []
     n_false_episodes = 0
+    total_elapsed_seconds = 0.0
 
-    for rid in dict.fromkeys(r_arr.tolist()):
-        idx = np.flatnonzero(r_arr == rid)
+    keys = [(str(r_arr[i]), str(s_arr[i])) for i in range(n)]
+    grouped: Dict[Tuple[str, str], List[int]] = {}
+    for i, k in enumerate(keys):
+        grouped.setdefault(k, []).append(i)
+
+    for idxs in grouped.values():
+        idx = np.asarray(idxs, dtype=np.int64)
         rt = yt[idx]
         rp = yp[idx]
         true_events = extract_events(rt)
         pred_episodes = extract_events(rp)
+
+        if ts_arr is not None and len(idx) >= 2:
+            seg_ts = ts_arr.iloc[idx]
+            total_elapsed_seconds += float((seg_ts.iloc[-1] - seg_ts.iloc[0]).total_seconds())
+            if step_seconds is not None:
+                total_elapsed_seconds += float(step_seconds)
+        elif step_seconds is not None:
+            total_elapsed_seconds += float(len(idx) * step_seconds)
 
         n_events += len(true_events)
         for es, ee in true_events:
             hits = np.flatnonzero(rp[es:ee] == 1)
             if hits.size > 0:
                 detected += 1
-                delays_steps.append(int(hits[0]))
+                d_step = int(hits[0])
+                delays_steps.append(d_step)
+                if ts_arr is not None:
+                    t_start = ts_arr.iloc[int(idx[es])]
+                    t_hit = ts_arr.iloc[int(idx[es + d_step])]
+                    delays_seconds.append(float((t_hit - t_start).total_seconds()))
+                elif step_seconds is not None:
+                    delays_seconds.append(float(d_step * step_seconds))
 
         for ps, pe in pred_episodes:
             if not np.any(rt[ps:pe] == 1):
@@ -176,15 +220,11 @@ def compute_event_metrics(
     missed = n_events - detected
     det_rate = _safe_div(detected, n_events)
 
-    delays_seconds = None
-    if step_seconds is not None and delays_steps:
-        delays_seconds = [float(d * step_seconds) for d in delays_steps]
-
     unit_seconds = {"second": 1.0, "minute": 60.0, "hour": 3600.0, "day": 86400.0}.get(unit_label)
     false_per_unit = None
     duration_units = None
-    if step_seconds is not None and unit_seconds is not None:
-        duration_units = (len(yt) * float(step_seconds)) / unit_seconds
+    if unit_seconds is not None and total_elapsed_seconds > 0:
+        duration_units = total_elapsed_seconds / unit_seconds
         false_per_unit = _safe_div(n_false_episodes, duration_units)
 
     return {
@@ -193,10 +233,13 @@ def compute_event_metrics(
         "missed_events": int(missed),
         "event_detection_rate": det_rate,
         "detection_delay_steps": delays_steps,
+        "detection_delay_seconds": delays_seconds if delays_seconds else None,
         "median_delay_steps": float(np.median(delays_steps)) if delays_steps else None,
         "mean_delay_steps": float(np.mean(delays_steps)) if delays_steps else None,
         "max_delay_steps": int(max(delays_steps)) if delays_steps else None,
         "median_delay_seconds": float(np.median(delays_seconds)) if delays_seconds else None,
+        "mean_delay_seconds": float(np.mean(delays_seconds)) if delays_seconds else None,
+        "max_delay_seconds": float(max(delays_seconds)) if delays_seconds else None,
         "n_false_alert_episodes": int(n_false_episodes),
         "duration_units": duration_units,
         "unit_label": unit_label,
