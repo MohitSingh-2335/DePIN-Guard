@@ -4,7 +4,7 @@
 How well do the 6-channel PyTorch LSTM Autoencoder and 2-layer DeviceGCN classify anomalies on held-out industrial sensor data, how do they compare against a majority-class baseline, and what are the dataset limitations?
 
 ## Setup
-- **Datasets:** `data/sensor_data.csv` (`172,800` rows / `17,280` timestamps) positionally joined with the first `17,280` rows of `data/plc_industrial_control_dataset.csv` (un-timestamped PLC data), yielding `4,021 / 17,280` (`23.27%`) combined anomaly labels. See [`docs/data-card.md`](../data-card.md).
+- **Datasets:** `data/sensor_data.csv` (`172,800` rows / `17,280` timestamps, naive `Sep 2026`, `30s`) positionally joined with the first `17,280` rows of `data/plc_industrial_control_dataset.csv` (`process_time` in `UTC+07:00`, `Jan 2026`, `12s` — 8 months earlier and `2.5x` faster), yielding `4,021 / 17,280` (`23.27%`) combined anomaly labels. Both are synthetic/simulated Kaggle CSVs; see [`docs/data-card.md`](../data-card.md). *(Historical note, `2026-12-26`: earlier wording calling the PLC file "un-timestamped" was incorrect.)*
 - **Models (exact parameter counts verified directly from PyTorch modules):**
   - `ai-service/lstm_autoencoder.pth`: **`20,160` parameters** (`input_dim=6`, `hidden_dim=64`, 30-step sliding window, `MinMaxScaler` exported to `ai-service/scaler_params.json`, threshold `0.163046` from 95th percentile training loss).
   - `ai-service/gnn_model.pth`: **`146` parameters** (`DeviceGCN(6, 16, 2)`, 33-node adjacency graph built over consecutive 33-row snapshots).
@@ -25,7 +25,7 @@ How well do the 6-channel PyTorch LSTM Autoencoder and 2-layer DeviceGCN classif
 
 ## Verification & Known Limitations
 - Verified by running `python ai-service/evaluate_models.py` and `pytest tests/test_ai_engine.py` on `2026-12-22`.
-- **Known Limitations:** Synthetic spike checks must not be cited as field failure accuracy; `sensor_data.csv` and `plc_industrial_control_dataset.csv` are joined by row index without shared timestamps; `DeviceGCN` treats 33 consecutive rows as 33 simultaneous machines and does not use `torch-geometric`.
+- **Known Limitations:** Synthetic spike checks must not be cited as field failure accuracy; `sensor_data.csv` (`Sep 2026`, naive `30s`) and `plc_industrial_control_dataset.csv` (`Jan 2026`, `UTC+07:00`, `12s`) are unrelated synthetic datasets joined by row position for the legacy demo only; `DeviceGCN` treats 33 consecutive rows as 33 simultaneous machines and does not use `torch-geometric`.
 
 ## Preserved Offline DeviceGCN Reference & Discrepancy Analysis
 - **Actual Architecture (`ai-service/gnn_model.py`):** Custom pure-PyTorch 2-layer Kipf & Welling `GraphConvolution` (`nn.Linear` + `torch.matmul(adj_norm, support)`), `DeviceGCN(6, 16, 2)` (`146` parameters), with dense symmetric normalized adjacency ($D^{-1/2} A D^{-1/2}$). **Does not use PyTorch Geometric (`torch_geometric`).**
