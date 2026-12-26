@@ -73,7 +73,7 @@ For optional model evaluation, install `ai-service/requirements.txt` and run `py
 
 ## Limitations
 
-- **Data Alignment:** Sensor telemetry and PLC data come from separate CSVs joined by row position because the PLC dataset has no timestamp column.
+- **Data Alignment:** The legacy 6-channel demo joins two separate synthetic CSVs by row position across different dates and sampling rates (`sensor_data.csv`: naive `Sep 2026`, `30s`; `plc_industrial_control_dataset.csv`: `process_time` `Jan 2026` `UTC+07:00`, `12s`). New offline ML research under `ai-service/experiments/` evaluates datasets independently.
 - **Model Recall:** With a single shared threshold (`0.163046`) across 33 simulated nodes, held-out accuracy (`78.72%`) is only slightly above the always-normal baseline (`78.55%`) and drift recall is `17.96%`.
 - **Audit Log Design:** Uses two-service Ed25519 signatures and SHA-256 hash chaining rather than a deployed Hyperledger Fabric network; Org 2 runs under least-privilege Neon role `depin_org2_writer` (`SELECT, INSERT` only, `ORG2_SKIP_DDL=true`, `ALLOW_PRODUCTION_RESET=false`) alongside append-only row triggers, and reference Go chaincode remains in `blockchain/` for documentation.
 
