@@ -50,7 +50,8 @@ python ai-service/experiments/run_skab_prefix_stability.py
 python ai-service/experiments/virtual_factory/validate_simulator.py
 python ai-service/experiments/virtual_factory/dataset_builder.py
 python ai-service/experiments/virtual_factory/run_local_baselines.py
-pytest tests/test_ml_data_pipeline.py tests/test_ml_baselines.py tests/test_ml_lstm.py tests/test_ml_prefix_stability.py tests/test_virtual_factory.py tests/test_virtual_factory_dataset_and_baselines.py -v
+python ai-service/experiments/virtual_factory/local_lstm_eval.py
+pytest tests/test_ml_data_pipeline.py tests/test_ml_baselines.py tests/test_ml_lstm.py tests/test_ml_prefix_stability.py tests/test_virtual_factory.py tests/test_virtual_factory_dataset_and_baselines.py tests/test_virtual_factory_local_lstm.py -v
 ```
 
 ## Offline LSTM & Revised Baseline Artifacts
@@ -73,6 +74,7 @@ Isolated 6-component open once-through feed-and-cooling simulator (`C0: Power_Bu
 - `ai-service/experiments/virtual_factory/GRAPH_TOPOLOGY_SPEC.md`: physical influence edges vs reverse information-aggregation edges and fixed-width node feature plan (no GNN code yet).
 - `ai-service/experiments/virtual_factory/dataset_builder.py`: generates `data_external/virtual_factory_v1/` (`train` `1000..1099`, `val` `2000..2099`, sealed `locked_test` `3000..3099` with held-out `vessel_leak`), writes `results/virtual_factory_dataset_manifest.json`, and enforces `PermissionError` against `locked_test` in `load_development_split()`.
 - `ai-service/experiments/virtual_factory/run_local_baselines.py`: evaluates `7` simple per-component detectors (`always_normal`, `minmax_oob`, `regime_minmax_oob`, `constant_mean_mse`, `causal_persistence`, `causal_rolling_mean`, `isolation_forest`) on `train`/`val` only and saves `results/virtual_factory_baseline_results.json`.
+- `ai-service/experiments/virtual_factory/local_lstm_eval.py`: trains `12` small local PyTorch models (`6` components x `{BottleneckLSTMAutoencoder, OneStepLSTMForecaster}`, `L=30, h=16, z=4`) on the deterministic `25 fit / 5 es / 5 cal` clean-train run split, adds the causal sensor-stagnation check, reports component-hour / factory-hour / macro metrics, exports synchronized `data_external/virtual_factory_v1/local_evidence_val.csv.gz` (gitignored, no ground truth), updates `checkpoints_manifest.json` (`40` checkpoints total), and saves `results/virtual_factory_lstm_results.json`.
 - Future split seeds (`FIXED_FUTURE_SPLIT_PROTOCOL`) reserve `3000..3099` and `vessel_leak` as sealed `locked_test` (generated and sealed outside Git; untouched by development loaders). Explicitly synthetic educational physics, not a validated digital twin.
 
 ## Baseline Summary Table
