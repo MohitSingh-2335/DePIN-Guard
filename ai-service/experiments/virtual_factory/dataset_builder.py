@@ -689,12 +689,63 @@ def _save_split(split_name: str, data_root: Path, allow_overwrite: bool = False)
     return info
 
 
+def preflight_output_destinations(
+    data_root: Path = DATA_ROOT,
+    manifest_path: Path = MANIFEST_OUT_PATH,
+    allow_overwrite: bool = False,
+) -> None:
+    """Check EVERY split directory before writing any file so train/val are never clobbered."""
+    if allow_overwrite:
+        return
+    if manifest_path.exists():
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        for sn in ("train", "val", "locked_test"):
+            sdir = data_root / sn
+            if sdir.exists() and sn in manifest.get("splits", {}):
+                if (sdir / "CHECKSUMS.json").exists():
+                    raise FileExistsError(
+                        f"Refusing to overwrite frozen dataset split {sn!r} at {sdir} (manifest exists)"
+                    )
+    for sn in ("train", "val", "locked_test"):
+        sdir = data_root / sn
+        policy_path = sdir / "ACCESS_POLICY.json"
+        if policy_path.exists():
+            existing_policy = json.loads(policy_path.read_text(encoding="utf-8"))
+            if existing_policy.get("sealed") is True:
+                raise FileExistsError(f"Refusing to overwrite existing sealed split: {sn!r} at {sdir}")
+        if sn == "locked_test" and (sdir / "CHECKSUMS.json").exists():
+            raise FileExistsError(f"Refusing to overwrite existing locked_test checksums at {sdir}")
+
+
+def verify_manifest_checksums(
+    data_root: Path = DATA_ROOT,
+    manifest_path: Path = MANIFEST_OUT_PATH,
+    splits: Sequence[str] = ("train", "val", "locked_test"),
+) -> Dict[str, bool]:
+    """Verify disk files against the authoritative tracked manifest SHA-256 hashes."""
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    out: Dict[str, bool] = {}
+    for sn in splits:
+        expected_files = manifest["splits"][sn]["files"]
+        ok = True
+        for fname, fmeta in expected_files.items():
+            fpath = data_root / sn / fname
+            if not fpath.exists() or _sha256_file(fpath) != fmeta["sha256"]:
+                ok = False
+                break
+        out[sn] = ok
+    if not all(out.values()):
+        raise RuntimeError(f"Manifest checksum verification failed: {out}")
+    return out
+
+
 def generate_and_seal_all(
     data_root: Path = DATA_ROOT,
     manifest_path: Path = MANIFEST_OUT_PATH,
     allow_overwrite: bool = False,
 ) -> dict:
     """Generate train, val, and sealed locked_test partitions outside Git."""
+    preflight_output_destinations(data_root=data_root, manifest_path=manifest_path, allow_overwrite=allow_overwrite)
     data_root.mkdir(parents=True, exist_ok=True)
     splits_meta = {}
     for split_name in ("train", "val", "locked_test"):
