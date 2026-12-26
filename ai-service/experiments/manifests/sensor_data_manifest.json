@@ -1,0 +1,285 @@
+{
+  "schema_version": "1.0",
+  "dataset_id": "sensor_data_10ch",
+  "provenance": {
+    "source_name": "IoT Sensor Data for Anomaly Detection (Munawar Abbas, Kaggle)",
+    "source_url": "https://www.kaggle.com/datasets/munawarabbas/iot-sensor-data-for-anomaly-detection",
+    "license_per_kaggle_listing": "Apache 2.0 (verify directly on Kaggle page before formal redistribution)",
+    "data_origin": "synthetic_simulated",
+    "generator_script_in_repo": false
+  },
+  "seeds": {
+    "random_seed": 42,
+    "split_seed": 42
+  },
+  "features": [
+    "Current_1",
+    "Current_2",
+    "Current_3",
+    "Energy_Consumption",
+    "Humidity",
+    "Phase_1_Voltage",
+    "Phase_2_Voltage",
+    "Phase_3_Voltage",
+    "Temperature",
+    "Vibration"
+  ],
+  "units": {
+    "Current_1": "A",
+    "Current_2": "A",
+    "Current_3": "A",
+    "Energy_Consumption": "kWh",
+    "Humidity": "%",
+    "Phase_1_Voltage": "V",
+    "Phase_2_Voltage": "V",
+    "Phase_3_Voltage": "V",
+    "Temperature": "C",
+    "Vibration": "mm/s"
+  },
+  "context_columns": [
+    "machine_state",
+    "shift"
+  ],
+  "label_and_metadata_columns_excluded_from_features": [
+    "is_anomaly",
+    "fault_type",
+    "safe_min",
+    "safe_max"
+  ],
+  "validation": {
+    "file_path": "data/sensor_data.csv",
+    "file_bytes": 10419048,
+    "sha256": "f3069fdb2192c93abd3e0f754ed87fa9c33662ebf04672ee51b782c3648e96ff",
+    "raw_rows": 172800,
+    "unique_timestamps": 17280,
+    "n_sensors": 10,
+    "exact_duplicate_rows": 0,
+    "duplicate_timestamp_sensor_keys": 0,
+    "missing_values_in_required_numeric": 0,
+    "fault_type_null_rows": 166069,
+    "start_timestamp": "2026-09-01 00:00:00",
+    "end_timestamp": "2026-09-06 23:59:30",
+    "expected_interval_seconds": 30.0,
+    "interval_counts_seconds": {
+      "30.0": 17279
+    },
+    "unexpected_interval_count": 0,
+    "timestamp_anomalies": 2989,
+    "sensor_row_anomalies": 6731,
+    "machine_state_counts": {
+      "0": 6702,
+      "1": 10578
+    },
+    "shift_counts": {
+      "1": 5760,
+      "2": 5760,
+      "3": 5760
+    },
+    "units": {
+      "Current_1": "A",
+      "Current_2": "A",
+      "Current_3": "A",
+      "Energy_Consumption": "kWh",
+      "Humidity": "%",
+      "Phase_1_Voltage": "V",
+      "Phase_2_Voltage": "V",
+      "Phase_3_Voltage": "V",
+      "Temperature": "C",
+      "Vibration": "mm/s"
+    }
+  },
+  "split_protocol": {
+    "type": "chronological_60_20_20",
+    "ratios": [
+      0.6,
+      0.2,
+      0.2
+    ],
+    "diagnostic_holdout_note": "Final 20% (rows 13824..17279) was previously inspected during evaluation and Phase 1 EDA; treat as diagnostic_test, not an untouched external test set."
+  },
+  "splits": {
+    "train": {
+      "start_idx": 0,
+      "end_idx_exclusive": 10368,
+      "rows": 10368,
+      "normal_rows": 8550,
+      "anomaly_rows": 1818,
+      "anomaly_events": 86,
+      "start_timestamp": "2026-09-01 00:00:00",
+      "end_timestamp": "2026-09-04 14:23:30",
+      "is_untouched_external_test": false,
+      "windows_by_length": {
+        "10": {
+          "window_length": 10,
+          "common_warmup": 60,
+          "contiguous_segments": 1,
+          "eval_windows": 10359,
+          "eval_positive_final": 1818,
+          "common_warmup_eval_windows": 10309,
+          "common_warmup_positive_final": 1818,
+          "normal_only_runs_ge_L": 43,
+          "normal_only_overlap_windows": 8025,
+          "normal_only_non_overlap_windows": 820
+        },
+        "20": {
+          "window_length": 20,
+          "common_warmup": 60,
+          "contiguous_segments": 1,
+          "eval_windows": 10349,
+          "eval_positive_final": 1818,
+          "common_warmup_eval_windows": 10309,
+          "common_warmup_positive_final": 1818,
+          "normal_only_runs_ge_L": 42,
+          "normal_only_overlap_windows": 7602,
+          "normal_only_non_overlap_windows": 398
+        },
+        "30": {
+          "window_length": 30,
+          "common_warmup": 60,
+          "contiguous_segments": 1,
+          "eval_windows": 10339,
+          "eval_positive_final": 1818,
+          "common_warmup_eval_windows": 10309,
+          "common_warmup_positive_final": 1818,
+          "normal_only_runs_ge_L": 42,
+          "normal_only_overlap_windows": 7182,
+          "normal_only_non_overlap_windows": 254
+        },
+        "60": {
+          "window_length": 60,
+          "common_warmup": 60,
+          "contiguous_segments": 1,
+          "eval_windows": 10309,
+          "eval_positive_final": 1818,
+          "common_warmup_eval_windows": 10309,
+          "common_warmup_positive_final": 1818,
+          "normal_only_runs_ge_L": 42,
+          "normal_only_overlap_windows": 5922,
+          "normal_only_non_overlap_windows": 126
+        }
+      }
+    },
+    "val": {
+      "start_idx": 10368,
+      "end_idx_exclusive": 13824,
+      "rows": 3456,
+      "normal_rows": 2843,
+      "anomaly_rows": 613,
+      "anomaly_events": 25,
+      "start_timestamp": "2026-09-04 14:24:00",
+      "end_timestamp": "2026-09-05 19:11:30",
+      "is_untouched_external_test": false,
+      "windows_by_length": {
+        "10": {
+          "window_length": 10,
+          "common_warmup": 60,
+          "contiguous_segments": 1,
+          "eval_windows": 3447,
+          "eval_positive_final": 613,
+          "common_warmup_eval_windows": 3397,
+          "common_warmup_positive_final": 613,
+          "normal_only_runs_ge_L": 16,
+          "normal_only_overlap_windows": 2665,
+          "normal_only_non_overlap_windows": 276
+        },
+        "20": {
+          "window_length": 20,
+          "common_warmup": 60,
+          "contiguous_segments": 1,
+          "eval_windows": 3437,
+          "eval_positive_final": 613,
+          "common_warmup_eval_windows": 3397,
+          "common_warmup_positive_final": 613,
+          "normal_only_runs_ge_L": 15,
+          "normal_only_overlap_windows": 2514,
+          "normal_only_non_overlap_windows": 134
+        },
+        "30": {
+          "window_length": 30,
+          "common_warmup": 60,
+          "contiguous_segments": 1,
+          "eval_windows": 3427,
+          "eval_positive_final": 613,
+          "common_warmup_eval_windows": 3397,
+          "common_warmup_positive_final": 613,
+          "normal_only_runs_ge_L": 15,
+          "normal_only_overlap_windows": 2364,
+          "normal_only_non_overlap_windows": 87
+        },
+        "60": {
+          "window_length": 60,
+          "common_warmup": 60,
+          "contiguous_segments": 1,
+          "eval_windows": 3397,
+          "eval_positive_final": 613,
+          "common_warmup_eval_windows": 3397,
+          "common_warmup_positive_final": 613,
+          "normal_only_runs_ge_L": 15,
+          "normal_only_overlap_windows": 1914,
+          "normal_only_non_overlap_windows": 42
+        }
+      }
+    },
+    "diagnostic_test": {
+      "start_idx": 13824,
+      "end_idx_exclusive": 17280,
+      "rows": 3456,
+      "normal_rows": 2898,
+      "anomaly_rows": 558,
+      "anomaly_events": 20,
+      "start_timestamp": "2026-09-05 19:12:00",
+      "end_timestamp": "2026-09-06 23:59:30",
+      "is_untouched_external_test": false,
+      "windows_by_length": {
+        "10": {
+          "window_length": 10,
+          "common_warmup": 60,
+          "contiguous_segments": 1,
+          "eval_windows": 3447,
+          "eval_positive_final": 558,
+          "common_warmup_eval_windows": 3397,
+          "common_warmup_positive_final": 558,
+          "normal_only_runs_ge_L": 16,
+          "normal_only_overlap_windows": 2732,
+          "normal_only_non_overlap_windows": 281
+        },
+        "20": {
+          "window_length": 20,
+          "common_warmup": 60,
+          "contiguous_segments": 1,
+          "eval_windows": 3437,
+          "eval_positive_final": 558,
+          "common_warmup_eval_windows": 3397,
+          "common_warmup_positive_final": 558,
+          "normal_only_runs_ge_L": 15,
+          "normal_only_overlap_windows": 2574,
+          "normal_only_non_overlap_windows": 138
+        },
+        "30": {
+          "window_length": 30,
+          "common_warmup": 60,
+          "contiguous_segments": 1,
+          "eval_windows": 3427,
+          "eval_positive_final": 558,
+          "common_warmup_eval_windows": 3397,
+          "common_warmup_positive_final": 558,
+          "normal_only_runs_ge_L": 15,
+          "normal_only_overlap_windows": 2424,
+          "normal_only_non_overlap_windows": 87
+        },
+        "60": {
+          "window_length": 60,
+          "common_warmup": 60,
+          "contiguous_segments": 1,
+          "eval_windows": 3397,
+          "eval_positive_final": 558,
+          "common_warmup_eval_windows": 3397,
+          "common_warmup_positive_final": 558,
+          "normal_only_runs_ge_L": 15,
+          "normal_only_overlap_windows": 1974,
+          "normal_only_non_overlap_windows": 42
+        }
+      }
+    }
+  }
+}
