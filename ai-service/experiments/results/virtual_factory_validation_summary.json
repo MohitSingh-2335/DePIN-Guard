@@ -1,0 +1,1239 @@
+{
+  "schema_version": "1.0",
+  "simulator": "OpenFeedCoolingSimulator",
+  "components_count": 6,
+  "sensors_count": 17,
+  "directed_edges_count": 7,
+  "future_split_protocol": {
+    "train": {
+      "seed_range": [
+        1000,
+        1099
+      ],
+      "included_fault_types": [
+        "bearing_wear",
+        "power_sag",
+        "valve_stuck_closed",
+        "hx_fouling",
+        "sensor_spike",
+        "sensor_flatline"
+      ],
+      "notes": "Normal-only runs, regime transitions, single faults, and simultaneous independent pairs."
+    },
+    "val": {
+      "seed_range": [
+        2000,
+        2099
+      ],
+      "included_fault_types": [
+        "bearing_wear",
+        "power_sag",
+        "valve_stuck_closed",
+        "hx_fouling",
+        "sensor_spike",
+        "sensor_flatline"
+      ],
+      "notes": "Independent seeds and varied severities/timings for threshold and baseline comparison."
+    },
+    "locked_test": {
+      "seed_range": [
+        3000,
+        3099
+      ],
+      "included_fault_types": [
+        "bearing_wear",
+        "power_sag",
+        "valve_stuck_closed",
+        "hx_fouling",
+        "sensor_spike",
+        "sensor_flatline",
+        "vessel_leak"
+      ],
+      "held_out_fault_type": "vessel_leak",
+      "notes": "Reserved ONLY for future sealed evaluation; do NOT inspect or tune simulator on these seeds."
+    }
+  },
+  "locked_test_generated": false,
+  "dt_convergence_valve_stuck": [
+    {
+      "dt_s": 0.5,
+      "n_steps": 1200,
+      "h2_end_m": 1.55765,
+      "t2_peak_c": 55.7162,
+      "t2_end_c": 47.3384,
+      "max_mass_err_tank2_m3": 1.1102230246251565e-14
+    },
+    {
+      "dt_s": 1.0,
+      "n_steps": 600,
+      "h2_end_m": 1.55737,
+      "t2_peak_c": 55.7292,
+      "t2_end_c": 47.3335,
+      "max_mass_err_tank2_m3": 1.3100631690576847e-14
+    },
+    {
+      "dt_s": 2.0,
+      "n_steps": 300,
+      "h2_end_m": 1.5572,
+      "t2_peak_c": 55.759,
+      "t2_end_c": 47.3183,
+      "max_mass_err_tank2_m3": 2.886579864025407e-15
+    }
+  ],
+  "recovery_probe_900s": [
+    {
+      "scenario_id": "shared_power_sag",
+      "duration_s": 900.0,
+      "peak_abs_dh2_m": 0.0822,
+      "end_dh2_m": 0.0101,
+      "end_dt2_c": -0.034,
+      "end_dvalve_pct": -0.88
+    },
+    {
+      "scenario_id": "cascade_valve_stuck",
+      "duration_s": 900.0,
+      "peak_abs_dh2_m": 0.5061,
+      "end_dh2_m": 0.0329,
+      "end_dt2_c": -0.7,
+      "end_dvalve_pct": -0.76
+    },
+    {
+      "scenario_id": "heldout_vessel_leak_check",
+      "duration_s": 900.0,
+      "peak_abs_dh2_m": 0.0839,
+      "end_dh2_m": 0.0073,
+      "end_dt2_c": -0.199,
+      "end_dvalve_pct": -0.69
+    }
+  ],
+  "scenarios": [
+    {
+      "scenario_id": "normal_nominal",
+      "description": "Steady nominal operation (no injected fault).",
+      "seed": 100,
+      "split_role": "dev",
+      "duration_s": 600.0,
+      "n_steps": 600,
+      "incidents": [],
+      "n_fault_steps": 0,
+      "n_sensor_glitch_steps": 0,
+      "mass_balance_max_abs_err_tank1_m3": 0.0,
+      "mass_balance_max_abs_err_tank2_m3": 6.217248937900877e-15,
+      "max_latent_diff_vs_clean": 0.0,
+      "latent_bounds": {
+        "C1.level_m": {
+          "min": 2.0,
+          "max": 2.0,
+          "mean": 2.0
+        },
+        "C2.flow_lps": {
+          "min": 9.3836,
+          "max": 9.6435,
+          "mean": 9.516
+        },
+        "C2.discharge_bar": {
+          "min": 2.8313,
+          "max": 2.8752,
+          "mean": 2.8529
+        },
+        "C3.valve_pos_pct": {
+          "min": 63.7099,
+          "max": 65.9807,
+          "mean": 64.8644
+        },
+        "C4.level_m": {
+          "min": 1.5948,
+          "max": 1.6085,
+          "mean": 1.6009
+        },
+        "C4.temp_c": {
+          "min": 47.971,
+          "max": 48.123,
+          "mean": 48.0408
+        },
+        "C5.outlet_temp_c": {
+          "min": 30.7858,
+          "max": 32.1229,
+          "mean": 31.6669
+        },
+        "C0.bus_voltage_v": {
+          "min": 399.2,
+          "max": 400.8,
+          "mean": 400.0
+        },
+        "C0.total_current_a": {
+          "min": 13.9294,
+          "max": 14.0973,
+          "mean": 14.0145
+        }
+      },
+      "affected_timeline": null
+    },
+    {
+      "scenario_id": "regime_shift",
+      "description": "Smooth normal transitions: idle -> nominal -> high_load -> nominal.",
+      "seed": 101,
+      "split_role": "dev",
+      "duration_s": 600.0,
+      "n_steps": 600,
+      "incidents": [],
+      "n_fault_steps": 0,
+      "n_sensor_glitch_steps": 0,
+      "mass_balance_max_abs_err_tank1_m3": 0.0,
+      "mass_balance_max_abs_err_tank2_m3": 5.440092820663267e-15,
+      "max_latent_diff_vs_clean": 0.0,
+      "latent_bounds": {
+        "C1.level_m": {
+          "min": 2.0,
+          "max": 2.0,
+          "mean": 2.0
+        },
+        "C2.flow_lps": {
+          "min": 7.5483,
+          "max": 11.0472,
+          "mean": 9.3065
+        },
+        "C2.discharge_bar": {
+          "min": 1.9793,
+          "max": 3.7295,
+          "mean": 2.8608
+        },
+        "C3.valve_pos_pct": {
+          "min": 61.0354,
+          "max": 65.7328,
+          "mean": 63.436
+        },
+        "C4.level_m": {
+          "min": 1.5853,
+          "max": 1.6165,
+          "mean": 1.6017
+        },
+        "C4.temp_c": {
+          "min": 46.5308,
+          "max": 48.9357,
+          "mean": 47.7647
+        },
+        "C5.outlet_temp_c": {
+          "min": 30.725,
+          "max": 32.7627,
+          "mean": 31.6934
+        },
+        "C0.bus_voltage_v": {
+          "min": 399.2,
+          "max": 400.8,
+          "mean": 400.0
+        },
+        "C0.total_current_a": {
+          "min": 8.9144,
+          "max": 20.3159,
+          "mean": 14.2462
+        }
+      },
+      "affected_timeline": null
+    },
+    {
+      "scenario_id": "isolated_bearing_wear",
+      "description": "Gradual bearing wear on C2 Feed_Pump (vibration + extra motor current).",
+      "seed": 102,
+      "split_role": "dev",
+      "duration_s": 600.0,
+      "n_steps": 600,
+      "incidents": [
+        {
+          "incident_id": "INC_01",
+          "fault_type": "bearing_wear",
+          "origin_component": "C2",
+          "injected_start_s": 180.0,
+          "injected_end_s": 360.0,
+          "severity": 0.8,
+          "target_sensor": null,
+          "ramp_s": 20.0
+        }
+      ],
+      "n_fault_steps": 179,
+      "n_sensor_glitch_steps": 0,
+      "mass_balance_max_abs_err_tank1_m3": 0.0,
+      "mass_balance_max_abs_err_tank2_m3": 6.217248937900877e-15,
+      "max_latent_diff_vs_clean": 3.59999992,
+      "latent_bounds": {
+        "C1.level_m": {
+          "min": 2.0,
+          "max": 2.0,
+          "mean": 2.0
+        },
+        "C2.flow_lps": {
+          "min": 9.3836,
+          "max": 9.6435,
+          "mean": 9.516
+        },
+        "C2.discharge_bar": {
+          "min": 2.8313,
+          "max": 2.8752,
+          "mean": 2.8529
+        },
+        "C3.valve_pos_pct": {
+          "min": 63.7099,
+          "max": 65.9807,
+          "mean": 64.8644
+        },
+        "C4.level_m": {
+          "min": 1.5948,
+          "max": 1.6085,
+          "mean": 1.6009
+        },
+        "C4.temp_c": {
+          "min": 47.971,
+          "max": 48.123,
+          "mean": 48.0408
+        },
+        "C5.outlet_temp_c": {
+          "min": 30.7858,
+          "max": 32.1229,
+          "mean": 31.6669
+        },
+        "C0.bus_voltage_v": {
+          "min": 399.2,
+          "max": 400.8,
+          "mean": 400.0
+        },
+        "C0.total_current_a": {
+          "min": 13.9294,
+          "max": 16.3003,
+          "mean": 14.6473
+        }
+      },
+      "affected_timeline": {
+        "scenario_id": "isolated_bearing_wear",
+        "sigma_mult": 3.0,
+        "min_consecutive": 3,
+        "measured_on": "latent_physical",
+        "injected_start_s": 180.0,
+        "injected_end_s": 360.0,
+        "components": {
+          "C0": {
+            "affected": true,
+            "first_affected_s": 184.0,
+            "last_affected_s": 359.0,
+            "delay_from_injection_s": 4.0,
+            "recovered_by_end": true,
+            "recovery_after_end_s": 0.0,
+            "peak_sigma_ratio": 18.67,
+            "peak_sensor": "total_current_a"
+          },
+          "C1": {
+            "affected": false,
+            "first_affected_s": null,
+            "last_affected_s": null,
+            "delay_from_injection_s": null,
+            "recovered_by_end": null,
+            "recovery_after_end_s": null,
+            "peak_sigma_ratio": 0.0,
+            "peak_sensor": null
+          },
+          "C2": {
+            "affected": true,
+            "first_affected_s": 183.0,
+            "last_affected_s": 387.0,
+            "delay_from_injection_s": 3.0,
+            "recovered_by_end": true,
+            "recovery_after_end_s": 27.0,
+            "peak_sigma_ratio": 60.0,
+            "peak_sensor": "vibration_mms"
+          },
+          "C3": {
+            "affected": false,
+            "first_affected_s": null,
+            "last_affected_s": null,
+            "delay_from_injection_s": null,
+            "recovered_by_end": null,
+            "recovery_after_end_s": null,
+            "peak_sigma_ratio": 0.0,
+            "peak_sensor": null
+          },
+          "C4": {
+            "affected": false,
+            "first_affected_s": null,
+            "last_affected_s": null,
+            "delay_from_injection_s": null,
+            "recovered_by_end": null,
+            "recovery_after_end_s": null,
+            "peak_sigma_ratio": 0.0,
+            "peak_sensor": null
+          },
+          "C5": {
+            "affected": false,
+            "first_affected_s": null,
+            "last_affected_s": null,
+            "delay_from_injection_s": null,
+            "recovered_by_end": null,
+            "recovery_after_end_s": null,
+            "peak_sigma_ratio": 0.0,
+            "peak_sensor": null
+          }
+        }
+      }
+    },
+    {
+      "scenario_id": "shared_power_sag",
+      "description": "Shared upstream 18% voltage sag on C0 Power_Bus feeding C2 and C5.",
+      "seed": 103,
+      "split_role": "dev",
+      "duration_s": 600.0,
+      "n_steps": 600,
+      "incidents": [
+        {
+          "incident_id": "INC_02",
+          "fault_type": "power_sag",
+          "origin_component": "C0",
+          "injected_start_s": 180.0,
+          "injected_end_s": 360.0,
+          "severity": 0.18,
+          "target_sensor": null,
+          "ramp_s": 0.0
+        }
+      ],
+      "n_fault_steps": 180,
+      "n_sensor_glitch_steps": 0,
+      "mass_balance_max_abs_err_tank1_m3": 0.0,
+      "mass_balance_max_abs_err_tank2_m3": 4.884981308350689e-15,
+      "max_latent_diff_vs_clean": 72.0,
+      "latent_bounds": {
+        "C1.level_m": {
+          "min": 2.0,
+          "max": 2.0,
+          "mean": 2.0
+        },
+        "C2.flow_lps": {
+          "min": 7.8804,
+          "max": 11.2098,
+          "mean": 9.576
+        },
+        "C2.discharge_bar": {
+          "min": 1.8379,
+          "max": 2.8621,
+          "mean": 2.5275
+        },
+        "C3.valve_pos_pct": {
+          "min": 64.7154,
+          "max": 84.8588,
+          "mean": 71.8278
+        },
+        "C4.level_m": {
+          "min": 1.5177,
+          "max": 1.6484,
+          "mean": 1.5863
+        },
+        "C4.temp_c": {
+          "min": 47.5135,
+          "max": 48.9798,
+          "mean": 48.1478
+        },
+        "C5.outlet_temp_c": {
+          "min": 30.5889,
+          "max": 33.3113,
+          "mean": 31.988
+        },
+        "C0.bus_voltage_v": {
+          "min": 327.2,
+          "max": 400.8,
+          "mean": 378.4
+        },
+        "C0.total_current_a": {
+          "min": 10.7257,
+          "max": 14.5804,
+          "mean": 13.2017
+        }
+      },
+      "affected_timeline": {
+        "scenario_id": "shared_power_sag",
+        "sigma_mult": 3.0,
+        "min_consecutive": 3,
+        "measured_on": "latent_physical",
+        "injected_start_s": 180.0,
+        "injected_end_s": 360.0,
+        "components": {
+          "C0": {
+            "affected": true,
+            "first_affected_s": 180.0,
+            "last_affected_s": 436.0,
+            "delay_from_injection_s": 0.0,
+            "recovered_by_end": true,
+            "recovery_after_end_s": 76.0,
+            "peak_sigma_ratio": 90.0,
+            "peak_sensor": "bus_voltage_v"
+          },
+          "C1": {
+            "affected": true,
+            "first_affected_s": 180.0,
+            "last_affected_s": 574.0,
+            "delay_from_injection_s": 0.0,
+            "recovered_by_end": true,
+            "recovery_after_end_s": 214.0,
+            "peak_sigma_ratio": 28.52,
+            "peak_sensor": "inflow_lps"
+          },
+          "C2": {
+            "affected": true,
+            "first_affected_s": 180.0,
+            "last_affected_s": 560.0,
+            "delay_from_injection_s": 0.0,
+            "recovered_by_end": true,
+            "recovery_after_end_s": 200.0,
+            "peak_sigma_ratio": 67.79,
+            "peak_sensor": "discharge_bar"
+          },
+          "C3": {
+            "affected": true,
+            "first_affected_s": 180.0,
+            "last_affected_s": 596.0,
+            "delay_from_injection_s": 0.0,
+            "recovered_by_end": true,
+            "recovery_after_end_s": 236.0,
+            "peak_sigma_ratio": 81.47,
+            "peak_sensor": "delta_p_bar"
+          },
+          "C4": {
+            "affected": true,
+            "first_affected_s": 203.0,
+            "last_affected_s": 599.0,
+            "delay_from_injection_s": 23.0,
+            "recovered_by_end": false,
+            "recovery_after_end_s": null,
+            "peak_sigma_ratio": 10.27,
+            "peak_sensor": "level_m"
+          },
+          "C5": {
+            "affected": true,
+            "first_affected_s": 180.0,
+            "last_affected_s": 386.0,
+            "delay_from_injection_s": 0.0,
+            "recovered_by_end": true,
+            "recovery_after_end_s": 26.0,
+            "peak_sigma_ratio": 27.0,
+            "peak_sensor": "coolant_flow_lps"
+          }
+        }
+      }
+    },
+    {
+      "scenario_id": "cascade_valve_stuck",
+      "description": "Control valve C3 jammed at 25% opening, cascading to C2, C4, and C5.",
+      "seed": 104,
+      "split_role": "dev",
+      "duration_s": 600.0,
+      "n_steps": 600,
+      "incidents": [
+        {
+          "incident_id": "INC_03",
+          "fault_type": "valve_stuck_closed",
+          "origin_component": "C3",
+          "injected_start_s": 180.0,
+          "injected_end_s": 360.0,
+          "severity": 0.25,
+          "target_sensor": null,
+          "ramp_s": 0.0
+        }
+      ],
+      "n_fault_steps": 180,
+      "n_sensor_glitch_steps": 0,
+      "mass_balance_max_abs_err_tank1_m3": 0.0,
+      "mass_balance_max_abs_err_tank2_m3": 1.3100631690576847e-14,
+      "max_latent_diff_vs_clean": 40.19046937,
+      "latent_bounds": {
+        "C1.level_m": {
+          "min": 2.0,
+          "max": 2.0,
+          "mean": 2.0
+        },
+        "C2.flow_lps": {
+          "min": 4.3399,
+          "max": 11.9321,
+          "mean": 8.822
+        },
+        "C2.discharge_bar": {
+          "min": 2.5353,
+          "max": 3.295,
+          "mean": 2.874
+        },
+        "C3.valve_pos_pct": {
+          "min": 25.0,
+          "max": 95.0,
+          "mean": 63.3848
+        },
+        "C4.level_m": {
+          "min": 1.0934,
+          "max": 1.6001,
+          "mean": 1.4182
+        },
+        "C4.temp_c": {
+          "min": 47.3335,
+          "max": 55.7292,
+          "mean": 50.0727
+        },
+        "C5.outlet_temp_c": {
+          "min": 30.56,
+          "max": 34.4749,
+          "mean": 32.4037
+        },
+        "C0.bus_voltage_v": {
+          "min": 399.2,
+          "max": 400.8,
+          "mean": 400.0
+        },
+        "C0.total_current_a": {
+          "min": 11.0249,
+          "max": 14.7305,
+          "mean": 13.3826
+        }
+      },
+      "affected_timeline": {
+        "scenario_id": "cascade_valve_stuck",
+        "sigma_mult": 3.0,
+        "min_consecutive": 3,
+        "measured_on": "latent_physical",
+        "injected_start_s": 180.0,
+        "injected_end_s": 360.0,
+        "components": {
+          "C0": {
+            "affected": true,
+            "first_affected_s": 180.0,
+            "last_affected_s": 599.0,
+            "delay_from_injection_s": 0.0,
+            "recovered_by_end": false,
+            "recovery_after_end_s": null,
+            "peak_sigma_ratio": 24.89,
+            "peak_sensor": "total_current_a"
+          },
+          "C1": {
+            "affected": true,
+            "first_affected_s": 180.0,
+            "last_affected_s": 599.0,
+            "delay_from_injection_s": 0.0,
+            "recovered_by_end": false,
+            "recovery_after_end_s": null,
+            "peak_sigma_ratio": 86.88,
+            "peak_sensor": "inflow_lps"
+          },
+          "C2": {
+            "affected": true,
+            "first_affected_s": 180.0,
+            "last_affected_s": 599.0,
+            "delay_from_injection_s": 0.0,
+            "recovered_by_end": false,
+            "recovery_after_end_s": null,
+            "peak_sigma_ratio": 65.16,
+            "peak_sensor": "flow_lps"
+          },
+          "C3": {
+            "affected": true,
+            "first_affected_s": 180.0,
+            "last_affected_s": 599.0,
+            "delay_from_injection_s": 0.0,
+            "recovered_by_end": false,
+            "recovery_after_end_s": null,
+            "peak_sigma_ratio": 114.83,
+            "peak_sensor": "valve_pos_pct"
+          },
+          "C4": {
+            "affected": true,
+            "first_affected_s": 190.0,
+            "last_affected_s": 599.0,
+            "delay_from_injection_s": 10.0,
+            "recovered_by_end": false,
+            "recovery_after_end_s": null,
+            "peak_sigma_ratio": 63.55,
+            "peak_sensor": "temp_c"
+          },
+          "C5": {
+            "affected": true,
+            "first_affected_s": 219.0,
+            "last_affected_s": 514.0,
+            "delay_from_injection_s": 39.0,
+            "recovered_by_end": true,
+            "recovery_after_end_s": 154.0,
+            "peak_sigma_ratio": 21.73,
+            "peak_sensor": "outlet_temp_c"
+          }
+        }
+      }
+    },
+    {
+      "scenario_id": "simultaneous_independent",
+      "description": "Overlapping independent faults on C2 (bearing_wear) and C5 (hx_fouling).",
+      "seed": 105,
+      "split_role": "dev",
+      "duration_s": 600.0,
+      "n_steps": 600,
+      "incidents": [
+        {
+          "incident_id": "INC_04A",
+          "fault_type": "bearing_wear",
+          "origin_component": "C2",
+          "injected_start_s": 160.0,
+          "injected_end_s": 340.0,
+          "severity": 0.7,
+          "target_sensor": null,
+          "ramp_s": 15.0
+        },
+        {
+          "incident_id": "INC_04B",
+          "fault_type": "hx_fouling",
+          "origin_component": "C5",
+          "injected_start_s": 220.0,
+          "injected_end_s": 400.0,
+          "severity": 0.65,
+          "target_sensor": null,
+          "ramp_s": 20.0
+        }
+      ],
+      "n_fault_steps": 239,
+      "n_sensor_glitch_steps": 0,
+      "mass_balance_max_abs_err_tank1_m3": 0.0,
+      "mass_balance_max_abs_err_tank2_m3": 6.217248937900877e-15,
+      "max_latent_diff_vs_clean": 6.77581698,
+      "latent_bounds": {
+        "C1.level_m": {
+          "min": 2.0,
+          "max": 2.0,
+          "mean": 2.0
+        },
+        "C2.flow_lps": {
+          "min": 9.3836,
+          "max": 9.6435,
+          "mean": 9.516
+        },
+        "C2.discharge_bar": {
+          "min": 2.8313,
+          "max": 2.8752,
+          "mean": 2.8529
+        },
+        "C3.valve_pos_pct": {
+          "min": 63.7099,
+          "max": 65.9807,
+          "mean": 64.8644
+        },
+        "C4.level_m": {
+          "min": 1.5948,
+          "max": 1.6085,
+          "mean": 1.6009
+        },
+        "C4.temp_c": {
+          "min": 47.971,
+          "max": 48.123,
+          "mean": 48.0408
+        },
+        "C5.outlet_temp_c": {
+          "min": 30.7858,
+          "max": 38.6496,
+          "mean": 33.5497
+        },
+        "C0.bus_voltage_v": {
+          "min": 399.2,
+          "max": 400.8,
+          "mean": 400.0
+        },
+        "C0.total_current_a": {
+          "min": 11.1668,
+          "max": 16.0307,
+          "mean": 13.7805
+        }
+      },
+      "affected_timeline": {
+        "scenario_id": "simultaneous_independent",
+        "sigma_mult": 3.0,
+        "min_consecutive": 3,
+        "measured_on": "latent_physical",
+        "injected_start_s": 160.0,
+        "injected_end_s": 400.0,
+        "components": {
+          "C0": {
+            "affected": true,
+            "first_affected_s": 163.0,
+            "last_affected_s": 399.0,
+            "delay_from_injection_s": 3.0,
+            "recovered_by_end": true,
+            "recovery_after_end_s": 0.0,
+            "peak_sigma_ratio": 23.37,
+            "peak_sensor": "total_current_a"
+          },
+          "C1": {
+            "affected": false,
+            "first_affected_s": null,
+            "last_affected_s": null,
+            "delay_from_injection_s": null,
+            "recovered_by_end": null,
+            "recovery_after_end_s": null,
+            "peak_sigma_ratio": 0.0,
+            "peak_sensor": null
+          },
+          "C2": {
+            "affected": true,
+            "first_affected_s": 162.0,
+            "last_affected_s": 366.0,
+            "delay_from_injection_s": 2.0,
+            "recovered_by_end": true,
+            "recovery_after_end_s": 0.0,
+            "peak_sigma_ratio": 52.5,
+            "peak_sensor": "vibration_mms"
+          },
+          "C3": {
+            "affected": false,
+            "first_affected_s": null,
+            "last_affected_s": null,
+            "delay_from_injection_s": null,
+            "recovered_by_end": null,
+            "recovery_after_end_s": null,
+            "peak_sigma_ratio": 0.0,
+            "peak_sensor": null
+          },
+          "C4": {
+            "affected": false,
+            "first_affected_s": null,
+            "last_affected_s": null,
+            "delay_from_injection_s": null,
+            "recovered_by_end": null,
+            "recovery_after_end_s": null,
+            "peak_sigma_ratio": 0.0,
+            "peak_sensor": null
+          },
+          "C5": {
+            "affected": true,
+            "first_affected_s": 221.0,
+            "last_affected_s": 441.0,
+            "delay_from_injection_s": 61.0,
+            "recovered_by_end": true,
+            "recovery_after_end_s": 41.0,
+            "peak_sigma_ratio": 56.47,
+            "peak_sensor": "outlet_temp_c"
+          }
+        }
+      }
+    },
+    {
+      "scenario_id": "sensor_flatline_glitch",
+      "description": "Observation-only flatline on C4.temp_c while latent vessel stays normal.",
+      "seed": 106,
+      "split_role": "dev",
+      "duration_s": 600.0,
+      "n_steps": 600,
+      "incidents": [
+        {
+          "incident_id": "INC_05",
+          "fault_type": "sensor_flatline",
+          "origin_component": "C4",
+          "injected_start_s": 200.0,
+          "injected_end_s": 300.0,
+          "severity": 0.0,
+          "target_sensor": "temp_c",
+          "ramp_s": 0.0
+        }
+      ],
+      "n_fault_steps": 100,
+      "n_sensor_glitch_steps": 100,
+      "mass_balance_max_abs_err_tank1_m3": 0.0,
+      "mass_balance_max_abs_err_tank2_m3": 6.217248937900877e-15,
+      "max_latent_diff_vs_clean": 0.0,
+      "latent_bounds": {
+        "C1.level_m": {
+          "min": 2.0,
+          "max": 2.0,
+          "mean": 2.0
+        },
+        "C2.flow_lps": {
+          "min": 9.3836,
+          "max": 9.6435,
+          "mean": 9.516
+        },
+        "C2.discharge_bar": {
+          "min": 2.8313,
+          "max": 2.8752,
+          "mean": 2.8529
+        },
+        "C3.valve_pos_pct": {
+          "min": 63.7099,
+          "max": 65.9807,
+          "mean": 64.8644
+        },
+        "C4.level_m": {
+          "min": 1.5948,
+          "max": 1.6085,
+          "mean": 1.6009
+        },
+        "C4.temp_c": {
+          "min": 47.971,
+          "max": 48.123,
+          "mean": 48.0408
+        },
+        "C5.outlet_temp_c": {
+          "min": 30.7858,
+          "max": 32.1229,
+          "mean": 31.6669
+        },
+        "C0.bus_voltage_v": {
+          "min": 399.2,
+          "max": 400.8,
+          "mean": 400.0
+        },
+        "C0.total_current_a": {
+          "min": 13.9294,
+          "max": 14.0973,
+          "mean": 14.0145
+        }
+      },
+      "affected_timeline": {
+        "scenario_id": "sensor_flatline_glitch",
+        "sigma_mult": 3.0,
+        "min_consecutive": 3,
+        "measured_on": "observed",
+        "injected_start_s": 200.0,
+        "injected_end_s": 300.0,
+        "components": {
+          "C0": {
+            "affected": false,
+            "first_affected_s": null,
+            "last_affected_s": null,
+            "delay_from_injection_s": null,
+            "recovered_by_end": null,
+            "recovery_after_end_s": null,
+            "peak_sigma_ratio": 0.0,
+            "peak_sensor": null
+          },
+          "C1": {
+            "affected": false,
+            "first_affected_s": null,
+            "last_affected_s": null,
+            "delay_from_injection_s": null,
+            "recovered_by_end": null,
+            "recovery_after_end_s": null,
+            "peak_sigma_ratio": 0.0,
+            "peak_sensor": null
+          },
+          "C2": {
+            "affected": false,
+            "first_affected_s": null,
+            "last_affected_s": null,
+            "delay_from_injection_s": null,
+            "recovered_by_end": null,
+            "recovery_after_end_s": null,
+            "peak_sigma_ratio": 0.0,
+            "peak_sensor": null
+          },
+          "C3": {
+            "affected": false,
+            "first_affected_s": null,
+            "last_affected_s": null,
+            "delay_from_injection_s": null,
+            "recovered_by_end": null,
+            "recovery_after_end_s": null,
+            "peak_sigma_ratio": 0.0,
+            "peak_sensor": null
+          },
+          "C4": {
+            "affected": true,
+            "first_affected_s": 211.0,
+            "last_affected_s": 265.0,
+            "delay_from_injection_s": 11.0,
+            "recovered_by_end": true,
+            "recovery_after_end_s": 0.0,
+            "peak_sigma_ratio": 5.2,
+            "peak_sensor": "temp_c"
+          },
+          "C5": {
+            "affected": false,
+            "first_affected_s": null,
+            "last_affected_s": null,
+            "delay_from_injection_s": null,
+            "recovered_by_end": null,
+            "recovery_after_end_s": null,
+            "peak_sigma_ratio": 0.0,
+            "peak_sensor": null
+          }
+        }
+      }
+    },
+    {
+      "scenario_id": "sensor_spike_glitch",
+      "description": "Observation-only +1.2 bar spike on C2.discharge_bar while latent pump stays normal.",
+      "seed": 107,
+      "split_role": "dev",
+      "duration_s": 600.0,
+      "n_steps": 600,
+      "incidents": [
+        {
+          "incident_id": "INC_06",
+          "fault_type": "sensor_spike",
+          "origin_component": "C2",
+          "injected_start_s": 220.0,
+          "injected_end_s": 223.0,
+          "severity": 1.2,
+          "target_sensor": "discharge_bar",
+          "ramp_s": 0.0
+        }
+      ],
+      "n_fault_steps": 3,
+      "n_sensor_glitch_steps": 3,
+      "mass_balance_max_abs_err_tank1_m3": 0.0,
+      "mass_balance_max_abs_err_tank2_m3": 6.217248937900877e-15,
+      "max_latent_diff_vs_clean": 0.0,
+      "latent_bounds": {
+        "C1.level_m": {
+          "min": 2.0,
+          "max": 2.0,
+          "mean": 2.0
+        },
+        "C2.flow_lps": {
+          "min": 9.3836,
+          "max": 9.6435,
+          "mean": 9.516
+        },
+        "C2.discharge_bar": {
+          "min": 2.8313,
+          "max": 2.8752,
+          "mean": 2.8529
+        },
+        "C3.valve_pos_pct": {
+          "min": 63.7099,
+          "max": 65.9807,
+          "mean": 64.8644
+        },
+        "C4.level_m": {
+          "min": 1.5948,
+          "max": 1.6085,
+          "mean": 1.6009
+        },
+        "C4.temp_c": {
+          "min": 47.971,
+          "max": 48.123,
+          "mean": 48.0408
+        },
+        "C5.outlet_temp_c": {
+          "min": 30.7858,
+          "max": 32.1229,
+          "mean": 31.6669
+        },
+        "C0.bus_voltage_v": {
+          "min": 399.2,
+          "max": 400.8,
+          "mean": 400.0
+        },
+        "C0.total_current_a": {
+          "min": 13.9294,
+          "max": 14.0973,
+          "mean": 14.0145
+        }
+      },
+      "affected_timeline": {
+        "scenario_id": "sensor_spike_glitch",
+        "sigma_mult": 3.0,
+        "min_consecutive": 3,
+        "measured_on": "observed",
+        "injected_start_s": 220.0,
+        "injected_end_s": 223.0,
+        "components": {
+          "C0": {
+            "affected": false,
+            "first_affected_s": null,
+            "last_affected_s": null,
+            "delay_from_injection_s": null,
+            "recovered_by_end": null,
+            "recovery_after_end_s": null,
+            "peak_sigma_ratio": 0.0,
+            "peak_sensor": null
+          },
+          "C1": {
+            "affected": false,
+            "first_affected_s": null,
+            "last_affected_s": null,
+            "delay_from_injection_s": null,
+            "recovered_by_end": null,
+            "recovery_after_end_s": null,
+            "peak_sigma_ratio": 0.0,
+            "peak_sensor": null
+          },
+          "C2": {
+            "affected": true,
+            "first_affected_s": 220.0,
+            "last_affected_s": 222.0,
+            "delay_from_injection_s": 0.0,
+            "recovered_by_end": true,
+            "recovery_after_end_s": 0.0,
+            "peak_sigma_ratio": 80.0,
+            "peak_sensor": "discharge_bar"
+          },
+          "C3": {
+            "affected": false,
+            "first_affected_s": null,
+            "last_affected_s": null,
+            "delay_from_injection_s": null,
+            "recovered_by_end": null,
+            "recovery_after_end_s": null,
+            "peak_sigma_ratio": 0.0,
+            "peak_sensor": null
+          },
+          "C4": {
+            "affected": false,
+            "first_affected_s": null,
+            "last_affected_s": null,
+            "delay_from_injection_s": null,
+            "recovered_by_end": null,
+            "recovery_after_end_s": null,
+            "peak_sigma_ratio": 0.0,
+            "peak_sensor": null
+          },
+          "C5": {
+            "affected": false,
+            "first_affected_s": null,
+            "last_affected_s": null,
+            "delay_from_injection_s": null,
+            "recovered_by_end": null,
+            "recovery_after_end_s": null,
+            "peak_sigma_ratio": 0.0,
+            "peak_sensor": null
+          }
+        }
+      }
+    },
+    {
+      "scenario_id": "heldout_vessel_leak_check",
+      "description": "Mechanical sanity check of held-out vessel_leak on isolated dev seed 999 (outside locked_test 3000-3099).",
+      "seed": 999,
+      "split_role": "dev_heldout_check",
+      "duration_s": 600.0,
+      "n_steps": 600,
+      "incidents": [
+        {
+          "incident_id": "INC_HO",
+          "fault_type": "vessel_leak",
+          "origin_component": "C4",
+          "injected_start_s": 180.0,
+          "injected_end_s": 330.0,
+          "severity": 2.0,
+          "target_sensor": null,
+          "ramp_s": 10.0
+        }
+      ],
+      "n_fault_steps": 149,
+      "n_sensor_glitch_steps": 0,
+      "mass_balance_max_abs_err_tank1_m3": 0.0,
+      "mass_balance_max_abs_err_tank2_m3": 6.661338147750939e-15,
+      "max_latent_diff_vs_clean": 18.79074205,
+      "latent_bounds": {
+        "C1.level_m": {
+          "min": 2.0,
+          "max": 2.0,
+          "mean": 2.0
+        },
+        "C2.flow_lps": {
+          "min": 9.4262,
+          "max": 11.0455,
+          "mean": 10.0438
+        },
+        "C2.discharge_bar": {
+          "min": 2.6566,
+          "max": 2.8621,
+          "mean": 2.7893
+        },
+        "C3.valve_pos_pct": {
+          "min": 64.0263,
+          "max": 82.8247,
+          "mean": 70.7732
+        },
+        "C4.level_m": {
+          "min": 1.5202,
+          "max": 1.643,
+          "mean": 1.5896
+        },
+        "C4.temp_c": {
+          "min": 46.6478,
+          "max": 48.0108,
+          "mean": 47.3863
+        },
+        "C5.outlet_temp_c": {
+          "min": 30.3965,
+          "max": 32.1,
+          "mean": 31.4404
+        },
+        "C0.bus_voltage_v": {
+          "min": 399.2,
+          "max": 400.8,
+          "mean": 400.0
+        },
+        "C0.total_current_a": {
+          "min": 13.9508,
+          "max": 14.5272,
+          "mean": 14.1973
+        }
+      },
+      "affected_timeline": {
+        "scenario_id": "heldout_vessel_leak_check",
+        "sigma_mult": 3.0,
+        "min_consecutive": 3,
+        "measured_on": "latent_physical",
+        "injected_start_s": 180.0,
+        "injected_end_s": 330.0,
+        "components": {
+          "C0": {
+            "affected": true,
+            "first_affected_s": 258.0,
+            "last_affected_s": 400.0,
+            "delay_from_injection_s": 78.0,
+            "recovered_by_end": true,
+            "recovery_after_end_s": 70.0,
+            "peak_sigma_ratio": 4.4,
+            "peak_sensor": "total_current_a"
+          },
+          "C1": {
+            "affected": true,
+            "first_affected_s": 201.0,
+            "last_affected_s": 545.0,
+            "delay_from_injection_s": 21.0,
+            "recovered_by_end": true,
+            "recovery_after_end_s": 215.0,
+            "peak_sigma_ratio": 26.96,
+            "peak_sensor": "inflow_lps"
+          },
+          "C2": {
+            "affected": true,
+            "first_affected_s": 205.0,
+            "last_affected_s": 529.0,
+            "delay_from_injection_s": 25.0,
+            "recovered_by_end": true,
+            "recovery_after_end_s": 199.0,
+            "peak_sigma_ratio": 20.22,
+            "peak_sensor": "flow_lps"
+          },
+          "C3": {
+            "affected": true,
+            "first_affected_s": 196.0,
+            "last_affected_s": 570.0,
+            "delay_from_injection_s": 16.0,
+            "recovered_by_end": true,
+            "recovery_after_end_s": 240.0,
+            "peak_sigma_ratio": 53.69,
+            "peak_sensor": "valve_pos_pct"
+          },
+          "C4": {
+            "affected": true,
+            "first_affected_s": 205.0,
+            "last_affected_s": 599.0,
+            "delay_from_injection_s": 25.0,
+            "recovered_by_end": false,
+            "recovery_after_end_s": null,
+            "peak_sigma_ratio": 11.89,
+            "peak_sensor": "temp_c"
+          },
+          "C5": {
+            "affected": true,
+            "first_affected_s": 352.0,
+            "last_affected_s": 599.0,
+            "delay_from_injection_s": 172.0,
+            "recovered_by_end": false,
+            "recovery_after_end_s": null,
+            "peak_sigma_ratio": 4.26,
+            "peak_sensor": "outlet_temp_c"
+          }
+        }
+      }
+    }
+  ]
+}
