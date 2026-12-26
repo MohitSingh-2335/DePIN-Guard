@@ -48,7 +48,9 @@ python ai-service/experiments/run_baselines.py
 python ai-service/experiments/run_lstm_experiments.py
 python ai-service/experiments/run_skab_prefix_stability.py
 python ai-service/experiments/virtual_factory/validate_simulator.py
-pytest tests/test_ml_data_pipeline.py tests/test_ml_baselines.py tests/test_ml_lstm.py tests/test_ml_prefix_stability.py tests/test_virtual_factory.py -v
+python ai-service/experiments/virtual_factory/dataset_builder.py
+python ai-service/experiments/virtual_factory/run_local_baselines.py
+pytest tests/test_ml_data_pipeline.py tests/test_ml_baselines.py tests/test_ml_lstm.py tests/test_ml_prefix_stability.py tests/test_virtual_factory.py tests/test_virtual_factory_dataset_and_baselines.py -v
 ```
 
 ## Offline LSTM & Revised Baseline Artifacts
@@ -67,7 +69,11 @@ Isolated 6-component open once-through feed-and-cooling simulator (`C0: Power_Bu
 - `ai-service/experiments/virtual_factory/DESIGN.md`: architecture, SI equations, sensors/units, regimes, fault classes, and simplifying assumptions.
 - `ai-service/experiments/virtual_factory/process_simulator.py`: stateful fixed-step simulator (`OpenFeedCoolingSimulator`), strict telemetry vs ground-truth separation, paired counterfactual timeline helper, and metadata leakage guard.
 - `ai-service/experiments/virtual_factory/validate_simulator.py`: runs `600s` dev validation scenarios, `dt` convergence and `900s` recovery probes, writes `results/virtual_factory_validation_summary.json`, and saves PNG plots to gitignored `Final_Report/virtual_factory_plots/`.
-- Future split seeds (`FIXED_FUTURE_SPLIT_PROTOCOL`) reserve `3000..3099` and `vessel_leak` as sealed `locked_test` (not yet generated). Explicitly synthetic educational physics, not a validated digital twin.
+- `ai-service/experiments/virtual_factory/LABELING_AND_ATTRIBUTION.md`: frozen primary labeling rule (`sigma_mult=3.0`, `min_consecutive=3`, `spike=1`) and 4-way simultaneous-incident attribution protocol.
+- `ai-service/experiments/virtual_factory/GRAPH_TOPOLOGY_SPEC.md`: physical influence edges vs reverse information-aggregation edges and fixed-width node feature plan (no GNN code yet).
+- `ai-service/experiments/virtual_factory/dataset_builder.py`: generates `data_external/virtual_factory_v1/` (`train` `1000..1099`, `val` `2000..2099`, sealed `locked_test` `3000..3099` with held-out `vessel_leak`), writes `results/virtual_factory_dataset_manifest.json`, and enforces `PermissionError` against `locked_test` in `load_development_split()`.
+- `ai-service/experiments/virtual_factory/run_local_baselines.py`: evaluates `7` simple per-component detectors (`always_normal`, `minmax_oob`, `regime_minmax_oob`, `constant_mean_mse`, `causal_persistence`, `causal_rolling_mean`, `isolation_forest`) on `train`/`val` only and saves `results/virtual_factory_baseline_results.json`.
+- Future split seeds (`FIXED_FUTURE_SPLIT_PROTOCOL`) reserve `3000..3099` and `vessel_leak` as sealed `locked_test` (generated and sealed outside Git; untouched by development loaders). Explicitly synthetic educational physics, not a validated digital twin.
 
 ## Baseline Summary Table
 
