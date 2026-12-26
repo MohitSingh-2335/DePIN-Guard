@@ -1,0 +1,744 @@
+{
+  "schema_version": "2.0",
+  "attribution_version": "2.0.0",
+  "dataset_version": "virtual_factory_v1",
+  "locked_test_touched": false,
+  "alignment_verified": true,
+  "matched_mlp_training": {
+    "device_used": "cuda",
+    "seed": 42,
+    "seed_set_before_model_init": true,
+    "params": 11285,
+    "early_stop_partition": "fold_4 (internal development-selection partition with acknowledged indirect dependency through local evidence generation)",
+    "epochs_run": 13,
+    "best_epoch": 7,
+    "best_es_loss": 0.083648,
+    "train_losses": [
+      0.391885,
+      0.096537,
+      0.080324,
+      0.072291,
+      0.066692,
+      0.062766,
+      0.059555,
+      0.056636,
+      0.054256,
+      0.051816,
+      0.0499,
+      0.047928,
+      0.046682
+    ],
+    "es_losses": [
+      0.097756,
+      0.085372,
+      0.085295,
+      0.085484,
+      0.084668,
+      0.08456,
+      0.083648,
+      0.084691,
+      0.085218,
+      0.092787,
+      0.093969,
+      0.097523,
+      0.100225
+    ],
+    "train_seconds": 4.537
+  },
+  "saved_artifacts_dir": "data_external/virtual_factory_v1/models/matched_mlp_v2",
+  "artifact_checksums": {
+    "matched_nongraph_mlp_v2.pt": {
+      "bytes": 48384,
+      "sha256": "d0bda224c9a44ed2dfd02e849a58de87e743f2e128ec48ddbd70816952ccf17b"
+    },
+    "scaler_params.json": {
+      "bytes": 3581,
+      "sha256": "1d55136e84ca397edc13186bac6ed6f6507d6a08997593b99a5d3a35c30b5743"
+    },
+    "config.json": {
+      "bytes": 1087,
+      "sha256": "d7932e0954e5a8ead20f5c6e4f88e5ebd7ad5b99706960bb682d2f7c270f8c63"
+    },
+    "val_predictions.npz": {
+      "bytes": 4164992,
+      "sha256": "3a3281ce4ca49fce1c729413b695726f5f57d39bb919336dd34148303b45dfc4"
+    }
+  },
+  "factory_event_clarification": {
+    "factory_affected_intervals": 63,
+    "factory_affected_runs": 61,
+    "faulted_runs_with_zero_affected_intervals": [
+      {
+        "run_id": "va_009",
+        "scenario_id": "sensor_flatline"
+      },
+      {
+        "run_id": "va_033",
+        "scenario_id": "sensor_flatline"
+      },
+      {
+        "run_id": "va_057",
+        "scenario_id": "sensor_flatline"
+      },
+      {
+        "run_id": "va_080",
+        "scenario_id": "sensor_flatline"
+      }
+    ]
+  },
+  "glitch_intersection_val": {
+    "all_glitch_steps": 735,
+    "affected_and_glitch_steps": 107,
+    "affected_glitch_with_physical_response": 59
+  },
+  "attribution_transitions_val": {
+    "old_same_to_new_diff": 129,
+    "old_same_to_new_neither_valid": 0,
+    "old_same_to_ambiguous_invalid": 0,
+    "old_diff_to_new_same": 0,
+    "old_diff_to_ambiguous_invalid": 0
+  },
+  "excluded_invalid_coverage_val": {
+    "combined_only_ambiguous_pairs": 0,
+    "cancelled_in_combined_pairs": 298,
+    "total_invalid_pairs": 298,
+    "invalid_fraction": 0.000368
+  },
+  "origin_ranking": {
+    "disclaimer": "Heuristic candidate ranking only (all 6 components remain candidates) \u2014 NOT causal root-cause diagnosis.",
+    "all_single_active_origins_incl_glitches": {
+      "n_snapshots": 6354,
+      "by_cal_score_top1_stable_tiebreak": 0.86575,
+      "by_cal_score_top2_stable_tiebreak": 0.92398,
+      "ties_at_top_count": 727,
+      "ties_at_clip_ceiling_count": 644,
+      "tie_handling": "np.argsort(-scores, kind='stable') breaks exact ties by component index C0..C5"
+    },
+    "single_physical_origins_excluding_glitches": {
+      "n_snapshots": 5903,
+      "by_cal_score_top1_stable_tiebreak": 0.90954,
+      "by_cal_score_top2_stable_tiebreak": 0.96358,
+      "ties_at_top_count": 657,
+      "ties_at_clip_ceiling_count": 644,
+      "tie_handling": "np.argsort(-scores, kind='stable') breaks exact ties by component index C0..C5"
+    }
+  },
+  "methods": [
+    {
+      "method": "independent_no_grouping",
+      "component_macro_f1": 0.70367,
+      "component_pooled_f1": 0.72895,
+      "valid_pair_steps_evaluated": 809702,
+      "excluded_invalid_pair_steps": 298,
+      "pair_same_true_count": 65671,
+      "pair_same_hit_count": 0,
+      "pair_precision": null,
+      "pair_recall": 0.0,
+      "pair_f1": 0.0,
+      "missed_association_rate": 1.0,
+      "pair_diff_true_count": 737,
+      "pair_false_merge_count": 0,
+      "independent_false_merge_rate": 0.0,
+      "false_merges_by_pair": {
+        "C0-C2": {
+          "false_merges": 0,
+          "total_diff_pairs": 42,
+          "rate": 0.0
+        },
+        "C0-C5": {
+          "false_merges": 0,
+          "total_diff_pairs": 87,
+          "rate": 0.0
+        },
+        "C2-C5": {
+          "false_merges": 0,
+          "total_diff_pairs": 608,
+          "rate": 0.0
+        }
+      },
+      "false_merges_by_run": {
+        "va_005": {
+          "false_merges": 0,
+          "total_diff_pairs": 156,
+          "rate": 0.0
+        },
+        "va_012": {
+          "false_merges": 0,
+          "total_diff_pairs": 146,
+          "rate": 0.0
+        },
+        "va_036": {
+          "false_merges": 0,
+          "total_diff_pairs": 174,
+          "rate": 0.0
+        },
+        "va_042": {
+          "false_merges": 0,
+          "total_diff_pairs": 126,
+          "rate": 0.0
+        },
+        "va_053": {
+          "false_merges": 0,
+          "total_diff_pairs": 133,
+          "rate": 0.0
+        },
+        "va_073": {
+          "false_merges": 0,
+          "total_diff_pairs": 2,
+          "rate": 0.0
+        }
+      },
+      "factory_false_episodes_per_fh": 1.733,
+      "factory_fp_duration_seconds": 166.0,
+      "factory_fp_normal_time_pct": 0.4022,
+      "factory_affected_intervals": 63,
+      "factory_affected_runs": 61,
+      "factory_median_delay_s": 3.5,
+      "by_scenario": {
+        "cascade_valve_stuck": {
+          "n_snapshots": 5400,
+          "same_pair_total": 39620,
+          "same_pair_recall": 0.0,
+          "diff_pair_total": 0,
+          "false_merge_rate": null,
+          "comp_fpr": 0.00047
+        },
+        "isolated_bearing_wear": {
+          "n_snapshots": 6480,
+          "same_pair_total": 1521,
+          "same_pair_recall": 0.0,
+          "diff_pair_total": 0,
+          "false_merge_rate": null,
+          "comp_fpr": 0.00149
+        },
+        "isolated_hx_fouling": {
+          "n_snapshots": 5400,
+          "same_pair_total": 1215,
+          "same_pair_recall": 0.0,
+          "diff_pair_total": 0,
+          "false_merge_rate": null,
+          "comp_fpr": 3e-05
+        },
+        "normal_steady": {
+          "n_snapshots": 10800,
+          "same_pair_total": 0,
+          "same_pair_recall": null,
+          "diff_pair_total": 0,
+          "false_merge_rate": null,
+          "comp_fpr": 0.0
+        },
+        "regime_transition": {
+          "n_snapshots": 8100,
+          "same_pair_total": 0,
+          "same_pair_recall": null,
+          "diff_pair_total": 0,
+          "false_merge_rate": null,
+          "comp_fpr": 0.00117
+        },
+        "sensor_flatline": {
+          "n_snapshots": 3240,
+          "same_pair_total": 0,
+          "same_pair_recall": null,
+          "diff_pair_total": 0,
+          "false_merge_rate": null,
+          "comp_fpr": 0.00088
+        },
+        "sensor_spike": {
+          "n_snapshots": 3240,
+          "same_pair_total": 0,
+          "same_pair_recall": null,
+          "diff_pair_total": 0,
+          "false_merge_rate": null,
+          "comp_fpr": 0.00154
+        },
+        "shared_power_sag": {
+          "n_snapshots": 5400,
+          "same_pair_total": 21803,
+          "same_pair_recall": 0.0,
+          "diff_pair_total": 0,
+          "false_merge_rate": null,
+          "comp_fpr": 0.00015
+        },
+        "simultaneous_independent": {
+          "n_snapshots": 5940,
+          "same_pair_total": 1512,
+          "same_pair_recall": 0.0,
+          "diff_pair_total": 737,
+          "false_merge_rate": 0.0,
+          "comp_fpr": 0.00084
+        }
+      }
+    },
+    {
+      "method": "temporal_coincidence_10s",
+      "component_macro_f1": 0.70367,
+      "component_pooled_f1": 0.72895,
+      "valid_pair_steps_evaluated": 809702,
+      "excluded_invalid_pair_steps": 298,
+      "pair_same_true_count": 65671,
+      "pair_same_hit_count": 28368,
+      "pair_precision": 0.95754,
+      "pair_recall": 0.43197,
+      "pair_f1": 0.59536,
+      "missed_association_rate": 0.56803,
+      "pair_diff_true_count": 737,
+      "pair_false_merge_count": 568,
+      "independent_false_merge_rate": 0.77069,
+      "false_merges_by_pair": {
+        "C0-C2": {
+          "false_merges": 15,
+          "total_diff_pairs": 42,
+          "rate": 0.35714
+        },
+        "C0-C5": {
+          "false_merges": 35,
+          "total_diff_pairs": 87,
+          "rate": 0.4023
+        },
+        "C2-C5": {
+          "false_merges": 518,
+          "total_diff_pairs": 608,
+          "rate": 0.85197
+        }
+      },
+      "false_merges_by_run": {
+        "va_005": {
+          "false_merges": 141,
+          "total_diff_pairs": 156,
+          "rate": 0.90385
+        },
+        "va_012": {
+          "false_merges": 120,
+          "total_diff_pairs": 146,
+          "rate": 0.82192
+        },
+        "va_036": {
+          "false_merges": 137,
+          "total_diff_pairs": 174,
+          "rate": 0.78736
+        },
+        "va_042": {
+          "false_merges": 94,
+          "total_diff_pairs": 126,
+          "rate": 0.74603
+        },
+        "va_053": {
+          "false_merges": 76,
+          "total_diff_pairs": 133,
+          "rate": 0.57143
+        },
+        "va_073": {
+          "false_merges": 0,
+          "total_diff_pairs": 2,
+          "rate": 0.0
+        }
+      },
+      "factory_false_episodes_per_fh": 1.733,
+      "factory_fp_duration_seconds": 166.0,
+      "factory_fp_normal_time_pct": 0.4022,
+      "factory_affected_intervals": 63,
+      "factory_affected_runs": 61,
+      "factory_median_delay_s": 3.5,
+      "by_scenario": {
+        "cascade_valve_stuck": {
+          "n_snapshots": 5400,
+          "same_pair_total": 39620,
+          "same_pair_recall": 0.45719,
+          "diff_pair_total": 0,
+          "false_merge_rate": null,
+          "comp_fpr": 0.00047
+        },
+        "isolated_bearing_wear": {
+          "n_snapshots": 6480,
+          "same_pair_total": 1521,
+          "same_pair_recall": 0.08744,
+          "diff_pair_total": 0,
+          "false_merge_rate": null,
+          "comp_fpr": 0.00149
+        },
+        "isolated_hx_fouling": {
+          "n_snapshots": 5400,
+          "same_pair_total": 1215,
+          "same_pair_recall": 0.40412,
+          "diff_pair_total": 0,
+          "false_merge_rate": null,
+          "comp_fpr": 3e-05
+        },
+        "normal_steady": {
+          "n_snapshots": 10800,
+          "same_pair_total": 0,
+          "same_pair_recall": null,
+          "diff_pair_total": 0,
+          "false_merge_rate": null,
+          "comp_fpr": 0.0
+        },
+        "regime_transition": {
+          "n_snapshots": 8100,
+          "same_pair_total": 0,
+          "same_pair_recall": null,
+          "diff_pair_total": 0,
+          "false_merge_rate": null,
+          "comp_fpr": 0.00117
+        },
+        "sensor_flatline": {
+          "n_snapshots": 3240,
+          "same_pair_total": 0,
+          "same_pair_recall": null,
+          "diff_pair_total": 0,
+          "false_merge_rate": null,
+          "comp_fpr": 0.00088
+        },
+        "sensor_spike": {
+          "n_snapshots": 3240,
+          "same_pair_total": 0,
+          "same_pair_recall": null,
+          "diff_pair_total": 0,
+          "false_merge_rate": null,
+          "comp_fpr": 0.00154
+        },
+        "shared_power_sag": {
+          "n_snapshots": 5400,
+          "same_pair_total": 21803,
+          "same_pair_recall": 0.4298,
+          "diff_pair_total": 0,
+          "false_merge_rate": null,
+          "comp_fpr": 0.00015
+        },
+        "simultaneous_independent": {
+          "n_snapshots": 5940,
+          "same_pair_total": 1512,
+          "same_pair_recall": 0.1713,
+          "diff_pair_total": 737,
+          "false_merge_rate": 0.77069,
+          "comp_fpr": 0.00084
+        }
+      }
+    },
+    {
+      "method": "one_hop_topology_10s",
+      "component_macro_f1": 0.70367,
+      "component_pooled_f1": 0.72895,
+      "valid_pair_steps_evaluated": 809702,
+      "excluded_invalid_pair_steps": 298,
+      "pair_same_true_count": 65671,
+      "pair_same_hit_count": 14441,
+      "pair_precision": 0.97687,
+      "pair_recall": 0.2199,
+      "pair_f1": 0.35899,
+      "missed_association_rate": 0.7801,
+      "pair_diff_true_count": 737,
+      "pair_false_merge_count": 50,
+      "independent_false_merge_rate": 0.06784,
+      "false_merges_by_pair": {
+        "C0-C2": {
+          "false_merges": 15,
+          "total_diff_pairs": 42,
+          "rate": 0.35714
+        },
+        "C0-C5": {
+          "false_merges": 35,
+          "total_diff_pairs": 87,
+          "rate": 0.4023
+        },
+        "C2-C5": {
+          "false_merges": 0,
+          "total_diff_pairs": 608,
+          "rate": 0.0
+        }
+      },
+      "false_merges_by_run": {
+        "va_005": {
+          "false_merges": 15,
+          "total_diff_pairs": 156,
+          "rate": 0.09615
+        },
+        "va_012": {
+          "false_merges": 16,
+          "total_diff_pairs": 146,
+          "rate": 0.10959
+        },
+        "va_036": {
+          "false_merges": 19,
+          "total_diff_pairs": 174,
+          "rate": 0.1092
+        },
+        "va_042": {
+          "false_merges": 0,
+          "total_diff_pairs": 126,
+          "rate": 0.0
+        },
+        "va_053": {
+          "false_merges": 0,
+          "total_diff_pairs": 133,
+          "rate": 0.0
+        },
+        "va_073": {
+          "false_merges": 0,
+          "total_diff_pairs": 2,
+          "rate": 0.0
+        }
+      },
+      "factory_false_episodes_per_fh": 1.733,
+      "factory_fp_duration_seconds": 166.0,
+      "factory_fp_normal_time_pct": 0.4022,
+      "factory_affected_intervals": 63,
+      "factory_affected_runs": 61,
+      "factory_median_delay_s": 3.5,
+      "by_scenario": {
+        "cascade_valve_stuck": {
+          "n_snapshots": 5400,
+          "same_pair_total": 39620,
+          "same_pair_recall": 0.22403,
+          "diff_pair_total": 0,
+          "false_merge_rate": null,
+          "comp_fpr": 0.00047
+        },
+        "isolated_bearing_wear": {
+          "n_snapshots": 6480,
+          "same_pair_total": 1521,
+          "same_pair_recall": 0.08744,
+          "diff_pair_total": 0,
+          "false_merge_rate": null,
+          "comp_fpr": 0.00149
+        },
+        "isolated_hx_fouling": {
+          "n_snapshots": 5400,
+          "same_pair_total": 1215,
+          "same_pair_recall": 0.40412,
+          "diff_pair_total": 0,
+          "false_merge_rate": null,
+          "comp_fpr": 3e-05
+        },
+        "normal_steady": {
+          "n_snapshots": 10800,
+          "same_pair_total": 0,
+          "same_pair_recall": null,
+          "diff_pair_total": 0,
+          "false_merge_rate": null,
+          "comp_fpr": 0.0
+        },
+        "regime_transition": {
+          "n_snapshots": 8100,
+          "same_pair_total": 0,
+          "same_pair_recall": null,
+          "diff_pair_total": 0,
+          "false_merge_rate": null,
+          "comp_fpr": 0.00117
+        },
+        "sensor_flatline": {
+          "n_snapshots": 3240,
+          "same_pair_total": 0,
+          "same_pair_recall": null,
+          "diff_pair_total": 0,
+          "false_merge_rate": null,
+          "comp_fpr": 0.00088
+        },
+        "sensor_spike": {
+          "n_snapshots": 3240,
+          "same_pair_total": 0,
+          "same_pair_recall": null,
+          "diff_pair_total": 0,
+          "false_merge_rate": null,
+          "comp_fpr": 0.00154
+        },
+        "shared_power_sag": {
+          "n_snapshots": 5400,
+          "same_pair_total": 21803,
+          "same_pair_recall": 0.21474,
+          "diff_pair_total": 0,
+          "false_merge_rate": null,
+          "comp_fpr": 0.00015
+        },
+        "simultaneous_independent": {
+          "n_snapshots": 5940,
+          "same_pair_total": 1512,
+          "same_pair_recall": 0.1713,
+          "diff_pair_total": 737,
+          "false_merge_rate": 0.06784,
+          "comp_fpr": 0.00084
+        }
+      }
+    },
+    {
+      "method": "matched_nongraph_mlp_v2",
+      "component_macro_f1": 0.91465,
+      "component_pooled_f1": 0.92055,
+      "valid_pair_steps_evaluated": 809702,
+      "excluded_invalid_pair_steps": 298,
+      "pair_same_true_count": 65671,
+      "pair_same_hit_count": 60166,
+      "pair_precision": 0.92315,
+      "pair_recall": 0.91617,
+      "pair_f1": 0.91965,
+      "missed_association_rate": 0.08383,
+      "pair_diff_true_count": 737,
+      "pair_false_merge_count": 8,
+      "independent_false_merge_rate": 0.01085,
+      "false_merges_by_pair": {
+        "C0-C2": {
+          "false_merges": 8,
+          "total_diff_pairs": 42,
+          "rate": 0.19048
+        },
+        "C0-C5": {
+          "false_merges": 0,
+          "total_diff_pairs": 87,
+          "rate": 0.0
+        },
+        "C2-C5": {
+          "false_merges": 0,
+          "total_diff_pairs": 608,
+          "rate": 0.0
+        }
+      },
+      "false_merges_by_run": {
+        "va_005": {
+          "false_merges": 3,
+          "total_diff_pairs": 156,
+          "rate": 0.01923
+        },
+        "va_012": {
+          "false_merges": 0,
+          "total_diff_pairs": 146,
+          "rate": 0.0
+        },
+        "va_036": {
+          "false_merges": 0,
+          "total_diff_pairs": 174,
+          "rate": 0.0
+        },
+        "va_042": {
+          "false_merges": 5,
+          "total_diff_pairs": 126,
+          "rate": 0.03968
+        },
+        "va_053": {
+          "false_merges": 0,
+          "total_diff_pairs": 133,
+          "rate": 0.0
+        },
+        "va_073": {
+          "false_merges": 0,
+          "total_diff_pairs": 2,
+          "rate": 0.0
+        }
+      },
+      "factory_false_episodes_per_fh": 6.4,
+      "factory_fp_duration_seconds": 217.0,
+      "factory_fp_normal_time_pct": 0.5258,
+      "factory_affected_intervals": 63,
+      "factory_affected_runs": 61,
+      "factory_median_delay_s": 3.0,
+      "by_scenario": {
+        "cascade_valve_stuck": {
+          "n_snapshots": 5400,
+          "same_pair_total": 39620,
+          "same_pair_recall": 0.92918,
+          "diff_pair_total": 0,
+          "false_merge_rate": null,
+          "comp_fpr": 0.07258
+        },
+        "isolated_bearing_wear": {
+          "n_snapshots": 6480,
+          "same_pair_total": 1521,
+          "same_pair_recall": 0.7449,
+          "diff_pair_total": 0,
+          "false_merge_rate": null,
+          "comp_fpr": 0.00051
+        },
+        "isolated_hx_fouling": {
+          "n_snapshots": 5400,
+          "same_pair_total": 1215,
+          "same_pair_recall": 0.89794,
+          "diff_pair_total": 0,
+          "false_merge_rate": null,
+          "comp_fpr": 0.00108
+        },
+        "normal_steady": {
+          "n_snapshots": 10800,
+          "same_pair_total": 0,
+          "same_pair_recall": null,
+          "diff_pair_total": 0,
+          "false_merge_rate": null,
+          "comp_fpr": 0.00034
+        },
+        "regime_transition": {
+          "n_snapshots": 8100,
+          "same_pair_total": 0,
+          "same_pair_recall": null,
+          "diff_pair_total": 0,
+          "false_merge_rate": null,
+          "comp_fpr": 0.00086
+        },
+        "sensor_flatline": {
+          "n_snapshots": 3240,
+          "same_pair_total": 0,
+          "same_pair_recall": null,
+          "diff_pair_total": 0,
+          "false_merge_rate": null,
+          "comp_fpr": 0.00845
+        },
+        "sensor_spike": {
+          "n_snapshots": 3240,
+          "same_pair_total": 0,
+          "same_pair_recall": null,
+          "diff_pair_total": 0,
+          "false_merge_rate": null,
+          "comp_fpr": 0.00324
+        },
+        "shared_power_sag": {
+          "n_snapshots": 5400,
+          "same_pair_total": 21803,
+          "same_pair_recall": 0.9102,
+          "diff_pair_total": 0,
+          "false_merge_rate": null,
+          "comp_fpr": 0.03589
+        },
+        "simultaneous_independent": {
+          "n_snapshots": 5940,
+          "same_pair_total": 1512,
+          "same_pair_recall": 0.84854,
+          "diff_pair_total": 737,
+          "false_merge_rate": 0.01085,
+          "comp_fpr": 0.00779
+        }
+      }
+    }
+  ],
+  "paired_run_bootstrap_95ci": {
+    "one_hop_vs_temporal_pair_f1": {
+      "metric": "f1",
+      "n_blocks": 100,
+      "n_boot": 1000,
+      "valid_draws": 1000,
+      "point_diff": -0.23637202543258534,
+      "ci95_low": -0.265799777115632,
+      "ci95_high": -0.20053739359858663,
+      "note": "Paired resampling across 100 independent blocks/runs (small n limits precision)."
+    },
+    "mlp_v2_vs_one_hop_pair_f1": {
+      "metric": "f1",
+      "n_blocks": 100,
+      "n_boot": 1000,
+      "valid_draws": 1000,
+      "point_diff": 0.5606582515067522,
+      "ci95_low": 0.534759351884947,
+      "ci95_high": 0.5862114478775908,
+      "note": "Paired resampling across 100 independent blocks/runs (small n limits precision)."
+    },
+    "mlp_v2_vs_temporal_pair_f1": {
+      "metric": "f1",
+      "n_blocks": 100,
+      "n_boot": 1000,
+      "valid_draws": 1000,
+      "point_diff": 0.3242862260741668,
+      "ci95_low": 0.27583921011913864,
+      "ci95_high": 0.3791107786698273,
+      "note": "Paired resampling across 100 independent blocks/runs (small n limits precision)."
+    }
+  },
+  "resources": {
+    "total_runtime_seconds": 92.906,
+    "peak_process_rss_mb": 1422.96
+  }
+}
