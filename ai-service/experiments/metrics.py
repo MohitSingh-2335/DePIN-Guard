@@ -1,0 +1,322 @@
+"""Point-level, event-level, and slice-based evaluation metrics (no point adjustment)."""
+
+from typing import Dict, List, Optional, Sequence, Tuple
+import numpy as np
+from sklearn.metrics import (
+    auc,
+    average_precision_score,
+    precision_recall_curve,
+    roc_auc_score,
+)
+
+
+def _safe_div(num: float, den: float) -> Optional[float]:
+    if den == 0:
+        return None
+    return float(num) / float(den)
+
+
+def extract_events(binary_mask: Sequence[int]) -> List[Tuple[int, int]]:
+    """Return half-open ``(start, end)`` index pairs for maximal runs of value 1."""
+    arr = np.asarray(binary_mask, dtype=np.int64)
+    if arr.ndim != 1:
+        raise ValueError("binary_mask must be 1D")
+    if arr.size == 0:
+        return []
+    padded = np.concatenate([[0], (arr != 0).astype(np.int64), [0]])
+    diffs = np.diff(padded)
+    starts = np.where(diffs == 1)[0]
+    ends = np.where(diffs == -1)[0]
+    return [(int(s), int(e)) for s, e in zip(starts, ends)]
+
+
+def compute_point_metrics(
+    y_true: Sequence[int],
+    y_pred: Sequence[int],
+    y_score: Optional[Sequence[float]] = None,
+) -> dict:
+    """Compute unadjusted point-level classification and ranking metrics.
+
+    Point adjustment (PA) is intentionally NOT applied here. Single-class and
+    zero-denominator cases return ``None`` with explicit notes instead of crashing
+    or silently reporting misleading zeros.
+    """
+    yt = np.asarray(y_true, dtype=np.int64)
+    yp = np.asarray(y_pred, dtype=np.int64)
+    if yt.ndim != 1 or yp.ndim != 1 or yt.shape != yp.shape:
+        raise ValueError("y_true and y_pred must be 1D arrays of equal length")
+    if yt.size == 0:
+        return {"n_total": 0, "notes": ["empty input"]}
+
+    notes: List[str] = []
+    tp = int(np.sum((yt == 1) & (yp == 1)))
+    fp = int(np.sum((yt == 0) & (yp == 1)))
+    tn = int(np.sum((yt == 0) & (yp == 0)))
+    fn = int(np.sum((yt == 1) & (yp == 0)))
+    n_pos = tp + fn
+    n_neg = tn + fp
+    n_total = len(yt)
+
+    accuracy = _safe_div(tp + tn, n_total)
+    precision = _safe_div(tp, tp + fp)
+    recall = _safe_div(tp, n_pos)
+    specificity = _safe_div(tn, n_neg)
+    fpr = _safe_div(fp, n_neg)
+    f1 = _safe_div(2 * tp, 2 * tp + fp + fn)
+
+    if precision is None:
+        notes.append("precision undefined (zero predicted positives)")
+    if recall is None:
+        notes.append("recall undefined (zero actual positives)")
+    if specificity is None:
+        notes.append("specificity undefined (zero actual negatives)")
+    if f1 is None:
+        notes.append("f1 undefined (tp=fp=fn=0)")
+
+    balanced_accuracy = None
+    if recall is not None and specificity is not None:
+        balanced_accuracy = 0.5 * (recall + specificity)
+    else:
+        notes.append("balanced_accuracy undefined (single-class ground truth)")
+
+    roc_auc = None
+    average_precision = None
+    pr_auc = None
+    if y_score is not None:
+        ys = np.asarray(y_score, dtype=np.float64)
+        if ys.shape != yt.shape:
+            raise ValueError("y_score length must match y_true")
+        if not np.all(np.isfinite(ys)):
+            raise ValueError("y_score contains NaN or infinite values")
+        if n_pos > 0 and n_neg > 0:
+            roc_auc = float(roc_auc_score(yt, ys))
+            average_precision = float(average_precision_score(yt, ys))
+            p_curve, r_curve, _ = precision_recall_curve(yt, ys)
+            # Trapezoidal PR-AUC is reported separately from Average Precision.
+            pr_auc = float(auc(r_curve, p_curve))
+        else:
+            notes.append("ranking metrics undefined (single-class ground truth)")
+
+    return {
+        "n_total": n_total,
+        "n_pos": n_pos,
+        "n_neg": n_neg,
+        "tp": tp,
+        "fp": fp,
+        "tn": tn,
+        "fn": fn,
+        "accuracy": accuracy,
+        "balanced_accuracy": balanced_accuracy,
+        "precision": precision,
+        "recall": recall,
+        "f1": f1,
+        "specificity": specificity,
+        "fpr": fpr,
+        "roc_auc": roc_auc,
+        "average_precision": average_precision,
+        "pr_auc_trapezoid": pr_auc,
+        "point_adjustment_applied": False,
+        "notes": notes,
+    }
+
+
+def compute_event_metrics(
+    y_true: Sequence[int],
+    y_pred: Sequence[int],
+    step_seconds: Optional[float] = None,
+    unit_label: str = "day",
+    run_ids: Optional[Sequence[str]] = None,
+) -> dict:
+    """Compute event-level detection rate, delay, and false-alert episodes.
+
+    Event definition:
+      - Ground-truth event: maximal contiguous run of ``y_true == 1`` within a single run.
+      - Alert episode: maximal contiguous run of ``y_pred == 1`` within a single run.
+      - A ground-truth event is *detected* if at least one ``y_pred == 1`` falls inside it;
+        its detection delay is ``first_pred_idx - event_start_idx`` (in steps; ``0`` = onset).
+      - A *false alert episode* is an alert episode that overlaps zero ground-truth events.
+    """
+    yt = np.asarray(y_true, dtype=np.int64)
+    yp = np.asarray(y_pred, dtype=np.int64)
+    if yt.ndim != 1 or yp.ndim != 1 or yt.shape != yp.shape:
+        raise ValueError("y_true and y_pred must be 1D arrays of equal length")
+    if run_ids is not None:
+        r_arr = np.asarray(run_ids, dtype=object)
+        if r_arr.shape != yt.shape:
+            raise ValueError("run_ids length must match y_true")
+    else:
+        r_arr = np.full(yt.shape, "__single__", dtype=object)
+
+    if yt.size == 0:
+        return {"n_events": 0, "notes": ["empty input"]}
+
+    n_events = 0
+    detected = 0
+    delays_steps: List[int] = []
+    n_false_episodes = 0
+
+    for rid in dict.fromkeys(r_arr.tolist()):
+        idx = np.flatnonzero(r_arr == rid)
+        rt = yt[idx]
+        rp = yp[idx]
+        true_events = extract_events(rt)
+        pred_episodes = extract_events(rp)
+
+        n_events += len(true_events)
+        for es, ee in true_events:
+            hits = np.flatnonzero(rp[es:ee] == 1)
+            if hits.size > 0:
+                detected += 1
+                delays_steps.append(int(hits[0]))
+
+        for ps, pe in pred_episodes:
+            if not np.any(rt[ps:pe] == 1):
+                n_false_episodes += 1
+
+    missed = n_events - detected
+    det_rate = _safe_div(detected, n_events)
+
+    delays_seconds = None
+    if step_seconds is not None and delays_steps:
+        delays_seconds = [float(d * step_seconds) for d in delays_steps]
+
+    unit_seconds = {"second": 1.0, "minute": 60.0, "hour": 3600.0, "day": 86400.0}.get(unit_label)
+    false_per_unit = None
+    duration_units = None
+    if step_seconds is not None and unit_seconds is not None:
+        duration_units = (len(yt) * float(step_seconds)) / unit_seconds
+        false_per_unit = _safe_div(n_false_episodes, duration_units)
+
+    return {
+        "n_events": int(n_events),
+        "detected_events": int(detected),
+        "missed_events": int(missed),
+        "event_detection_rate": det_rate,
+        "detection_delay_steps": delays_steps,
+        "median_delay_steps": float(np.median(delays_steps)) if delays_steps else None,
+        "mean_delay_steps": float(np.mean(delays_steps)) if delays_steps else None,
+        "max_delay_steps": int(max(delays_steps)) if delays_steps else None,
+        "median_delay_seconds": float(np.median(delays_seconds)) if delays_seconds else None,
+        "n_false_alert_episodes": int(n_false_episodes),
+        "duration_units": duration_units,
+        "unit_label": unit_label,
+        "false_alert_episodes_per_unit": false_per_unit,
+    }
+
+
+def compute_slice_metrics(
+    y_true: Sequence[int],
+    y_pred: Sequence[int],
+    expected_timestamps: int,
+    warmup_excluded: int = 0,
+    fault_types: Optional[Sequence[str]] = None,
+    regimes: Optional[Sequence] = None,
+    per_sensor_labels: Optional[Dict[str, Sequence[int]]] = None,
+) -> dict:
+    """Compute slice-based error analysis and coverage accounting."""
+    yt = np.asarray(y_true, dtype=np.int64)
+    yp = np.asarray(y_pred, dtype=np.int64)
+    n_scored = int(len(yt))
+    missing_preds = max(0, int(expected_timestamps) - n_scored - int(warmup_excluded))
+
+    result = {
+        "coverage": {
+            "expected_timestamps": int(expected_timestamps),
+            "scored_timestamps": n_scored,
+            "warmup_excluded": int(warmup_excluded),
+            "missing_predictions": int(missing_preds),
+            "coverage_ratio": _safe_div(n_scored, max(0, int(expected_timestamps) - int(warmup_excluded))),
+        },
+        "by_fault_type": "unavailable",
+        "by_sensor": "unavailable",
+        "by_regime": "unavailable",
+    }
+
+    if fault_types is not None:
+        ft_arr = np.asarray(fault_types, dtype=object)
+        if ft_arr.shape != yt.shape:
+            raise ValueError("fault_types length must match y_true")
+        by_ft = {}
+        unique_fts = sorted(set(str(v) for v in ft_arr.tolist() if v is not None))
+        for ft in unique_fts:
+            mask = np.array([str(v) == ft for v in ft_arr.tolist()], dtype=bool)
+            if not np.any(mask):
+                continue
+            by_ft[ft] = {
+                "n": int(np.sum(mask)),
+                "n_pos": int(np.sum(yt[mask] == 1)),
+                "detected": int(np.sum((yt[mask] == 1) & (yp[mask] == 1))),
+                "recall": _safe_div(int(np.sum((yt[mask] == 1) & (yp[mask] == 1))), int(np.sum(yt[mask] == 1))),
+                "fp": int(np.sum((yt[mask] == 0) & (yp[mask] == 1))),
+            }
+        result["by_fault_type"] = by_ft
+
+    if per_sensor_labels is not None:
+        by_sensor = {}
+        for sname, smask in sorted(per_sensor_labels.items()):
+            sarr = np.asarray(smask, dtype=np.int64)
+            if sarr.shape != yt.shape:
+                raise ValueError(f"per_sensor_labels[{sname!r}] length must match y_true")
+            n_s_pos = int(np.sum(sarr == 1))
+            det = int(np.sum((sarr == 1) & (yp == 1)))
+            by_sensor[sname] = {
+                "n_sensor_anomalies": n_s_pos,
+                "detected_at_timestamp": det,
+                "recall": _safe_div(det, n_s_pos),
+            }
+        result["by_sensor"] = by_sensor
+
+    if regimes is not None:
+        reg_arr = np.asarray(regimes, dtype=object)
+        if reg_arr.shape != yt.shape:
+            raise ValueError("regimes length must match y_true")
+        by_reg = {}
+        for reg in sorted(set(str(v) for v in reg_arr.tolist())):
+            mask = np.array([str(v) == reg for v in reg_arr.tolist()], dtype=bool)
+            by_reg[reg] = compute_point_metrics(yt[mask], yp[mask])
+        result["by_regime"] = by_reg
+
+    return result
+
+
+def count_torch_parameters(model) -> dict:
+    """Return total and trainable parameter counts for a PyTorch nn.Module."""
+    total = int(sum(p.numel() for p in model.parameters()))
+    trainable = int(sum(p.numel() for p in model.parameters() if p.requires_grad))
+    return {"total_params": total, "trainable_params": trainable}
+
+
+def make_result_record(
+    experiment_id: str,
+    dataset: str,
+    split: str,
+    model_name: str,
+    seed: int,
+    window_length: Optional[int],
+    features: Sequence[str],
+    threshold_rule: str,
+    threshold_value: Optional[float],
+    point_metrics: dict,
+    event_metrics: dict,
+    slice_metrics: dict,
+    resources: dict,
+    notes: Optional[List[str]] = None,
+) -> dict:
+    """Build a uniform JSON-serializable experiment result record."""
+    return {
+        "schema_version": "1.0",
+        "experiment_id": experiment_id,
+        "dataset": dataset,
+        "split": split,
+        "model_name": model_name,
+        "seed": int(seed),
+        "window_length": int(window_length) if window_length is not None else None,
+        "features": list(features),
+        "threshold_rule": threshold_rule,
+        "threshold_value": float(threshold_value) if threshold_value is not None else None,
+        "point_metrics": point_metrics,
+        "event_metrics": event_metrics,
+        "slice_metrics": slice_metrics,
+        "resources": resources,
+        "notes": list(notes or []),
+    }
