@@ -4,6 +4,15 @@ Notable milestones and fixes for `DePIN-Guard`. Small formatting and chore edits
 
 ---
 
+## [1.4.2] - 2026-12-26
+
+### Changed
+- Merged PR #4 (`b07da7f`, CI `#51938788089` passing with `41` pytest tests): retired runtime `DeviceGCN` loading and `BackgroundScheduler` (`DG-19`, dropped unused `APScheduler`), reporting `active_models_count: 1` while preserving all offline `ai-service/` GNN files/checkpoint/tests and adding an `OFFLINE RESEARCH ONLY` DeviceGCN section to `AIAnalysisPage.jsx` plus reproducible demo commands and future roadmap in [`docs/reports/ai_evaluation.md`](docs/reports/ai_evaluation.md).
+- Loaded `lstm_autoencoder.pth` with `weights_only=True`, corrected `kW` -> `kWh` alert copy (`backend/ai_engine.py`), fixed `docker-compose.yml` double-path `BACKEND_URL` + `iot/data_ingestor.py` URL normalization/3-decimal `current_avg`/`CONTINUOUS_LOOP=false`/bounded backoff, made `run.py` fail fast on timeout or child exit, removed dead `/api/api/*` aliases (`404` verified live), and expanded CI `py_compile` to 16 files.
+- Raised Atlas SRV timeouts to `10000ms`, kept `/api/health` lightweight (`200`), switched `/health` to cached Org 2 status with `cache_age_seconds` (zero live Neon pings), added `/ready` (`200` / `503` readiness verified live with `app_env: "production"` and `mongodb_connected: true`), failed closed (`503`) on write/reset paths when production MongoDB is unavailable, and verified live post-merge `/api/ai-analysis` (`active_models_count: 1`, zero `gnn_*` fields) plus `/api/blockchain/verify` (`68/68` `VERIFIED`, `67` dual-signed, `SYNCED`, `cache_age_seconds: 0`, `issues: []`).
+
+---
+
 ## [1.4.1] - 2026-12-26
 
 ### Security
