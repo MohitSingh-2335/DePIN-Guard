@@ -1,0 +1,409 @@
+{
+  "schema_version": "1.0",
+  "simulator_version": "1.0.0",
+  "dataset_version": "virtual_factory_v1",
+  "data_root_relative": "data_external/virtual_factory_v1",
+  "components_count": 6,
+  "sensors_count": 17,
+  "edges_count": 7,
+  "run_duration_s": 600.0,
+  "dt_s": 1.0,
+  "common_warmup_steps": 60,
+  "primary_label_rule": {
+    "sigma_mult": 3.0,
+    "min_consecutive": 3,
+    "spike_min_consecutive": 1
+  },
+  "allowlist_sensors": {
+    "C0": [
+      "C0.bus_voltage_v",
+      "C0.total_current_a"
+    ],
+    "C1": [
+      "C1.level_m",
+      "C1.inflow_lps"
+    ],
+    "C2": [
+      "C2.flow_lps",
+      "C2.discharge_bar",
+      "C2.current_a",
+      "C2.vibration_mms"
+    ],
+    "C3": [
+      "C3.valve_pos_pct",
+      "C3.outlet_bar",
+      "C3.delta_p_bar"
+    ],
+    "C4": [
+      "C4.level_m",
+      "C4.temp_c",
+      "C4.outflow_lps"
+    ],
+    "C5": [
+      "C5.outlet_temp_c",
+      "C5.coolant_flow_lps",
+      "C5.current_a"
+    ]
+  },
+  "allowlist_context": [
+    "regime_command",
+    "demand_setpoint_lps",
+    "ambient_temp_c"
+  ],
+  "fault_param_distributions": {
+    "bearing_wear": {
+      "severity": [
+        0.25,
+        1.0
+      ],
+      "duration_s": [
+        80.0,
+        170.0
+      ],
+      "ramp_s": [
+        10.0,
+        40.0
+      ]
+    },
+    "hx_fouling": {
+      "severity": [
+        0.2,
+        0.8
+      ],
+      "duration_s": [
+        80.0,
+        170.0
+      ],
+      "ramp_s": [
+        15.0,
+        45.0
+      ]
+    },
+    "power_sag": {
+      "severity": [
+        0.06,
+        0.22
+      ],
+      "duration_s": [
+        80.0,
+        170.0
+      ],
+      "ramp_s_options": [
+        "step_0",
+        [
+          5.0,
+          20.0
+        ]
+      ]
+    },
+    "valve_stuck_closed": {
+      "severity": [
+        0.2,
+        0.5
+      ],
+      "duration_s": [
+        80.0,
+        170.0
+      ],
+      "ramp_s": [
+        0.0,
+        0.0
+      ]
+    },
+    "sensor_flatline": {
+      "duration_s": [
+        40.0,
+        100.0
+      ],
+      "targets": [
+        "C0.bus_voltage_v",
+        "C2.flow_lps",
+        "C4.temp_c",
+        "C5.outlet_temp_c"
+      ]
+    },
+    "sensor_spike": {
+      "duration_s": [
+        2.0,
+        6.0
+      ],
+      "sigma_mult": [
+        8.0,
+        40.0
+      ],
+      "targets": [
+        "C0.bus_voltage_v",
+        "C2.discharge_bar",
+        "C2.flow_lps",
+        "C4.temp_c"
+      ]
+    },
+    "vessel_leak_locked_test_only": {
+      "severity": [
+        0.8,
+        3.5
+      ],
+      "duration_s": [
+        80.0,
+        170.0
+      ],
+      "ramp_s": [
+        5.0,
+        30.0
+      ]
+    },
+    "start_s_range": [
+      110.0,
+      250.0
+    ],
+    "base_ambient_c_range": [
+      16.0,
+      29.0
+    ]
+  },
+  "held_out_fault_family": "vessel_leak",
+  "held_out_note": "Excluded from train/val model development; previously checked mechanically on isolated dev seed 999.",
+  "splits": {
+    "train": {
+      "split_name": "train",
+      "seed_range": [
+        1000,
+        1099
+      ],
+      "n_runs": 100,
+      "rows_per_run": 600,
+      "total_telemetry_rows": 60000,
+      "telemetry_columns": [
+        "run_id",
+        "timestamp_s",
+        "iso_timestamp",
+        "regime_command",
+        "demand_setpoint_lps",
+        "ambient_temp_c",
+        "C0.bus_voltage_v",
+        "C0.total_current_a",
+        "C1.level_m",
+        "C1.inflow_lps",
+        "C2.flow_lps",
+        "C2.discharge_bar",
+        "C2.current_a",
+        "C2.vibration_mms",
+        "C3.valve_pos_pct",
+        "C3.outlet_bar",
+        "C3.delta_p_bar",
+        "C4.level_m",
+        "C4.temp_c",
+        "C4.outflow_lps",
+        "C5.outlet_temp_c",
+        "C5.coolant_flow_lps",
+        "C5.current_a"
+      ],
+      "all_values_finite": true,
+      "max_mass_err_tank1_m3": 0.0,
+      "max_mass_err_tank2_m3": 2.2093438190040615e-14,
+      "sealed": false,
+      "files": {
+        "telemetry.csv.gz": {
+          "bytes": 9661087,
+          "sha256": "de4fbf0c785475eef97a00c79e560df1a2c0fe1d19f25fe7092d5ee193032f4b"
+        },
+        "labels_by_component.csv.gz": {
+          "bytes": 158755,
+          "sha256": "3c99a24c7dee2b0e9c7f5dfd84dd78a35ddf04a5bafa85e0fbac6fce78afc67d"
+        },
+        "ground_truth.json": {
+          "bytes": 393802,
+          "sha256": "2ac1c07a9369ce14ae8ba52e92ea94b0672602c5d70d0ecc545cebf971959baf"
+        }
+      },
+      "scenario_counts_spec": {
+        "normal_steady": 20,
+        "regime_transition": 15,
+        "isolated_bearing_wear": 12,
+        "isolated_hx_fouling": 10,
+        "shared_power_sag": 10,
+        "cascade_valve_stuck": 10,
+        "simultaneous_independent": 11,
+        "sensor_flatline": 6,
+        "sensor_spike": 6
+      },
+      "positive_affected_counts": {
+        "C0": 8004,
+        "C1": 6537,
+        "C2": 9549,
+        "C3": 7118,
+        "C4": 4313,
+        "C5": 5580
+      },
+      "recovery_step_counts": {
+        "C0": 1567,
+        "C1": 4014,
+        "C2": 4097,
+        "C3": 4493,
+        "C4": 2417,
+        "C5": 1467
+      },
+      "incomplete_recovery_runs": {
+        "C0": 0,
+        "C1": 6,
+        "C2": 6,
+        "C3": 8,
+        "C4": 9,
+        "C5": 0
+      }
+    },
+    "val": {
+      "split_name": "val",
+      "seed_range": [
+        2000,
+        2099
+      ],
+      "n_runs": 100,
+      "rows_per_run": 600,
+      "total_telemetry_rows": 60000,
+      "telemetry_columns": [
+        "run_id",
+        "timestamp_s",
+        "iso_timestamp",
+        "regime_command",
+        "demand_setpoint_lps",
+        "ambient_temp_c",
+        "C0.bus_voltage_v",
+        "C0.total_current_a",
+        "C1.level_m",
+        "C1.inflow_lps",
+        "C2.flow_lps",
+        "C2.discharge_bar",
+        "C2.current_a",
+        "C2.vibration_mms",
+        "C3.valve_pos_pct",
+        "C3.outlet_bar",
+        "C3.delta_p_bar",
+        "C4.level_m",
+        "C4.temp_c",
+        "C4.outflow_lps",
+        "C5.outlet_temp_c",
+        "C5.coolant_flow_lps",
+        "C5.current_a"
+      ],
+      "all_values_finite": true,
+      "max_mass_err_tank1_m3": 0.0,
+      "max_mass_err_tank2_m3": 1.3988810110276972e-14,
+      "sealed": false,
+      "files": {
+        "telemetry.csv.gz": {
+          "bytes": 9658243,
+          "sha256": "f2cb8fcb9fc93cc16ef3cc0d982b519c2118eb098d40988a6504115d287bc865"
+        },
+        "labels_by_component.csv.gz": {
+          "bytes": 158618,
+          "sha256": "0989160f10747e50b4321a6cccef31c1c34860abad2106363c5c1d26675cc980"
+        },
+        "ground_truth.json": {
+          "bytes": 393574,
+          "sha256": "7d415553cd586e88f49f4bf23a1592d3bd409fba9bcda9ca7977aaf8381d4a6c"
+        }
+      },
+      "scenario_counts_spec": {
+        "normal_steady": 20,
+        "regime_transition": 15,
+        "isolated_bearing_wear": 12,
+        "isolated_hx_fouling": 10,
+        "shared_power_sag": 10,
+        "cascade_valve_stuck": 10,
+        "simultaneous_independent": 11,
+        "sensor_flatline": 6,
+        "sensor_spike": 6
+      },
+      "positive_affected_counts": {
+        "C0": 8068,
+        "C1": 6701,
+        "C2": 9692,
+        "C3": 7245,
+        "C4": 4949,
+        "C5": 5350
+      },
+      "recovery_step_counts": {
+        "C0": 1789,
+        "C1": 4448,
+        "C2": 4593,
+        "C3": 4923,
+        "C4": 3342,
+        "C5": 1543
+      },
+      "incomplete_recovery_runs": {
+        "C0": 0,
+        "C1": 4,
+        "C2": 4,
+        "C3": 7,
+        "C4": 12,
+        "C5": 1
+      }
+    },
+    "locked_test": {
+      "split_name": "locked_test",
+      "seed_range": [
+        3000,
+        3099
+      ],
+      "n_runs": 100,
+      "rows_per_run": 600,
+      "total_telemetry_rows": 60000,
+      "telemetry_columns": [
+        "run_id",
+        "timestamp_s",
+        "iso_timestamp",
+        "regime_command",
+        "demand_setpoint_lps",
+        "ambient_temp_c",
+        "C0.bus_voltage_v",
+        "C0.total_current_a",
+        "C1.level_m",
+        "C1.inflow_lps",
+        "C2.flow_lps",
+        "C2.discharge_bar",
+        "C2.current_a",
+        "C2.vibration_mms",
+        "C3.valve_pos_pct",
+        "C3.outlet_bar",
+        "C3.delta_p_bar",
+        "C4.level_m",
+        "C4.temp_c",
+        "C4.outflow_lps",
+        "C5.outlet_temp_c",
+        "C5.coolant_flow_lps",
+        "C5.current_a"
+      ],
+      "all_values_finite": true,
+      "max_mass_err_tank1_m3": 0.0,
+      "max_mass_err_tank2_m3": 1.942890293094024e-14,
+      "sealed": true,
+      "files": {
+        "telemetry.csv.gz": {
+          "bytes": 9666524,
+          "sha256": "a69b5f68e4597f7f268e488b351ed05cc1ebc13fe887cb5ea19dfd023a86da2e"
+        },
+        "labels_by_component.csv.gz": {
+          "bytes": 158260,
+          "sha256": "b42d67e9e1eb70505a223204f7e8ccaea77c2f1677acf2d591234dfb8104290d"
+        },
+        "ground_truth.json": {
+          "bytes": 394334,
+          "sha256": "0cb4f8abdd255054acc8a64885f32d5670a032f98451969694702f81364f1d01"
+        }
+      },
+      "scenario_counts_spec": {
+        "normal_steady": 16,
+        "regime_transition": 14,
+        "isolated_bearing_wear": 10,
+        "isolated_hx_fouling": 8,
+        "shared_power_sag": 9,
+        "cascade_valve_stuck": 9,
+        "simultaneous_independent": 10,
+        "sensor_flatline": 6,
+        "sensor_spike": 6,
+        "heldout_vessel_leak": 12
+      }
+    }
+  }
+}
