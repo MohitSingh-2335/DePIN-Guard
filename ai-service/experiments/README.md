@@ -53,7 +53,9 @@ python ai-service/experiments/virtual_factory/run_local_baselines.py
 python ai-service/experiments/virtual_factory/local_lstm_eval.py
 python ai-service/experiments/virtual_factory/crossfit_evidence.py
 python ai-service/experiments/virtual_factory/incident_correlation_baselines.py
-pytest tests/test_ml_data_pipeline.py tests/test_ml_baselines.py tests/test_ml_lstm.py tests/test_ml_prefix_stability.py tests/test_virtual_factory.py tests/test_virtual_factory_dataset_and_baselines.py tests/test_virtual_factory_local_lstm.py tests/test_virtual_factory_correlation.py -v
+python ai-service/experiments/virtual_factory/temporal_attribution.py
+python ai-service/experiments/virtual_factory/corrected_correlation_eval.py
+pytest tests/test_ml_data_pipeline.py tests/test_ml_baselines.py tests/test_ml_lstm.py tests/test_ml_prefix_stability.py tests/test_virtual_factory.py tests/test_virtual_factory_dataset_and_baselines.py tests/test_virtual_factory_local_lstm.py tests/test_virtual_factory_correlation.py tests/test_virtual_factory_audit_corrections.py -v
 ```
 
 ## Offline LSTM & Revised Baseline Artifacts
@@ -78,7 +80,10 @@ Isolated 6-component open once-through feed-and-cooling simulator (`C0: Power_Bu
 - `ai-service/experiments/virtual_factory/run_local_baselines.py`: evaluates `7` simple per-component detectors (`always_normal`, `minmax_oob`, `regime_minmax_oob`, `constant_mean_mse`, `causal_persistence`, `causal_rolling_mean`, `isolation_forest`) on `train`/`val` only and saves `results/virtual_factory_baseline_results.json`.
 - `ai-service/experiments/virtual_factory/local_lstm_eval.py`: trains `12` small local PyTorch models (`6` components x `{BottleneckLSTMAutoencoder, OneStepLSTMForecaster}`, `L=30, h=16, z=4`) on the deterministic `25 fit / 5 es / 5 cal` clean-train run split, adds the causal sensor-stagnation check, reports component-hour / factory-hour / macro metrics, exports synchronized `data_external/virtual_factory_v1/local_evidence_val.csv.gz` (gitignored, no ground truth), updates `checkpoints_manifest.json` (`40` checkpoints total), and saves `results/virtual_factory_lstm_results.json`.
 - `ai-service/experiments/virtual_factory/crossfit_evidence.py`: runs `5`-fold run-grouped cross-fitting for the provisionally selected heterogeneous detector mix (`C0/C3` global min/max, `C1` regime min/max, `C2` AE, `C4/C5` FC; `15` neural fits), adds causal `k=3` persistence filtering and safe zero-inflated score normalization, writes gitignored `evidence_train_oof.csv.gz` and `evidence_val.csv.gz`, and saves `results/virtual_factory_crossfit_evidence_summary.json`.
-- `ai-service/experiments/virtual_factory/incident_correlation_baselines.py`: evaluates `4` non-graph incident-correlation baselines (`independent_no_grouping`, `temporal_coincidence_10s`, `one_hop_topology_10s`, and `matched_nongraph_mlp`) plus heuristic single-origin ranking on `val` and saves `results/virtual_factory_incident_correlation_baselines.json`.
+- `ai-service/experiments/virtual_factory/incident_correlation_baselines.py`: historical static run-level attribution baseline results (`results/virtual_factory_incident_correlation_baselines.json`, preserved as provisional).
+- `ai-service/experiments/virtual_factory/temporal_attribution.py`: builds the timestamp-specific `attribution_v2` overlay (`train`/`val` only under `data_external/virtual_factory_v1/attribution_v2/`) with validity masking for combined-only/cancelled pairs (`results/virtual_factory_attribution_v2_summary.json`).
+- `ai-service/experiments/virtual_factory/corrected_correlation_eval.py`: recomputes non-graph baselines and `matched_nongraph_mlp_v2` on `attribution_v2` with exact `(run_id, timestamp_s)` alignment, validity-masked loss/metrics, full saved weights/scaler/predictions outside Git (`data_external/virtual_factory_v1/models/matched_mlp_v2/`), and corrected terminology (`results/virtual_factory_corrected_correlation_results.json`).
+- `ai-service/experiments/virtual_factory/GNN_CONTRACT.md`: frozen architecture contract for the next single compact pure-PyTorch relational GNN experiment and `no_edge_gnn` ablation (no GNN code yet).
 - Future split seeds (`FIXED_FUTURE_SPLIT_PROTOCOL`) reserve `3000..3099` and `vessel_leak` as sealed `locked_test` (generated and sealed outside Git; untouched by development loaders). Explicitly synthetic educational physics, not a validated digital twin.
 
 ## Baseline Summary Table
