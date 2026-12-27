@@ -113,6 +113,11 @@ export default function SettingsPage() {
       let profileData = {};
       try {
         const res = await authFetch('/profile');
+        if (res && res.status === 401) {
+          clearAuthStorage();
+          window.location.href = '/login';
+          return;
+        }
         if (res && res.ok) {
           const { profile = {} } = await res.json();
           profileData = profile;
@@ -222,6 +227,8 @@ export default function SettingsPage() {
       return setPwMsg({ text: 'All fields are required.', type: 'error' });
     if (pw.newPass.length < 8)
       return setPwMsg({ text: 'Minimum 8 characters required.', type: 'error' });
+    if (new TextEncoder().encode(pw.current).length > 72 || new TextEncoder().encode(pw.newPass).length > 72)
+      return setPwMsg({ text: 'Password must not exceed 72 UTF-8 bytes.', type: 'error' });
     if (pw.newPass !== pw.confirm)
       return setPwMsg({ text: 'Passwords do not match.', type: 'error' });
 
@@ -233,13 +240,20 @@ export default function SettingsPage() {
           new_password: pw.newPass,
         }),
       });
+      if (res && res.status === 401) {
+        clearAuthStorage();
+        window.location.href = '/login';
+        return;
+      }
       const data = await res.json();
       if (!res.ok) {
         throw new Error(data.detail || 'Failed to update password');
       }
-      setPwMsg({ text: 'Password successfully updated in MongoDB!', type: 'success' });
+      clearAuthStorage();
+      setPwMsg({ text: 'Password updated. Please sign in again.', type: 'success' });
       setPw({ current: '', newPass: '', confirm: '', show: false });
-      toast.success('Password changed successfully!');
+      toast.success('Password updated. Please sign in again.');
+      setTimeout(() => { window.location.href = '/login'; }, 800);
     } catch (err) {
       setPwMsg({ text: err.message || 'Error updating password', type: 'error' });
       toast.error(err.message || 'Password update failed');
@@ -280,7 +294,6 @@ export default function SettingsPage() {
         return;
       }
       clearAuthStorage();
-      localStorage.clear();
       toast.success('Account deleted. Redirecting…');
       setTimeout(() => { window.location.href = '/login'; }, 1200);
     } else if (typed !== null) {
