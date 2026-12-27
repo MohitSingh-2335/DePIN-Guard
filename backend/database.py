@@ -164,7 +164,7 @@ class FraudAlertModel(BaseModel):
     alert_type: str
     severity: str
     message: str
-    recommendation: str = "Inspect physical equipment and verify sensor calibration."
+    recommendation: str = "Have authorized personnel review sensor readings and calibration; root cause is not determined automatically."
     confidence: float = 0.0
     resolved: bool = False
     anchored: bool = True
