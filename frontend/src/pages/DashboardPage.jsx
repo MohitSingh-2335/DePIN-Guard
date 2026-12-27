@@ -199,7 +199,7 @@ const DashboardPage = () => {
       time: latest
         ? (latest.time || (latest.timestamp ? formatUtcTimestamp(latest.timestamp, false) : null))
         : lastLiveTick,
-      status_short: latest?.status_short || (latest ? (latest.status === 'critical' ? 'Observed reading above threshold' : 'Within configured threshold') : 'Awaiting first telemetry sample'),
+      status_short: latest?.status_short || (latest ? (latest.status === 'critical' ? 'Anomaly score exceeds the configured threshold.' : 'Observed readings are within the configured anomaly threshold.') : 'Awaiting telemetry data'),
       data_origin: latest?.data_origin || 'missing',
       hasData,
     };
@@ -488,11 +488,13 @@ const DashboardPage = () => {
                   threshold={data.threshold || 0.163046}
                   confidence={data.confidence}
                   recommendations={
-                    data.status === 'critical'
-                      ? ['Have authorized personnel review the observed sensor readings', 'Verify sensor calibration before taking physical action', 'Check Audit-Log Explorer for actual anchoring and peer status']
-                      : data.status === 'warning'
-                        ? ['Review recent readings and score trend with authorized personnel', 'Verify sensor calibration']
-                        : ['No automatic action triggered', 'Within configured threshold (not a guarantee of safety)']
+                    !data.hasData
+                      ? ['Awaiting telemetry data']
+                      : data.status === 'critical'
+                        ? ['Review the recorded measurements with authorized personnel', 'The model does not determine physical root cause', 'Check Audit-Log Explorer for actual anchoring and peer status']
+                        : data.status === 'warning'
+                          ? ['Review the recorded measurements with authorized personnel', 'The model does not determine physical root cause']
+                          : ['No anomaly was detected by the current model', 'Observed readings are within the configured anomaly threshold']
                   }
                   timestamp={data.time}
                 />
