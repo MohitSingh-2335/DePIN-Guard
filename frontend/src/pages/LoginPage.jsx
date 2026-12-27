@@ -79,10 +79,11 @@ const LoginPage = () => {
       localStorage.setItem('savedEmail', normalizedEmail);
       localStorage.setItem('userEmail', normalizedEmail);
       
-      // Store user profile from auth service response
-      storeUserProfile({ 
-        email: normalizedEmail, 
-        full_name: data.full_name || normalizedEmail 
+      // Store user profile from auth service response (reset empty phone cleanly)
+      storeUserProfile({
+        email: normalizedEmail,
+        full_name: data.full_name || normalizedEmail,
+        phone: data.phone || '',
       });
 
       navigate('/dashboard');
