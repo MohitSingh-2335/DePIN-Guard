@@ -50,7 +50,7 @@ async def connect_to_mongo():
     global mongodb_client, db, _last_db_error
     if AsyncClient is None:
         db = None
-        _last_db_error = "MongoDB driver not installed"
+        _last_db_error = "driver_unavailable"
         print("MongoDB driver not installed. Running with local in-memory fallback.")
         return
 
@@ -76,8 +76,8 @@ async def connect_to_mongo():
         await create_indexes()
     except Exception as exc:
         db = None
-        _last_db_error = str(exc)
-        print(f"MongoDB not reachable ({exc}). Running with local in-memory fallback.")
+        _last_db_error = "connection_failed"
+        print(f"MongoDB not reachable ({type(exc).__name__}). Running with local in-memory fallback.")
 
 
 def is_mongo_connected() -> bool:
