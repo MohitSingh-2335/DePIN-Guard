@@ -69,8 +69,8 @@ const Layout = ({ children }) => {
     return () => document.removeEventListener('keydown', handleEsc);
   }, []);
 
-  const userName  = localStorage.getItem('userName') || localStorage.getItem('username') || localStorage.getItem('user') || 'Admin User';
-  const userEmail = localStorage.getItem('userEmail') || localStorage.getItem('email') || 'admin@iot.com';
+  const userName  = localStorage.getItem('userName') || localStorage.getItem('username') || localStorage.getItem('user') || 'Signed-in User';
+  const userEmail = localStorage.getItem('userEmail') || localStorage.getItem('email') || '';
 
   const handleSearch = (e) => {
     e.preventDefault();
@@ -100,7 +100,6 @@ const Layout = ({ children }) => {
   const handleLogout = () => {
     if (window.confirm('Are you sure you want to logout?')) {
       clearAuthStorage();
-      localStorage.removeItem('security_unlocked');
       navigate('/login');
     }
   };
