@@ -1,4 +1,5 @@
 import asyncio
+import os
 import time
 from fastapi import APIRouter, HTTPException, WebSocket, WebSocketDisconnect
 
@@ -14,6 +15,10 @@ last_viewer_activity = 0.0
 _wakeup_loop = None
 _wakeup_event = None
 WS_REVALIDATE_SECONDS = 5.0
+
+
+def _is_dev_mode() -> bool:
+    return os.getenv("APP_ENV", "production").strip().lower() == "dev"
 
 
 def mark_viewer_activity():
@@ -42,6 +47,11 @@ def is_viewer_active(active_window_seconds: float = 300.0) -> bool:
 
 @router.websocket("/ws/live")
 async def websocket_endpoint(websocket: WebSocket):
+    # Supported browser monitoring outside dev uses authenticated HTTP polling only
+    if not _is_dev_mode():
+        await websocket.close(code=1008)
+        return
+
     # Never accept reusable bearer tokens in URL query parameters
     if "token" in websocket.query_params:
         await websocket.close(code=1008)
@@ -73,16 +83,22 @@ async def websocket_endpoint(websocket: WebSocket):
         except Exception:
             pass
 
+    next_revalidate = time.monotonic() + WS_REVALIDATE_SECONDS
     try:
         while True:
-            try:
-                await asyncio.wait_for(websocket.receive_text(), timeout=WS_REVALIDATE_SECONDS)
-            except asyncio.TimeoutError:
+            remaining = next_revalidate - time.monotonic()
+            if remaining <= 0:
                 try:
                     await validate_active_access_token(token)
                 except HTTPException:
                     await websocket.close(code=1008)
                     break
+                next_revalidate = time.monotonic() + WS_REVALIDATE_SECONDS
+                continue
+            try:
+                await asyncio.wait_for(websocket.receive_text(), timeout=remaining)
+            except asyncio.TimeoutError:
+                pass
     except (WebSocketDisconnect, Exception):
         pass
     finally:
