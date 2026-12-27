@@ -8,9 +8,9 @@ import database as db_mod
 from database import get_canonical_stats
 
 try:
-    from ai_engine import sanitize_advisory_text
+    from ai_engine import normalize_advisory_fields
 except ImportError:
-    from backend.ai_engine import sanitize_advisory_text
+    from backend.ai_engine import normalize_advisory_fields
 
 try:
     from routes.auth import limiter, require_admin_jwt, require_user_jwt
@@ -167,6 +167,7 @@ async def get_all_fraud_alerts(device_id: Optional[str] = None, limit: int = 100
             raw_sev = str(sdoc.get("severity") or "medium").strip().lower()
             sev = raw_sev if raw_sev in allowed_severities else "medium"
 
+            _, safe_desc, safe_rec = normalize_advisory_fields(True, loss=loss_val, threshold=thresh_val)
             formatted_alerts.append({
                 "id": sid,
                 "type": "anomaly_excursion",
@@ -178,11 +179,8 @@ async def get_all_fraud_alerts(device_id: Optional[str] = None, limit: int = 100
                 "timestamp": ts_iso,
                 "severity": sev,
                 "resolved": is_res,
-                "message": sanitize_advisory_text(sdoc.get("description")) or (
-                    f"Observed sensor deviation on {sdoc.get('device_id')} "
-                    f"(Temp: {sdoc.get('temperature')}°C, Vib: {sdoc.get('vibration')} mm/s, Energy: {sdoc.get('power_usage')} kWh)"
-                ),
-                "recommendation": sanitize_advisory_text(sdoc.get("recommendation")) or "Have authorized personnel inspect sensor calibration and equipment state.",
+                "message": safe_desc,
+                "recommendation": safe_rec,
             })
 
         return {
