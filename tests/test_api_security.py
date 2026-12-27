@@ -504,6 +504,7 @@ class _FakeDb:
 
 def test_fraud_report_user_ownership_and_admin_only_resolve_matrix(client, monkeypatch):
     import database as db_mod
+    from routes import auth as auth_mod
     from routes import fraud as fraud_mod
 
     user_headers = _login_user_headers(client, "reporter.user@example.com")
@@ -520,9 +521,11 @@ def test_fraud_report_user_ownership_and_admin_only_resolve_matrix(client, monke
     assert client.post("/api/fraud-alerts/missing-id/resolve", headers=admin_headers).status_code == 503
 
     fake_db = _FakeDb()
+    u_rec = auth_mod.fallback_users["reporter.user@example.com"]
+    a_rec = auth_mod.fallback_users["resolver.admin@example.com"]
     fake_db["users"].docs.extend([
-        {"_id": "u1", "email": "reporter.user@example.com", "role": "user"},
-        {"_id": "a1", "email": "resolver.admin@example.com", "role": "admin"},
+        {"_id": "u1", "email": "reporter.user@example.com", "role": "user", "account_id": u_rec["account_id"], "token_version": u_rec["token_version"]},
+        {"_id": "a1", "email": "resolver.admin@example.com", "role": "admin", "account_id": a_rec["account_id"], "token_version": a_rec["token_version"]},
     ])
     fake_db["sensor_data"].docs.append({"_id": "sensor-1", "device_id": "Device-002", "is_anomaly": True, "resolved": False})
     monkeypatch.setattr(db_mod, "db", fake_db)
@@ -664,5 +667,180 @@ def test_pr4_aliases_removed_health_readiness_and_prod_db_down_503(client, monke
     assert rd["ready"] is True
     assert rd["degraded"] is True
     assert rd["org2_ready"] is False
+
+
+def test_public_signup_disabled_blocks_all_registration_aliases(client, monkeypatch):
+    import main as backend_main
+
+    if hasattr(backend_main.limiter, "reset"):
+        backend_main.limiter.reset()
+    for mode in ("false", "", None):
+        if mode is None:
+            monkeypatch.delenv("ALLOW_PUBLIC_SIGNUP", raising=False)
+        else:
+            monkeypatch.setenv("ALLOW_PUBLIC_SIGNUP", mode)
+        for idx, route in enumerate(("/signup", "/register", "/api/signup", "/api/register")):
+            resp = client.post(
+                route,
+                json={
+                    "email": f"blocked{idx}@example.com",
+                    "password": "TestPassword123",
+                    "full_name": "Blocked User",
+                },
+            )
+            assert resp.status_code == 403, f"Expected 403 on {route} with ALLOW_PUBLIC_SIGNUP={mode!r}, got {resp.status_code}"
+
+
+def test_signup_normalizes_email_and_handles_concurrent_duplicate_key(client, monkeypatch):
+    import database as db_mod
+    import main as backend_main
+    from pymongo.errors import DuplicateKeyError
+
+    if hasattr(backend_main.limiter, "reset"):
+        backend_main.limiter.reset()
+    monkeypatch.setenv("ALLOW_PUBLIC_SIGNUP", "true")
+
+    r1 = client.post("/api/signup", json={"email": "  Mixed.Case@Example.COM ", "password": "TestPassword123"})
+    assert r1.status_code == 200
+    assert r1.json()["email"] == "mixed.case@example.com"
+
+    r2 = client.post("/register", json={"email": "mixed.case@example.com", "password": "TestPassword123"})
+    assert r2.status_code == 409
+
+    # Simulate race where find_one misses and MongoDB unique index rejects concurrent insert
+    class _RaceUsersCol:
+        async def find_one(self, query):
+            return None
+
+        async def insert_one(self, doc):
+            raise DuplicateKeyError("E11000 duplicate key error")
+
+    class _RaceDb:
+        def __getitem__(self, name):
+            return _RaceUsersCol()
+
+    monkeypatch.setattr(db_mod, "db", _RaceDb())
+    r_race = client.post("/api/signup", json={"email": "race@example.com", "password": "TestPassword123"})
+    assert r_race.status_code == 409
+
+
+def test_password_utf8_72_byte_boundary_on_signup_login_and_change(client, monkeypatch):
+    import main as backend_main
+
+    if hasattr(backend_main.limiter, "reset"):
+        backend_main.limiter.reset()
+    monkeypatch.setenv("ALLOW_PUBLIC_SIGNUP", "true")
+
+    # 72 ASCII bytes passes; 73 fails cleanly with 400
+    pw_72 = "a" * 72
+    pw_73 = "a" * 73
+    assert client.post("/api/signup", json={"email": "pw73@example.com", "password": pw_73}).status_code == 400
+    assert client.post("/api/signup", json={"email": "pw72@example.com", "password": pw_72}).status_code == 200
+    assert client.post("/api/login", json={"email": "pw72@example.com", "password": pw_73}).status_code == 400
+    login_ok = client.post("/api/login", json={"email": "pw72@example.com", "password": pw_72})
+    assert login_ok.status_code == 200
+    headers = {"Authorization": f"Bearer {login_ok.json()['access_token']}"}
+    assert client.post("/api/change-password", json={"current_password": pw_72, "new_password": pw_73}, headers=headers).status_code == 400
+
+    # Multibyte UTF-8: '₹' is 3 bytes (24 chars = 72 bytes OK, 25 chars = 75 bytes 400)
+    pw_mb_ok = "₹" * 24
+    pw_mb_bad = "₹" * 25
+    assert client.post("/api/signup", json={"email": "mb.bad@example.com", "password": pw_mb_bad}).status_code == 400
+    assert client.post("/api/signup", json={"email": "mb.ok@example.com", "password": pw_mb_ok}).status_code == 200
+    mb_login = client.post("/api/login", json={"email": "mb.ok@example.com", "password": pw_mb_ok})
+    assert mb_login.status_code == 200
+
+
+def test_password_change_deletion_and_reregistration_revoke_tokens(client, monkeypatch):
+    import main as backend_main
+    from routes import auth as auth_mod
+
+    if hasattr(backend_main.limiter, "reset"):
+        backend_main.limiter.reset()
+    monkeypatch.setenv("ALLOW_PUBLIC_SIGNUP", "true")
+
+    email = "revoke.user@example.com"
+    client.post("/api/signup", json={"email": email, "password": "OldPassword123"})
+    auth_mod.fallback_users[email]["role"] = "admin"
+    tok_old = client.post("/api/login", json={"email": email, "password": "OldPassword123"}).json()["access_token"]
+    old_headers = {"Authorization": f"Bearer {tok_old}"}
+    assert client.get("/api/dashboard", headers=old_headers).status_code == 200
+
+    # Password change revokes old access token across protected routes and admin ingestion
+    r_ch = client.post(
+        "/api/change-password",
+        json={"current_password": "OldPassword123", "new_password": "NewPassword456"},
+        headers=old_headers,
+    )
+    assert r_ch.status_code == 200
+    assert client.get("/api/dashboard", headers=old_headers).status_code == 401
+    assert client.get("/profile", headers=old_headers).status_code == 401
+    sample = {
+        "device_id": "Device-000", "temperature": 22.5, "vibration": 0.25,
+        "power_usage": 2.5, "pressure": 110.0, "timestamp": datetime.now(timezone.utc).isoformat(),
+    }
+    sample["signature"] = _sign(sample)
+    assert client.post("/api/process_data", json=sample, headers=old_headers).status_code == 401
+
+    # Re-login works; account deletion revokes new token; re-registration does NOT revive deleted token
+    tok_new = client.post("/api/login", json={"email": email, "password": "NewPassword456"}).json()["access_token"]
+    new_headers = {"Authorization": f"Bearer {tok_new}"}
+    assert client.delete("/profile", headers=new_headers).status_code == 200
+    assert client.get("/api/dashboard", headers=new_headers).status_code == 401
+
+    assert client.post("/api/signup", json={"email": email, "password": "FreshPassword789"}).status_code == 200
+    assert client.get("/api/dashboard", headers=new_headers).status_code == 401
+    assert client.get("/profile", headers=new_headers).status_code == 401
+
+
+def test_production_auth_fails_closed_when_db_unavailable(client, monkeypatch):
+    import database as db_mod
+    import main as backend_main
+    from routes import auth as auth_mod
+
+    if hasattr(backend_main.limiter, "reset"):
+        backend_main.limiter.reset()
+    monkeypatch.setenv("APP_ENV", "production")
+    monkeypatch.setenv("ALLOW_PUBLIC_SIGNUP", "true")
+    monkeypatch.setattr(db_mod, "db", None)
+    monkeypatch.setattr(db_mod, "mongodb_client", None)
+
+    before_count = len(auth_mod.fallback_users)
+    r_signup = client.post("/api/signup", json={"email": "prod.nodb@example.com", "password": "TestPassword123"})
+    assert r_signup.status_code == 503
+    assert len(auth_mod.fallback_users) == before_count
+    assert "prod.nodb@example.com" not in auth_mod.fallback_users
+
+    r_login = client.post("/api/login", json={"email": "prod.nodb@example.com", "password": "TestPassword123"})
+    assert r_login.status_code == 503
+
+    tok = auth_mod.create_access_token("prod.nodb@example.com")
+    assert client.get("/profile", headers={"Authorization": f"Bearer {tok}"}).status_code == 503
+
+
+def test_create_indexes_requests_unique_user_email_index(monkeypatch):
+    import asyncio
+    import database as db_mod
+
+    created = []
+
+    class _IndexCol:
+        def __init__(self, name):
+            self.name = name
+
+        async def create_index(self, keys, **kwargs):
+            created.append((self.name, keys, kwargs))
+            if self.name == "users":
+                raise RuntimeError("duplicate key test")
+
+    class _IndexDb:
+        def __getitem__(self, name):
+            return _IndexCol(name)
+
+    monkeypatch.setattr(db_mod, "db", _IndexDb())
+    asyncio.run(db_mod.create_indexes())
+    assert ("users", "email", {"unique": True}) in created
+
+
 
 
