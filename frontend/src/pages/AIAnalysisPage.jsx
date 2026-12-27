@@ -320,7 +320,7 @@ const AIAnalysisPage = () => {
                     This is a heuristic mapping from the ratio of reconstruction loss to threshold (not a calibrated probability). Precision: {aiStats.precision ?? '—'}%, Recall: {aiStats.recall ?? '—'}%, F1: {aiStats.f1 ?? '—'}% on the held-out 20% validation split.
                   </p>
                 </div>
-                <p><strong>Reconstruction MSE Loss:</strong> {Number(selectedAnalysis.loss).toFixed(6)} (Threshold: {Number(selectedAnalysis.threshold).toFixed(6)})</p>
+                <p><strong>Penalized anomaly score:</strong> {Number(selectedAnalysis.loss).toFixed(6)} (Threshold: {Number(selectedAnalysis.threshold).toFixed(6)})</p>
                 <p><strong>Detected At:</strong> {formatUtcTimestamp(selectedAnalysis.detected)}</p>
                 <p><strong>Recommendation:</strong></p>
                 <div className="recommendation-box">{selectedAnalysis.recommendation}</div>
