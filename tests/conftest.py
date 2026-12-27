@@ -12,6 +12,7 @@ for path in (ROOT_DIR, BACKEND_DIR, AI_DIR):
 
 # Isolate unit tests from root .env secrets and live production databases
 os.environ["APP_ENV"] = "dev"
+os.environ["ALLOW_PUBLIC_SIGNUP"] = "true"
 os.environ["DEPIN_API_KEY"] = "test-depin-api-key-0123456789abcdef"
 os.environ["JWT_SECRET_KEY"] = "test-jwt-secret-key-0123456789abcdef"
 os.environ["AUTONOMOUS_FEEDER"] = "false"
