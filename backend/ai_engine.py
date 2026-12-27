@@ -58,10 +58,18 @@ def normalize_advisory_fields(
     if not is_anomaly:
         return (NORMAL_STATUS_TEXT, NORMAL_STATUS_TEXT, NORMAL_RECOMMENDATION_TEXT)
     if loss is not None and threshold is not None:
-        desc = f"{ANOMALY_STATUS_TEXT} (score {float(loss):.4f} > threshold {float(threshold):.4f})"
-    else:
-        desc = ANOMALY_STATUS_TEXT
-    return (ANOMALY_STATUS_TEXT, desc, ANOMALY_RECOMMENDATION_TEXT)
+        try:
+            loss_f = float(loss)
+            thresh_f = float(threshold)
+        except (TypeError, ValueError):
+            return ("Flagged anomaly record (score unavailable).", "Flagged anomaly record (score unavailable).", ANOMALY_RECOMMENDATION_TEXT)
+        if not math.isfinite(loss_f):
+            return ("Flagged anomaly record (score unavailable).", "Flagged anomaly record (score unavailable).", ANOMALY_RECOMMENDATION_TEXT)
+        if math.isfinite(thresh_f) and thresh_f > 0 and loss_f > thresh_f:
+            desc = f"{ANOMALY_STATUS_TEXT} (score {loss_f:.4f} > threshold {thresh_f:.4f})"
+            return (ANOMALY_STATUS_TEXT, desc, ANOMALY_RECOMMENDATION_TEXT)
+        return ("Flagged anomaly record.", "Flagged anomaly record.", ANOMALY_RECOMMENDATION_TEXT)
+    return ("Flagged anomaly record (score unavailable).", "Flagged anomaly record (score unavailable).", ANOMALY_RECOMMENDATION_TEXT)
 
 
 def sanitize_advisory_text(text: str, is_anomaly: bool = None) -> str:
