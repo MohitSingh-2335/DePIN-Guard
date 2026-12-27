@@ -108,33 +108,40 @@ async def report_fraud(request: Request, alert: FraudAlert, identity: dict = Dep
     except HTTPException:
         raise
     except Exception as exc:
-        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=f"Failed to save fraud report: {exc}")
+        print(f"[ReportFraud] Error ({type(exc).__name__})")
+        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="Failed to save manual report")
 
 
 @router.get("/fraud-alerts")
 async def get_all_fraud_alerts(device_id: Optional[str] = None, limit: int = 100):
     """
-    Returns recent anomaly/fraud alerts plus canonical MongoDB counters so
-    Fraud Alerts page totals match Dashboard, AI Analysis, and History 100%.
+    Returns recent sensor-anomaly records plus canonical counters for the same
+    sensor_data anomaly population. Manual user reports are excluded from totals.
     """
     mongo_db = db_mod.db
     c_stats = await get_canonical_stats()
+    base_stats = {
+        "total_alerts": c_stats["anomalies"],
+        "critical_alerts": c_stats["critical_anomalies"],
+        "pending_alerts": c_stats["pending_alerts"],
+        "resolved_alerts": c_stats["resolved_alerts"],
+        "manual_reports_total": c_stats.get("manual_reports_total", 0),
+        "manual_reports_resolved": c_stats.get("manual_reports_resolved", 0),
+        "total_blocks": c_stats["total_blocks"],
+    }
     if mongo_db is None:
         return {
             "alerts": [],
             "count": 0,
-            "stats": {
-                "total_alerts": c_stats["anomalies"],
-                "critical_alerts": c_stats["critical_anomalies"],
-                "pending_alerts": c_stats["pending_alerts"],
-                "resolved_alerts": c_stats["resolved_alerts"],
-                "total_blocks": c_stats["total_blocks"],
-            },
+            "population": "sensor_data_anomalies",
+            "returned_limit": max(1, min(limit, 200)),
+            "is_recent_subset": False,
+            "stats": base_stats,
             "source": "none",
         }
 
     try:
-        # Query canonical anomaly records from sensor_data (primary source of truth)
+        # Query canonical anomaly records from sensor_data (single source of truth)
         s_query = {"$or": [{"is_anomaly": True}, {"status": "critical"}]}
         if device_id:
             s_query = {"$and": [{"device_id": device_id}, s_query]}
@@ -142,14 +149,7 @@ async def get_all_fraud_alerts(device_id: Optional[str] = None, limit: int = 100
         capped_limit = max(1, min(limit, 200))
         sensor_anoms = await mongo_db["sensor_data"].find(s_query).sort("timestamp", -1).limit(capped_limit).to_list(length=capped_limit)
 
-        # Also map any resolved statuses from fraud_alerts
-        resolved_sensor_ids = set()
-        resolved_cursor = mongo_db["fraud_alerts"].find({"resolved": True}, {"sensor_doc_id": 1, "_id": 1})
-        for rdoc in await resolved_cursor.to_list(length=500):
-            if rdoc.get("sensor_doc_id"):
-                resolved_sensor_ids.add(str(rdoc["sensor_doc_id"]))
-            resolved_sensor_ids.add(str(rdoc["_id"]))
-
+        allowed_severities = {"low", "medium", "high", "critical"}
         formatted_alerts = []
         for idx, sdoc in enumerate(sensor_anoms):
             sid = str(sdoc.get("_id", f"anom-{idx}"))
@@ -158,8 +158,9 @@ async def get_all_fraud_alerts(device_id: Optional[str] = None, limit: int = 100
             conf_val = _compute_alert_confidence(sdoc)
             loss_val = float(sdoc.get("ai_loss", 0.0) or 0.0)
             thresh_val = float(sdoc.get("ai_threshold", 0.163046) or 0.163046)
-            is_res = bool(sdoc.get("resolved", False) or (sid in resolved_sensor_ids))
-            sev = sdoc.get("severity") or ("critical" if conf_val >= 85.0 else "high")
+            is_res = bool(sdoc.get("resolved", False))
+            raw_sev = str(sdoc.get("severity") or "medium").strip().lower()
+            sev = raw_sev if raw_sev in allowed_severities else "medium"
 
             formatted_alerts.append({
                 "id": sid,
@@ -173,36 +174,31 @@ async def get_all_fraud_alerts(device_id: Optional[str] = None, limit: int = 100
                 "severity": sev,
                 "resolved": is_res,
                 "message": sdoc.get("description") or (
-                    f"Sensor excursion on {sdoc.get('device_id')} "
-                    f"(Temp: {sdoc.get('temperature')}°C, Vib: {sdoc.get('vibration')} mm/s, Pwr: {sdoc.get('power_usage')} kW)"
+                    f"Observed sensor deviation on {sdoc.get('device_id')} "
+                    f"(Temp: {sdoc.get('temperature')}°C, Vib: {sdoc.get('vibration')} mm/s, Energy: {sdoc.get('power_usage')} kWh)"
                 ),
-                "recommendation": sdoc.get("recommendation") or "Inspect physical equipment and verify hydraulic pressure.",
+                "recommendation": sdoc.get("recommendation") or "Have authorized personnel inspect sensor calibration and equipment state.",
             })
 
         return {
             "alerts": formatted_alerts,
             "count": len(formatted_alerts),
-            "stats": {
-                "total_alerts": c_stats["anomalies"],
-                "critical_alerts": c_stats["critical_anomalies"],
-                "pending_alerts": c_stats["pending_alerts"],
-                "resolved_alerts": c_stats["resolved_alerts"],
-                "total_blocks": c_stats["total_blocks"],
-            },
+            "population": "sensor_data_anomalies",
+            "returned_limit": capped_limit,
+            "is_recent_subset": c_stats["anomalies"] > len(formatted_alerts) or bool(device_id),
+            "stats": base_stats,
             "source": "mongodb",
         }
     except Exception as exc:
+        print(f"[FraudAlerts] Query error ({type(exc).__name__})")
         return {
             "alerts": [],
             "count": 0,
-            "stats": {
-                "total_alerts": c_stats["anomalies"],
-                "critical_alerts": c_stats["critical_anomalies"],
-                "pending_alerts": c_stats["pending_alerts"],
-                "resolved_alerts": c_stats["resolved_alerts"],
-                "total_blocks": c_stats["total_blocks"],
-            },
-            "error": str(exc),
+            "population": "sensor_data_anomalies",
+            "returned_limit": max(1, min(limit, 200)),
+            "is_recent_subset": False,
+            "stats": base_stats,
+            "error": "Unable to retrieve alerts",
         }
 
 
@@ -272,4 +268,5 @@ async def resolve_fraud_alert(
     except HTTPException:
         raise
     except Exception as exc:
-        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=f"Failed to resolve fraud alert: {exc}")
+        print(f"[ResolveAlert] Error ({type(exc).__name__})")
+        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="Failed to update alert resolution")
