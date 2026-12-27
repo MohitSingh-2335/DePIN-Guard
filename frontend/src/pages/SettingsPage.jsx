@@ -1,9 +1,16 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import toast from 'react-hot-toast';
 import Layout from '../components/layout/Layout';
 import { authFetch } from '../utils/authApi';
 import { authenticatedFetch, formatUtcTimestamp } from '../utils/api';
-import { clearAuthStorage, storeUserProfile } from '../utils/sessionAuth';
+import {
+  captureSessionSnapshot,
+  clearAuthStorage,
+  isSessionCurrent,
+  loadSessionPreferences,
+  saveSessionPreferences,
+  storeUserProfile,
+} from '../utils/sessionAuth';
 import './SettingsPage.css';
 
 const NAV_GROUPS = [
@@ -101,34 +108,61 @@ export default function SettingsPage() {
   const [userRole, setUserRole] = useState('user');
   const [pw, setPw] = useState({ current: '', newPass: '', confirm: '', show: false });
   const [pwMsg, setPwMsg] = useState(null);
+  const sessionRef = useRef(captureSessionSnapshot());
+
+  const handleStaleSession = useCallback(() => {
+    setSettings(DEFAULT_SETTINGS);
+    setOriginal(DEFAULT_SETTINGS);
+    setLastLogin(null);
+    setUserRole('user');
+    window.location.href = '/login';
+  }, []);
 
   useEffect(() => {
+    const onStorage = (e) => {
+      if (e.key === 'token' || e.key === 'sessionEpoch' || e.key === 'userEmail' || e.key === null) {
+        if (!isSessionCurrent(sessionRef.current)) {
+          handleStaleSession();
+        }
+      }
+    };
+    window.addEventListener('storage', onStorage);
+    return () => window.removeEventListener('storage', onStorage);
+  }, [handleStaleSession]);
+
+  useEffect(() => {
+    let active = true;
+    const snap = sessionRef.current;
     const load = async () => {
-      const savedPrefs = (() => {
-        try { return JSON.parse(localStorage.getItem('iot-settings') || '{}'); } catch { return {}; }
-      })();
+      if (!isSessionCurrent(snap)) {
+        handleStaleSession();
+        return;
+      }
+      const savedPrefs = loadSessionPreferences();
       const email = localStorage.getItem('userEmail') || '';
       const name = localStorage.getItem('userName') || '';
 
       let profileData = {};
       try {
-        const res = await authFetch('/profile');
+        const res = await authFetch('/profile', { sessionSnapshot: snap });
+        if (!active || !isSessionCurrent(snap)) return;
         if (res && res.status === 401) {
-          clearAuthStorage();
-          window.location.href = '/login';
+          if (clearAuthStorage(snap)) window.location.href = '/login';
           return;
         }
         if (res && res.ok) {
           const { profile = {} } = await res.json();
+          if (!active || !isSessionCurrent(snap)) return;
           profileData = profile;
-          storeUserProfile(profile);
+          storeUserProfile(profile, snap);
           if (profile.last_login) setLastLogin(profile.last_login);
           if (profile.role) setUserRole(String(profile.role).toLowerCase());
         }
       } catch {
-        // Fallback to localStorage if offline
+        if (!active || !isSessionCurrent(snap)) return;
       }
 
+      if (!active || !isSessionCurrent(snap)) return;
       const remoteSettings = profileData.settings || {};
       const merged = {
         ...DEFAULT_SETTINGS,
@@ -141,10 +175,10 @@ export default function SettingsPage() {
         dataRetention: String(remoteSettings.data_retention ?? savedPrefs.dataRetention ?? '90'),
         theme: remoteSettings.theme ?? savedPrefs.theme ?? 'dark',
         language: remoteSettings.language ?? savedPrefs.language ?? 'en',
-        fullName: profileData.full_name || savedPrefs.fullName || name || '',
-        email: profileData.email || savedPrefs.email || email || '',
-        phone: profileData.phone || savedPrefs.phone || '',
-        bio: profileData.bio || savedPrefs.bio || '',
+        fullName: profileData.full_name ?? name ?? '',
+        email: profileData.email ?? email ?? '',
+        phone: profileData.phone ?? '',
+        bio: profileData.bio ?? '',
       };
 
       setSettings(merged);
@@ -152,7 +186,8 @@ export default function SettingsPage() {
       setIsLoading(false);
     };
     load();
-  }, []);
+    return () => { active = false; };
+  }, [handleStaleSession]);
 
   useEffect(() => {
     const root = document.documentElement;
@@ -173,10 +208,17 @@ export default function SettingsPage() {
   const set = useCallback((k, v) => setSettings(p => ({ ...p, [k]: v })), []);
 
   const handleSave = async () => {
+    const snap = sessionRef.current;
+    if (!isSessionCurrent(snap)) {
+      toast.error('Session changed. Please sign in again.');
+      handleStaleSession();
+      return;
+    }
     setIsSaving(true);
     try {
       const res = await authFetch('/profile', {
         method: 'POST',
+        sessionSnapshot: snap,
         body: JSON.stringify({
           full_name: settings.fullName,
           phone: settings.phone,
@@ -191,24 +233,42 @@ export default function SettingsPage() {
           language: settings.language,
         }),
       });
-      if (!res || !res.ok) {
-        const errData = res ? await res.json().catch(() => ({})) : {};
+      if (!res || !isSessionCurrent(snap)) return;
+      if (res.status === 401) {
+        if (clearAuthStorage(snap)) window.location.href = '/login';
+        return;
+      }
+      if (!res.ok) {
+        const errData = await res.json().catch(() => ({}));
         throw new Error(errData.detail || 'Server rejected profile update');
       }
       const data = await res.json();
-      localStorage.setItem('iot-settings', JSON.stringify(settings));
-      if (settings.fullName) localStorage.setItem('userName', settings.fullName);
-      storeUserProfile(data.profile || {});
+      if (!isSessionCurrent(snap)) return;
+      saveSessionPreferences(settings, snap);
+      storeUserProfile(data.profile || {}, snap);
       setOriginal({ ...settings });
       toast.success('Settings saved to MongoDB.');
     } catch (err) {
-      toast.error(err.message || 'Could not save settings to server.');
+      if (err && err.code === 'STALE_SESSION') {
+        handleStaleSession();
+        return;
+      }
+      if (isSessionCurrent(snap)) {
+        toast.error(err.message || 'Could not save settings to server.');
+      }
     } finally {
-      setIsSaving(false);
+      if (isSessionCurrent(snap)) {
+        setIsSaving(false);
+      }
     }
   };
 
   const handleReset = () => {
+    const snap = sessionRef.current;
+    if (!isSessionCurrent(snap)) {
+      handleStaleSession();
+      return;
+    }
     if (!window.confirm('Reset all settings to defaults?')) return;
     const def = {
       ...DEFAULT_SETTINGS,
@@ -217,11 +277,16 @@ export default function SettingsPage() {
     };
     setSettings(def);
     setOriginal(def);
-    localStorage.setItem('iot-settings', JSON.stringify(def));
+    saveSessionPreferences(def, snap);
     toast.success('Reset to defaults');
   };
 
   const handlePasswordChange = async () => {
+    const snap = sessionRef.current;
+    if (!isSessionCurrent(snap)) {
+      handleStaleSession();
+      return;
+    }
     setPwMsg(null);
     if (!pw.current || !pw.newPass || !pw.confirm)
       return setPwMsg({ text: 'All fields are required.', type: 'error' });
@@ -233,67 +298,99 @@ export default function SettingsPage() {
       return setPwMsg({ text: 'Passwords do not match.', type: 'error' });
 
     try {
-      const res = await authFetch('/change-password', {
+      const res = await authFetch('/api/change-password', {
         method: 'POST',
+        sessionSnapshot: snap,
         body: JSON.stringify({
           current_password: pw.current,
           new_password: pw.newPass,
         }),
       });
-      if (res && res.status === 401) {
-        clearAuthStorage();
-        window.location.href = '/login';
+      if (!res || !isSessionCurrent(snap)) return;
+      if (res.status === 401) {
+        if (clearAuthStorage(snap)) window.location.href = '/login';
         return;
       }
       const data = await res.json();
+      if (!isSessionCurrent(snap)) return;
       if (!res.ok) {
         throw new Error(data.detail || 'Failed to update password');
       }
-      clearAuthStorage();
+      clearAuthStorage(snap);
       setPwMsg({ text: 'Password updated. Please sign in again.', type: 'success' });
       setPw({ current: '', newPass: '', confirm: '', show: false });
       toast.success('Password updated. Please sign in again.');
       setTimeout(() => { window.location.href = '/login'; }, 800);
     } catch (err) {
-      setPwMsg({ text: err.message || 'Error updating password', type: 'error' });
-      toast.error(err.message || 'Password update failed');
+      if (err && err.code === 'STALE_SESSION') {
+        handleStaleSession();
+        return;
+      }
+      if (isSessionCurrent(snap)) {
+        setPwMsg({ text: err.message || 'Error updating password', type: 'error' });
+        toast.error(err.message || 'Password update failed');
+      }
     }
   };
 
   const handleResetDeviceData = async () => {
+    const snap = sessionRef.current;
+    if (!isSessionCurrent(snap)) {
+      handleStaleSession();
+      return;
+    }
     if (userRole !== 'admin') {
       toast.error('Admin role is required to reset telemetry data.');
       return;
     }
     if (!window.confirm('Reset all MongoDB sensor readings, anomaly alerts, and ledger blocks to zero? This cannot be undone.')) return;
     try {
-      const res = await authenticatedFetch('/api/data/reset', { method: 'POST' });
-      if (!res || !res.ok) {
-        if (res && res.status === 403) {
+      const res = await authenticatedFetch('/api/data/reset', { method: 'POST', sessionSnapshot: snap });
+      if (!res || !isSessionCurrent(snap)) return;
+      if (!res.ok) {
+        if (res.status === 403) {
           throw new Error('Forbidden: admin role required to reset telemetry data.');
         }
         throw new Error('Failed to reset telemetry data');
       }
       toast.success('All MongoDB device telemetry and alerts have been reset.');
     } catch (err) {
-      toast.error(err.message || 'Could not reset device data');
+      if (isSessionCurrent(snap)) {
+        toast.error(err.message || 'Could not reset device data');
+      }
     }
   };
 
   const handleDeleteAccount = async () => {
+    const snap = sessionRef.current;
+    if (!isSessionCurrent(snap)) {
+      handleStaleSession();
+      return;
+    }
     if (!window.confirm('This will permanently delete your account from MongoDB. This CANNOT be undone.')) return;
     const typed = window.prompt('Type DELETE to confirm:');
     if (typed === 'DELETE') {
       try {
-        const res = await authFetch('/profile', { method: 'DELETE' });
-        if (!res || !res.ok) {
+        const res = await authFetch('/profile', { method: 'DELETE', sessionSnapshot: snap });
+        if (!res || !isSessionCurrent(snap)) return;
+        if (res.status === 401) {
+          if (clearAuthStorage(snap)) window.location.href = '/login';
+          return;
+        }
+        if (!res.ok) {
           throw new Error('Server failed to delete account.');
         }
       } catch (err) {
-        toast.error(err.message || 'Could not delete account while server is unreachable.');
+        if (err && err.code === 'STALE_SESSION') {
+          handleStaleSession();
+          return;
+        }
+        if (isSessionCurrent(snap)) {
+          toast.error(err.message || 'Could not delete account while server is unreachable.');
+        }
         return;
       }
-      clearAuthStorage();
+      if (!clearAuthStorage(snap)) return;
       toast.success('Account deleted. Redirecting…');
       setTimeout(() => { window.location.href = '/login'; }, 1200);
     } else if (typed !== null) {
