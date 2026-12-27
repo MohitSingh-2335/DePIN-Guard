@@ -43,29 +43,32 @@ class LSTMAutoencoder(nn.Module):
 
 DEFAULT_ANOMALY_THRESHOLD = 0.163046
 
-_LEGACY_TEXT_REPLACEMENTS = (
-    ("(Emergency Stop state)", "(low pressure reading)"),
-    ("Emergency stop sequence activated. Clear hydraulic loop and reset pressure valves.", "Have authorized personnel review pressure readings and sensor calibration; physical root cause is not determined automatically."),
-    ("Stop machine immediately and alert maintenance team", "Have authorized personnel review the observed sensor readings"),
-    ("Stop machine immediately", "Have authorized personnel review the observed readings"),
-    ("Inspect machine immediately", "Have authorized personnel review the observed readings"),
-    ("Machine operating within safe nominal parameters.", "No automatic action triggered; continue monitoring."),
-    ("Machine operating within safe parameters", "Within configured anomaly threshold"),
-    ("Check cooling circuit and verify vibration damper.", "Have authorized personnel review the observed readings; physical root cause is not determined automatically."),
-    ("Inspect physical equipment and verify hydraulic pressure.", "Have authorized personnel review the observed readings; physical root cause is not determined automatically."),
-    (" kW)", " kWh)"),
-)
+NORMAL_STATUS_TEXT = "Observed readings are within the configured anomaly threshold."
+NORMAL_RECOMMENDATION_TEXT = "No anomaly was detected by the current model. Review the recorded measurements as needed."
+ANOMALY_STATUS_TEXT = "Anomaly score exceeds the configured threshold."
+ANOMALY_RECOMMENDATION_TEXT = "Review the recorded measurements with authorized personnel; the model does not determine physical root cause."
 
 
-def sanitize_advisory_text(text: str) -> str:
-    """Rewrite legacy stored advisory phrases for display without altering database records."""
-    if not text:
-        return ""
-    cleaned = str(text)
-    for old, new in _LEGACY_TEXT_REPLACEMENTS:
-        if old in cleaned:
-            cleaned = cleaned.replace(old, new)
-    return cleaned
+def normalize_advisory_fields(
+    is_anomaly: bool,
+    loss: float = None,
+    threshold: float = None,
+) -> tuple[str, str, str]:
+    """Return allowlisted neutral status, description, and recommendation from model outcome."""
+    if not is_anomaly:
+        return (NORMAL_STATUS_TEXT, NORMAL_STATUS_TEXT, NORMAL_RECOMMENDATION_TEXT)
+    if loss is not None and threshold is not None:
+        desc = f"{ANOMALY_STATUS_TEXT} (score {float(loss):.4f} > threshold {float(threshold):.4f})"
+    else:
+        desc = ANOMALY_STATUS_TEXT
+    return (ANOMALY_STATUS_TEXT, desc, ANOMALY_RECOMMENDATION_TEXT)
+
+
+def sanitize_advisory_text(text: str, is_anomaly: bool = None) -> str:
+    """Fallback neutralizer using allowlisted model phrasing without altering stored records."""
+    if is_anomaly is not None:
+        return ANOMALY_RECOMMENDATION_TEXT if is_anomaly else NORMAL_STATUS_TEXT
+    return NORMAL_STATUS_TEXT if not text else ANOMALY_RECOMMENDATION_TEXT
 
 
 class AnomalyDetector:
@@ -198,8 +201,8 @@ class AnomalyDetector:
             raw_conf = 99.0 - 35.0 * min(1.0, ratio)
             confidence = round(min(99.2, max(62.0, raw_conf)), 1)
             severity = "low"
-            description = f"Within configured anomaly threshold on {device_id}."
-            recommendation = "No automatic action triggered; continue monitoring."
+            description = NORMAL_STATUS_TEXT
+            recommendation = NORMAL_RECOMMENDATION_TEXT
 
         return {
             "device_id": device_id,
