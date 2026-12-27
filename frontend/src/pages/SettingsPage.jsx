@@ -6,6 +6,7 @@ import { authenticatedFetch, formatUtcTimestamp } from '../utils/api';
 import {
   captureSessionSnapshot,
   clearAuthStorage,
+  getCurrentUser,
   isSessionCurrent,
   loadSessionPreferences,
   saveSessionPreferences,
@@ -119,18 +120,6 @@ export default function SettingsPage() {
   }, []);
 
   useEffect(() => {
-    const onStorage = (e) => {
-      if (e.key === 'token' || e.key === 'sessionEpoch' || e.key === 'userEmail' || e.key === null) {
-        if (!isSessionCurrent(sessionRef.current)) {
-          handleStaleSession();
-        }
-      }
-    };
-    window.addEventListener('storage', onStorage);
-    return () => window.removeEventListener('storage', onStorage);
-  }, [handleStaleSession]);
-
-  useEffect(() => {
     let active = true;
     const snap = sessionRef.current;
     const load = async () => {
@@ -139,8 +128,9 @@ export default function SettingsPage() {
         return;
       }
       const savedPrefs = loadSessionPreferences();
-      const email = localStorage.getItem('userEmail') || '';
-      const name = localStorage.getItem('userName') || '';
+      const currentUser = getCurrentUser() || {};
+      const email = currentUser.email || '';
+      const name = currentUser.full_name || '';
 
       let profileData = {};
       try {
@@ -270,10 +260,11 @@ export default function SettingsPage() {
       return;
     }
     if (!window.confirm('Reset all settings to defaults?')) return;
+    const currentUser = getCurrentUser() || {};
     const def = {
       ...DEFAULT_SETTINGS,
-      fullName: localStorage.getItem('userName') || '',
-      email: localStorage.getItem('userEmail') || '',
+      fullName: currentUser.full_name || '',
+      email: currentUser.email || '',
     };
     setSettings(def);
     setOriginal(def);
