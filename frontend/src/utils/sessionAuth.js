@@ -1,3 +1,19 @@
+const SESSION_KEY = 'depin_auth_session';
+
+const LEGACY_KEYS = [
+  'token',
+  'isAuthenticated',
+  'userEmail',
+  'userName',
+  'userPhone',
+  'savedEmail',
+  'rememberMe',
+  'sessionEpoch',
+  'iot-settings',
+  'depin_recent_frames',
+  'security_unlocked',
+];
+
 const PREFERENCE_KEYS = [
   'emailNotifications',
   'smsNotifications',
@@ -10,122 +26,159 @@ const PREFERENCE_KEYS = [
   'density',
 ];
 
-export const getStoredToken = () => (
-  localStorage.getItem('token') || sessionStorage.getItem('token') || ''
-);
-
-export const getSessionEpoch = () => localStorage.getItem('sessionEpoch') || '0';
-
-const bumpSessionEpoch = () => {
-  const next = String((parseInt(getSessionEpoch(), 10) || 0) + 1);
-  localStorage.setItem('sessionEpoch', next);
-  return next;
+const generateSessionId = () => {
+  if (typeof globalThis.crypto?.randomUUID === 'function') {
+    return globalThis.crypto.randomUUID();
+  }
+  return `sess-${Date.now()}-${Math.random().toString(16).slice(2, 10)}`;
 };
 
-export const captureSessionSnapshot = () => ({
-  token: getStoredToken(),
-  email: (localStorage.getItem('userEmail') || '').trim().toLowerCase(),
-  epoch: getSessionEpoch(),
-});
+const purgeLegacyAuthKeys = () => {
+  // Remove obsolete split-scope auth keys without clearing unrelated device settings (e.g. theme)
+  for (const key of LEGACY_KEYS) {
+    try { localStorage.removeItem(key); } catch { /* ignore storage errors */ }
+  }
+  try { sessionStorage.removeItem('token'); } catch { /* ignore storage errors */ }
+  try { sessionStorage.removeItem('depin_recent_frames'); } catch { /* ignore storage errors */ }
+};
+
+const readTabSession = () => {
+  try {
+    const raw = sessionStorage.getItem(SESSION_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object') return null;
+    if (typeof parsed.token !== 'string' || !parsed.token) return null;
+    if (typeof parsed.sessionId !== 'string' || !parsed.sessionId) return null;
+    return {
+      sessionId: parsed.sessionId,
+      token: parsed.token,
+      email: String(parsed.email || '').trim().toLowerCase(),
+      full_name: parsed.full_name ? String(parsed.full_name) : '',
+      phone: parsed.phone ? String(parsed.phone) : '',
+      bio: parsed.bio ? String(parsed.bio) : '',
+      preferences: (parsed.preferences && typeof parsed.preferences === 'object') ? parsed.preferences : {},
+    };
+  } catch {
+    return null;
+  }
+};
+
+const writeTabSession = (session) => {
+  sessionStorage.setItem(SESSION_KEY, JSON.stringify(session));
+};
+
+export const getStoredToken = () => readTabSession()?.token || '';
+
+export const getCurrentUser = () => {
+  const s = readTabSession();
+  if (!s) return null;
+  return {
+    email: s.email,
+    full_name: s.full_name,
+    phone: s.phone,
+    bio: s.bio,
+  };
+};
+
+export const captureSessionSnapshot = () => {
+  const s = readTabSession();
+  if (!s) return { sessionId: '', token: '', email: '' };
+  return {
+    sessionId: s.sessionId,
+    token: s.token,
+    email: s.email,
+  };
+};
 
 export const isSessionCurrent = (snapshot) => {
-  if (!snapshot || !snapshot.token) return false;
-  if (snapshot.token !== getStoredToken()) return false;
-  if (snapshot.epoch !== getSessionEpoch()) return false;
-  if (snapshot.email) {
-    const currentEmail = (localStorage.getItem('userEmail') || '').trim().toLowerCase();
-    if (currentEmail && currentEmail !== snapshot.email) return false;
-  }
-  return true;
+  if (!snapshot || !snapshot.token || !snapshot.sessionId) return false;
+  const s = readTabSession();
+  if (!s) return false;
+  return s.sessionId === snapshot.sessionId && s.token === snapshot.token;
 };
 
-export const storeAuthToken = (token, rememberMe) => {
-  bumpSessionEpoch();
-  if (rememberMe) {
-    localStorage.setItem('token', token);
-    sessionStorage.removeItem('token');
-  } else {
-    sessionStorage.setItem('token', token);
-    localStorage.removeItem('token');
-  }
+export const createAuthSession = ({ token, email = '', full_name = '', phone = '', bio = '' } = {}) => {
+  if (!token) return null;
+  purgeLegacyAuthKeys();
+  const normalizedEmail = String(email || '').trim().toLowerCase();
+  const session = {
+    sessionId: generateSessionId(),
+    token: String(token),
+    email: normalizedEmail,
+    full_name: full_name ? String(full_name) : '',
+    phone: phone ? String(phone) : '',
+    bio: bio ? String(bio) : '',
+    preferences: {},
+  };
+  writeTabSession(session);
+  return {
+    sessionId: session.sessionId,
+    token: session.token,
+    email: session.email,
+  };
+};
+
+export const storeAuthToken = (token) => {
+  createAuthSession({ token });
 };
 
 export const clearAuthStorage = (expectedSnapshot = null) => {
   if (expectedSnapshot && !isSessionCurrent(expectedSnapshot)) {
     return false;
   }
-  bumpSessionEpoch();
-  localStorage.removeItem('token');
-  localStorage.removeItem('isAuthenticated');
-  localStorage.removeItem('userEmail');
-  localStorage.removeItem('userName');
-  localStorage.removeItem('userPhone');
-  localStorage.removeItem('savedEmail');
-  localStorage.removeItem('rememberMe');
-  localStorage.removeItem('iot-settings');
-  localStorage.removeItem('depin_recent_frames');
-  localStorage.removeItem('security_unlocked');
-  sessionStorage.removeItem('token');
-  sessionStorage.removeItem('depin_recent_frames');
+  try { sessionStorage.removeItem(SESSION_KEY); } catch { /* ignore storage errors */ }
+  purgeLegacyAuthKeys();
   return true;
 };
 
 export const storeUserProfile = (profile = {}, expectedSnapshot = null) => {
-  if (expectedSnapshot && !isSessionCurrent(expectedSnapshot)) {
+  const s = readTabSession();
+  if (!s) return false;
+  if (expectedSnapshot && (s.sessionId !== expectedSnapshot.sessionId || s.token !== expectedSnapshot.token)) {
     return false;
   }
-  if (profile.email) {
-    const normalizedEmail = String(profile.email).trim().toLowerCase();
-    localStorage.setItem('userEmail', normalizedEmail);
-    localStorage.setItem('savedEmail', normalizedEmail);
+  const updated = { ...s };
+  if ('email' in profile && profile.email) {
+    updated.email = String(profile.email).trim().toLowerCase();
   }
-  if (profile.full_name) {
-    localStorage.setItem('userName', String(profile.full_name));
-  } else if ('full_name' in profile) {
-    localStorage.removeItem('userName');
+  if ('full_name' in profile) {
+    updated.full_name = profile.full_name ? String(profile.full_name) : '';
   }
-  if (profile.phone) {
-    localStorage.setItem('userPhone', String(profile.phone));
-  } else if ('phone' in profile) {
-    localStorage.removeItem('userPhone');
+  if ('phone' in profile) {
+    updated.phone = profile.phone ? String(profile.phone) : '';
   }
+  if ('bio' in profile) {
+    updated.bio = profile.bio ? String(profile.bio) : '';
+  }
+  writeTabSession(updated);
   return true;
 };
 
 export const saveSessionPreferences = (settings = {}, expectedSnapshot = null) => {
-  if (expectedSnapshot && !isSessionCurrent(expectedSnapshot)) {
+  const s = readTabSession();
+  if (!s) return false;
+  if (expectedSnapshot && (s.sessionId !== expectedSnapshot.sessionId || s.token !== expectedSnapshot.token)) {
     return false;
   }
-  const ownerEmail = (expectedSnapshot?.email || localStorage.getItem('userEmail') || '').trim().toLowerCase();
-  const prefs = { ownerEmail };
+  const prefs = {};
   for (const key of PREFERENCE_KEYS) {
     if (key in settings && settings[key] !== undefined) {
       prefs[key] = settings[key];
     }
   }
-  localStorage.setItem('iot-settings', JSON.stringify(prefs));
+  writeTabSession({ ...s, preferences: prefs });
   return true;
 };
 
 export const loadSessionPreferences = () => {
-  try {
-    const raw = localStorage.getItem('iot-settings');
-    if (!raw) return {};
-    const parsed = JSON.parse(raw);
-    if (!parsed || typeof parsed !== 'object') return {};
-    const currentEmail = (localStorage.getItem('userEmail') || '').trim().toLowerCase();
-    const ownerEmail = String(parsed.ownerEmail || '').trim().toLowerCase();
-    if (!ownerEmail || !currentEmail || ownerEmail !== currentEmail) {
-      return {};
+  const s = readTabSession();
+  if (!s || !s.preferences) return {};
+  const clean = {};
+  for (const key of PREFERENCE_KEYS) {
+    if (key in s.preferences) {
+      clean[key] = s.preferences[key];
     }
-    const clean = {};
-    for (const key of PREFERENCE_KEYS) {
-      if (key in parsed) {
-        clean[key] = parsed[key];
-      }
-    }
-    return clean;
-  } catch {
-    return {};
   }
+  return clean;
 };
