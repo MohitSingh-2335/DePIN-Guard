@@ -72,9 +72,9 @@ const HistoryPage = () => {
   const currentData = filteredData.slice((safePage - 1) * itemsPerPage, safePage * itemsPerPage);
 
   const handleExportCSV = () => {
-    const headers = ['ID', 'Device', 'Machine', 'Hash', 'Status', 'Temperature_C', 'Vibration_mms', 'Power_kW', 'Pressure_bar', 'Loss', 'Confidence', 'Timestamp'];
+    const headers = ['ID', 'Device', 'Machine', 'Hash', 'Status', 'Temperature_C', 'Vibration_mms', 'Energy_kWh', 'Pressure_bar', 'Loss', 'HeuristicScore', 'Timestamp'];
     const csvRows = filteredData.map(h =>
-      `"${h.id}","${h.device}","${h.machine_name || h.device}","${h.hash}","${h.status}",${h.temp},${h.vib},${h.pwr},${h.pressure || 0},${h.loss || 0},${h.confidence || 0},"${h.timestamp}"`
+      `"${h.id}","${h.device}","${h.machine_name || h.device}","${h.hash ?? ''}","${h.status}",${h.temp ?? ''},${h.vib ?? ''},${h.pwr ?? ''},${h.pressure ?? ''},${h.loss ?? ''},${h.confidence ?? ''},"${h.timestamp}"`
     );
     const blob = new Blob([[headers.join(','), ...csvRows].join('\n')], { type: 'text/csv' });
     const url = window.URL.createObjectURL(blob);
@@ -183,7 +183,7 @@ const HistoryPage = () => {
                       )}
                     </td>
                     <td style={{ fontSize: '0.8rem', color: '#cbd5e1' }}>
-                      {item.temp != null ? `${Number(item.temp).toFixed(2)}°C` : '—'} · {item.vib != null ? `${Number(item.vib).toFixed(2)} mm/s` : '—'} · {item.pwr != null ? `${Number(item.pwr).toFixed(2)} kW` : '—'}{item.pressure != null ? ` · ${Number(item.pressure).toFixed(1)} bar` : ' · — bar'}
+                      {item.temp != null ? `${Number(item.temp).toFixed(2)}°C` : '—'} · {item.vib != null ? `${Number(item.vib).toFixed(2)} mm/s` : '—'} · {item.pwr != null ? `${Number(item.pwr).toFixed(2)} kWh` : '—'}{item.pressure != null ? ` · ${Number(item.pressure).toFixed(1)} bar` : ' · — bar'}
                     </td>
                     <td style={{ fontSize: '0.78rem' }}>
                       <span style={{ color: item.loss > item.threshold ? '#ef4444' : '#94a3b8', fontWeight: 600 }}>
@@ -256,9 +256,9 @@ const HistoryPage = () => {
                 <p><strong>Device ID:</strong> {selectedItem.device} ({selectedItem.machine_name || selectedItem.device})</p>
                 <p><strong>Status:</strong> <span className={`status-pill ${getStatusClass(selectedItem.status)}`}>{selectedItem.status.toUpperCase()}</span></p>
                 <p><strong>Payload Digest:</strong><br/>{selectedItem.hash ? <code style={{ wordBreak: 'break-all', color: '#38bdf8', background: 'rgba(56,189,248,0.1)', padding: '4px', borderRadius: '4px' }}>{selectedItem.hash}</code> : <span style={{ color: '#f59e0b' }}>Missing digest in stored record</span>}</p>
-                <p><strong>Telemetry Metrics:</strong> Temp: {selectedItem.temp != null ? `${selectedItem.temp}°C` : '—'} | Vibration: {selectedItem.vib != null ? `${selectedItem.vib} mm/s` : '—'} | Power: {selectedItem.pwr != null ? `${selectedItem.pwr} kW` : '—'} | Pressure: {selectedItem.pressure != null ? `${selectedItem.pressure} bar` : '—'}</p>
-                <p><strong>AI Reconstruction Loss:</strong> <span style={{ color: selectedItem.loss > selectedItem.threshold ? '#ef4444' : '#22c55e', fontWeight: 600 }}>{selectedItem.loss !== undefined ? Number(selectedItem.loss).toFixed(6) : '—'}</span> (Threshold: {selectedItem.threshold !== undefined ? Number(selectedItem.threshold).toFixed(6) : '—'})</p>
-                <p><strong>Dynamic AI Confidence:</strong> <span style={{ color: '#38bdf8', fontWeight: 600 }}>{selectedItem.confidence !== undefined ? `${Number(selectedItem.confidence).toFixed(1)}%` : '—'}</span> {selectedItem.severity ? `(Severity: ${selectedItem.severity})` : ''}</p>
+                <p><strong>Telemetry Metrics:</strong> Temp: {selectedItem.temp != null ? `${selectedItem.temp}°C` : '—'} | Vibration: {selectedItem.vib != null ? `${selectedItem.vib} mm/s` : '—'} | Energy: {selectedItem.pwr != null ? `${selectedItem.pwr} kWh` : '—'} | Pressure: {selectedItem.pressure != null ? `${selectedItem.pressure} bar` : '—'}</p>
+                <p><strong>AI Reconstruction Score:</strong> <span style={{ color: selectedItem.loss > selectedItem.threshold ? '#ef4444' : '#22c55e', fontWeight: 600 }}>{selectedItem.loss !== undefined ? Number(selectedItem.loss).toFixed(6) : '—'}</span> (Threshold: {selectedItem.threshold !== undefined ? Number(selectedItem.threshold).toFixed(6) : '—'})</p>
+                <p><strong>Heuristic Severity Score:</strong> <span style={{ color: '#38bdf8', fontWeight: 600 }}>{selectedItem.confidence !== undefined ? `${Number(selectedItem.confidence).toFixed(1)}%` : '—'}</span> (not a probability{selectedItem.severity ? `; severity: ${selectedItem.severity}` : ''})</p>
                 <p><strong>AI Inference Engine:</strong> {selectedItem.ai_source}</p>
                 {selectedItem.description && <p><strong>Analysis:</strong> {selectedItem.description}</p>}
                 <p><strong>Recommendation:</strong> {selectedItem.recommendation || 'Operational parameters nominal.'}</p>
