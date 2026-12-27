@@ -53,8 +53,8 @@ const AIAnalysisPage = () => {
             type: rec.analysis_type ?? '6-Channel Temporal Reconstruction',
             severity: rec.severity ?? 'high',
             confidence: Math.min(100, Math.max(0, Number(rec.confidence ?? 85.0))),
-            loss: Number(rec.loss ?? 0.0),
-            threshold: Number(rec.threshold ?? 0.163046),
+            loss: rec.loss != null && Number.isFinite(Number(rec.loss)) ? Number(rec.loss) : null,
+            threshold: rec.threshold != null && Number.isFinite(Number(rec.threshold)) ? Number(rec.threshold) : null,
             detected: rec.timestamp ?? new Date().toISOString(),
             description: rec.description ?? 'Sensor excursion detected above threshold',
             recommendation: rec.recommendation ?? 'Inspect physical equipment and cooling circuit.',
@@ -215,9 +215,13 @@ const AIAnalysisPage = () => {
                       <span>Heuristic Score (Not Probability)</span>
                       <span className="confidence-value">
                         {Number(analysis.confidence).toFixed(1)}%
-                        {analysis.loss !== undefined && (
+                        {analysis.loss != null && analysis.threshold != null ? (
                           <span style={{ fontSize: '0.72rem', color: '#94a3b8', fontWeight: 500, marginLeft: '6px' }}>
                             (Score: {Number(analysis.loss).toFixed(4)} / Cutoff: {Number(analysis.threshold).toFixed(4)})
+                          </span>
+                        ) : (
+                          <span style={{ fontSize: '0.72rem', color: '#94a3b8', fontWeight: 500, marginLeft: '6px' }}>
+                            (Score unavailable)
                           </span>
                         )}
                       </span>
@@ -236,7 +240,7 @@ const AIAnalysisPage = () => {
                         }}
                       />
                     </div>
-                    {analysis.loss !== undefined && (
+                    {analysis.loss != null && analysis.threshold != null && (
                       <div style={{
                         marginTop: '6px',
                         padding: '6px 10px',
@@ -320,7 +324,7 @@ const AIAnalysisPage = () => {
                     This is a heuristic mapping from the ratio of reconstruction loss to threshold (not a calibrated probability). Precision: {aiStats.precision ?? '—'}%, Recall: {aiStats.recall ?? '—'}%, F1: {aiStats.f1 ?? '—'}% on the held-out 20% validation split.
                   </p>
                 </div>
-                <p><strong>Penalized anomaly score:</strong> {Number(selectedAnalysis.loss).toFixed(6)} (Threshold: {Number(selectedAnalysis.threshold).toFixed(6)})</p>
+                <p><strong>Penalized anomaly score:</strong> {selectedAnalysis.loss != null ? Number(selectedAnalysis.loss).toFixed(6) : 'Unavailable'} (Threshold: {selectedAnalysis.threshold != null ? Number(selectedAnalysis.threshold).toFixed(6) : 'Unavailable'})</p>
                 <p><strong>Detected At:</strong> {formatUtcTimestamp(selectedAnalysis.detected)}</p>
                 <p><strong>Recommendation:</strong></p>
                 <div className="recommendation-box">{selectedAnalysis.recommendation}</div>
