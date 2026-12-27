@@ -130,7 +130,7 @@ if ORG1_KEY_MODE != "env_key":
     print("Notice: Using derived dev ManufacturerMSP Ed25519 key (APP_ENV=dev).")
 
 # Initialize in-memory AI engine
-from ai_engine import AnomalyDetector
+from ai_engine import AnomalyDetector, sanitize_advisory_text
 anomaly_detector = AnomalyDetector()
 _ANOMALY_THRESHOLD = anomaly_detector.threshold
 
@@ -286,8 +286,8 @@ async def _hydrate_system_state():
                     "current_avg": _optional_float(doc.get("current_avg")),
                     "voltage_avg": _optional_float(doc.get("voltage_avg")),
                     "status": "critical" if is_anom else "normal",
-                    "status_short": doc.get("status_short") or ("Abnormal reading detected" if is_anom else "Within configured threshold"),
-                    "recommendations": [doc.get("recommendation") or ("Have authorized personnel review the readings." if is_anom else "Continue standard operation")],
+                    "status_short": sanitize_advisory_text(doc.get("status_short")) or ("Abnormal reading detected" if is_anom else "Within configured threshold"),
+                    "recommendations": [sanitize_advisory_text(doc.get("recommendation")) or ("Have authorized personnel review the readings." if is_anom else "Continue standard operation")],
                     "loss": float(doc.get("ai_loss", 0.0)),
                     "threshold": float(doc.get("ai_threshold", _ANOMALY_THRESHOLD)),
                     "confidence": _compute_dynamic_confidence(doc, is_anom),
@@ -709,7 +709,7 @@ async def get_dashboard():
                     "threshold": float(doc.get("ai_threshold", _ANOMALY_THRESHOLD)),
                     "confidence": _compute_dynamic_confidence(doc, is_anom),
                     "status": "critical" if is_anom else "normal",
-                    "status_short": doc.get("status_short") or ("Abnormal reading detected" if is_anom else "Within configured threshold"),
+                    "status_short": sanitize_advisory_text(doc.get("status_short")) or ("Abnormal reading detected" if is_anom else "Within configured threshold"),
                     "timestamp": ts_iso,
                     "data_origin": "persisted",
                 })
@@ -943,12 +943,12 @@ async def get_ai_analysis():
                     "loss": round(loss_v, 6),
                     "threshold": round(thresh_v, 6),
                     "timestamp": ts_iso,
-                    "description": a.get("description") or (
-                        f"Sensor excursion on {a.get('device_id')} "
-                        f"(Temp: {a.get('temperature')}°C, Vib: {a.get('vibration')} mm/s, Pwr: {a.get('power_usage')} kW) "
-                        f"| LSTM MSE: {loss_v:.4f} > {thresh_v:.4f}"
+                    "description": sanitize_advisory_text(a.get("description")) or (
+                        f"Observed deviation on {a.get('device_id')} "
+                        f"(Temp: {a.get('temperature')}°C, Vib: {a.get('vibration')} mm/s, Energy: {a.get('power_usage')} kWh) "
+                        f"| Score: {loss_v:.4f} > {thresh_v:.4f}"
                     ),
-                    "recommendation": a.get("recommendation") or "Check cooling circuit and verify vibration damper.",
+                    "recommendation": sanitize_advisory_text(a.get("recommendation")) or "Have authorized personnel review the observed sensor readings; physical root cause is not determined automatically.",
                     "model_name": "PyTorch 6-Channel Temporal LSTM Autoencoder",
                 })
 
@@ -1027,12 +1027,12 @@ def _transform_history_docs(raw_history: list) -> list:
             "threshold": round(thresh_val, 6),
             "confidence": round(conf_float, 1),
             "severity": doc.get("severity", "critical" if is_anom else "low"),
-            "description": doc.get("description", ""),
+            "description": sanitize_advisory_text(doc.get("description", "")),
             "anomaly": 1 if is_anom else 0,
             "is_anomaly": is_anom,
             "ai_source": doc.get("ai_source", "PyTorch 6-Channel LSTM Autoencoder"),
             "ai_error": doc.get("ai_error", ""),
-            "recommendation": doc.get("recommendation", "Operational telemetry verified"),
+            "recommendation": sanitize_advisory_text(doc.get("recommendation")) or "Recorded telemetry; see model score and threshold.",
             "recorded_at": ts_iso,
         })
     return history
