@@ -186,8 +186,8 @@ const HistoryPage = () => {
                       {item.temp != null ? `${Number(item.temp).toFixed(2)}°C` : '—'} · {item.vib != null ? `${Number(item.vib).toFixed(2)} mm/s` : '—'} · {item.pwr != null ? `${Number(item.pwr).toFixed(2)} kWh` : '—'}{item.pressure != null ? ` · ${Number(item.pressure).toFixed(1)} bar` : ' · — bar'}
                     </td>
                     <td style={{ fontSize: '0.78rem' }}>
-                      <span style={{ color: item.loss > item.threshold ? '#ef4444' : '#94a3b8', fontWeight: 600 }}>
-                        {item.loss !== undefined ? Number(item.loss).toFixed(4) : '—'}
+                      <span style={{ color: item.loss != null && item.threshold != null && item.loss > item.threshold ? '#ef4444' : '#94a3b8', fontWeight: 600 }}>
+                        {item.loss != null ? Number(item.loss).toFixed(4) : 'Unavailable'}
                       </span>
                       {item.confidence ? (
                         <span style={{ color: '#38bdf8', marginLeft: '6px', fontSize: '0.72rem' }}>
@@ -257,7 +257,7 @@ const HistoryPage = () => {
                 <p><strong>Status:</strong> <span className={`status-pill ${getStatusClass(selectedItem.status)}`}>{selectedItem.status.toUpperCase()}</span></p>
                 <p><strong>Payload Digest:</strong><br/>{selectedItem.hash ? <code style={{ wordBreak: 'break-all', color: '#38bdf8', background: 'rgba(56,189,248,0.1)', padding: '4px', borderRadius: '4px' }}>{selectedItem.hash}</code> : <span style={{ color: '#f59e0b' }}>Missing digest in stored record</span>}</p>
                 <p><strong>Telemetry Metrics:</strong> Temp: {selectedItem.temp != null ? `${selectedItem.temp}°C` : '—'} | Vibration: {selectedItem.vib != null ? `${selectedItem.vib} mm/s` : '—'} | Energy: {selectedItem.pwr != null ? `${selectedItem.pwr} kWh` : '—'} | Pressure: {selectedItem.pressure != null ? `${selectedItem.pressure} bar` : '—'}</p>
-                <p><strong>AI Reconstruction Score:</strong> <span style={{ color: selectedItem.loss > selectedItem.threshold ? '#ef4444' : '#22c55e', fontWeight: 600 }}>{selectedItem.loss !== undefined ? Number(selectedItem.loss).toFixed(6) : '—'}</span> (Threshold: {selectedItem.threshold !== undefined ? Number(selectedItem.threshold).toFixed(6) : '—'})</p>
+                <p><strong>AI Reconstruction Score:</strong> <span style={{ color: selectedItem.loss != null && selectedItem.threshold != null && selectedItem.loss > selectedItem.threshold ? '#ef4444' : '#22c55e', fontWeight: 600 }}>{selectedItem.loss != null ? Number(selectedItem.loss).toFixed(6) : 'Unavailable'}</span> (Threshold: {selectedItem.threshold != null ? Number(selectedItem.threshold).toFixed(6) : 'Unavailable'})</p>
                 <p><strong>Heuristic Severity Score:</strong> <span style={{ color: '#38bdf8', fontWeight: 600 }}>{selectedItem.confidence !== undefined ? `${Number(selectedItem.confidence).toFixed(1)}%` : '—'}</span> (not a probability{selectedItem.severity ? `; severity: ${selectedItem.severity}` : ''})</p>
                 <p><strong>AI Inference Engine:</strong> {selectedItem.ai_source}</p>
                 {selectedItem.description && <p><strong>Analysis:</strong> {selectedItem.description}</p>}
