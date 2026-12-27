@@ -33,7 +33,7 @@ const LoginPage = () => {
     else if (!isValidEmail(formData.email)) errors.email = 'Please enter a valid email address.';
     if (!formData.password) errors.password = 'Password is required.';
     else if (formData.password.length < 8) errors.password = 'Password must be at least 8 characters.';
-    else if (new TextEncoder().encode(formData.password).length > 72) errors.password = 'Password must not exceed 72 UTF-8 bytes.';
+    else if (new Blob([formData.password]).size > 72) errors.password = 'Password must not exceed 72 UTF-8 bytes.';
     return errors;
   };
 
