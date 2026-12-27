@@ -45,10 +45,8 @@ class ConsortiumClient:
         return {**self._status_cache, "cache_age_seconds": age}
 
     def _offline_status(self, reason: str, url: str = "") -> Dict[str, Any]:
-        out = {"ready": False, "mode": "org1_local_chain", "checks": {"gateway": False}, "reason": reason}
-        if url:
-            out["url"] = url
-        return out
+        # Omit raw gateway URL from cached status exposed on public /health
+        return {"ready": False, "mode": "org1_local_chain", "checks": {"gateway": False}, "reason": reason}
 
     def network_status(self, force_refresh: bool = False) -> Dict[str, Any]:
         url = self.gateway_url()
@@ -71,9 +69,10 @@ class ConsortiumClient:
                         "db_queried": data.get("db_queried", False),
                         "checks": {"gateway": True},
                     }, now)
-            return self._cache_status(self._offline_status(f"Gateway /health returned HTTP {res.status_code}", url), now)
+            return self._cache_status(self._offline_status(f"Gateway /health returned HTTP {res.status_code}"), now)
         except Exception as exc:
-            return self._cache_status(self._offline_status(str(exc), url), now)
+            print(f"[ConsortiumClient] Peer status probe failed ({type(exc).__name__})")
+            return self._cache_status(self._offline_status("peer unreachable"), now)
 
     def endorse_and_commit(
         self,
