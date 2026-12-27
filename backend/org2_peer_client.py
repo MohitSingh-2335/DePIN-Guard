@@ -62,14 +62,14 @@ class ConsortiumClient:
                 data = res.json()
                 if data.get("status") == "healthy" and data.get("org_msp") == "MaintenanceMSP":
                     return self._cache_status({
-                        "ready": True, "mode": "consortium_2org", "url": url,
+                        "ready": True, "mode": "consortium_2org",
                         "storage_backend": data.get("storage_backend", "unknown"),
                         "mnt_public_key": data.get("mnt_public_key", ""),
                         "remote_blocks": data.get("total_blocks"),
                         "db_queried": data.get("db_queried", False),
                         "checks": {"gateway": True},
                     }, now)
-            return self._cache_status(self._offline_status(f"Gateway /health returned HTTP {res.status_code}"), now)
+            return self._cache_status(self._offline_status(f"peer returned HTTP {res.status_code}"), now)
         except Exception as exc:
             print(f"[ConsortiumClient] Peer status probe failed ({type(exc).__name__})")
             return self._cache_status(self._offline_status("peer unreachable"), now)
