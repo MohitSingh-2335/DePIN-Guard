@@ -1,4 +1,4 @@
-import { getStoredToken } from './sessionAuth';
+import { clearAuthStorage, getStoredToken } from './sessionAuth';
 
 export const getBackendUrl = () => {
   const envUrl = (import.meta.env.VITE_API_URL || '').trim().replace(/\/$/, '');
@@ -88,9 +88,7 @@ export const authenticatedFetch = async (path, options = {}) => {
     const response = await fetch(url, { ...options, headers });
 
     if (response.status === 401) {
-      localStorage.removeItem('token');
-      sessionStorage.removeItem('token');
-      localStorage.removeItem('isAuthenticated');
+      clearAuthStorage();
       window.location.href = '/login';
       return null;
     }
