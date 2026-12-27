@@ -12,13 +12,13 @@ router = APIRouter()
 
 
 def _is_attack_test_enabled() -> bool:
-    app_env = os.getenv("APP_ENV", "production").strip().lower()
+    # Diagnostic self-test is strictly restricted to APP_ENV=dev; overrides never enable it outside dev
+    if os.getenv("APP_ENV", "production").strip().lower() != "dev":
+        return False
     flag = os.getenv("ALLOW_SECURITY_SELF_TEST", "").strip().lower()
-    if flag in ("true", "1", "yes"):
-        return True
     if flag in ("false", "0", "no"):
         return False
-    return app_env == "dev"
+    return True
 
 
 class AttackTestRequest(BaseModel):
