@@ -33,6 +33,7 @@ const LoginPage = () => {
     else if (!isValidEmail(formData.email)) errors.email = 'Please enter a valid email address.';
     if (!formData.password) errors.password = 'Password is required.';
     else if (formData.password.length < 8) errors.password = 'Password must be at least 8 characters.';
+    else if (new TextEncoder().encode(formData.password).length > 72) errors.password = 'Password must not exceed 72 UTF-8 bytes.';
     return errors;
   };
 
@@ -45,6 +46,7 @@ const LoginPage = () => {
     setError('');
 
     try {
+      const normalizedEmail = formData.email.trim().toLowerCase();
       // Auth request goes through Vite proxy (/login -> auth-service)
       const response = await authFetch('/login', {
         method: 'POST',
@@ -52,7 +54,7 @@ const LoginPage = () => {
           'Content-Type': 'application/json',
         },
         body: JSON.stringify({
-          email: formData.email,
+          email: normalizedEmail,
           password: formData.password,
         }),
       });
@@ -68,13 +70,13 @@ const LoginPage = () => {
       storeAuthToken(token, formData.rememberMe);
       localStorage.setItem('isAuthenticated', 'true');
       localStorage.setItem('rememberMe', String(formData.rememberMe));
-      localStorage.setItem('savedEmail', formData.email);
-      localStorage.setItem('userEmail', formData.email);
+      localStorage.setItem('savedEmail', normalizedEmail);
+      localStorage.setItem('userEmail', normalizedEmail);
       
       // Store user profile from auth service response
       storeUserProfile({ 
-        email: formData.email, 
-        full_name: data.full_name || formData.email 
+        email: normalizedEmail, 
+        full_name: data.full_name || normalizedEmail 
       });
 
       navigate('/dashboard');
