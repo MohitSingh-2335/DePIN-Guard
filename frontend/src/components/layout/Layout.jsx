@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
-import { clearAuthStorage } from '../../utils/sessionAuth';
+import { clearAuthStorage, getCurrentUser } from '../../utils/sessionAuth';
 import Footer from './Footer';
 import './Layout.css';
 
@@ -69,8 +69,9 @@ const Layout = ({ children }) => {
     return () => document.removeEventListener('keydown', handleEsc);
   }, []);
 
-  const userName  = localStorage.getItem('userName') || localStorage.getItem('username') || localStorage.getItem('user') || 'Signed-in User';
-  const userEmail = localStorage.getItem('userEmail') || localStorage.getItem('email') || '';
+  const currentUser = getCurrentUser();
+  const userName  = currentUser?.full_name || 'Signed-in User';
+  const userEmail = currentUser?.email || '';
 
   const handleSearch = (e) => {
     e.preventDefault();
