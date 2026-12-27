@@ -3,9 +3,9 @@ import time
 from fastapi import APIRouter, HTTPException, WebSocket, WebSocketDisconnect
 
 try:
-    from routes.auth import verify_access_token_payload
+    from routes.auth import validate_active_access_token
 except ImportError:
-    from backend.routes.auth import verify_access_token_payload
+    from backend.routes.auth import validate_active_access_token
 
 router = APIRouter()
 active_connections = []
@@ -13,6 +13,7 @@ latest_telemetry = None
 last_viewer_activity = 0.0
 _wakeup_loop = None
 _wakeup_event = None
+WS_REVALIDATE_SECONDS = 5.0
 
 
 def mark_viewer_activity():
@@ -41,18 +42,22 @@ def is_viewer_active(active_window_seconds: float = 300.0) -> bool:
 
 @router.websocket("/ws/live")
 async def websocket_endpoint(websocket: WebSocket):
-    token = websocket.query_params.get("token", "").strip()
-    if not token:
-        auth_header = websocket.headers.get("authorization", "")
-        if auth_header.startswith("Bearer "):
-            token = auth_header.split(" ", 1)[1].strip()
+    # Never accept reusable bearer tokens in URL query parameters
+    if "token" in websocket.query_params:
+        await websocket.close(code=1008)
+        return
+
+    token = ""
+    auth_header = websocket.headers.get("authorization", "")
+    if auth_header.startswith("Bearer "):
+        token = auth_header.split(" ", 1)[1].strip()
 
     if not token:
         await websocket.close(code=1008)
         return
 
     try:
-        verify_access_token_payload(token)
+        await validate_active_access_token(token)
     except HTTPException:
         await websocket.close(code=1008)
         return
@@ -70,7 +75,14 @@ async def websocket_endpoint(websocket: WebSocket):
 
     try:
         while True:
-            await asyncio.sleep(1)
+            try:
+                await asyncio.wait_for(websocket.receive_text(), timeout=WS_REVALIDATE_SECONDS)
+            except asyncio.TimeoutError:
+                try:
+                    await validate_active_access_token(token)
+                except HTTPException:
+                    await websocket.close(code=1008)
+                    break
     except (WebSocketDisconnect, Exception):
         pass
     finally:
