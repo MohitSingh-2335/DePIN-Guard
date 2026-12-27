@@ -16,6 +16,11 @@ import './LiveChart.css';
 
 const MAX_POINTS = 20;
 const PREVIEW_COUNT = 5;
+const toFiniteOrNull = (val) => {
+  if (val === null || val === undefined || val === '') return null;
+  const num = Number(val);
+  return Number.isFinite(num) ? num : null;
+};
 // Disabled by default because browser WebSocket APIs cannot send Authorization headers
 // and reusable access tokens must not be passed in URL query parameters.
 const WS_LIVE_ENABLED = import.meta.env.VITE_ENABLE_WS_AUTH_HEADER === 'true';
@@ -107,12 +112,12 @@ export default function LiveChart({ onConnect, onData, initialData = [] }) {
       id: rawItem.id || uniqueKey,
       device_id: devId,
       machine_name: rawItem.machine_name || devId,
-      temperature: rawItem.temperature != null ? Number(rawItem.temperature) : (rawItem.temp != null ? Number(rawItem.temp) : (rawItem.value != null ? Number(rawItem.value) : null)),
-      vibration: rawItem.vibration != null ? Number(rawItem.vibration) : (rawItem.vib != null ? Number(rawItem.vib) : null),
-      power_usage: rawItem.power_usage != null ? Number(rawItem.power_usage) : (rawItem.pwr != null ? Number(rawItem.pwr) : null),
-      pressure: rawItem.pressure != null ? Number(rawItem.pressure) : null,
-      current_avg: rawItem.current_avg != null ? Number(rawItem.current_avg) : null,
-      voltage_avg: rawItem.voltage_avg != null ? Number(rawItem.voltage_avg) : null,
+      temperature: toFiniteOrNull(rawItem.temperature) ?? toFiniteOrNull(rawItem.temp) ?? toFiniteOrNull(rawItem.value),
+      vibration: toFiniteOrNull(rawItem.vibration) ?? toFiniteOrNull(rawItem.vib),
+      power_usage: toFiniteOrNull(rawItem.power_usage) ?? toFiniteOrNull(rawItem.pwr),
+      pressure: toFiniteOrNull(rawItem.pressure),
+      current_avg: toFiniteOrNull(rawItem.current_avg),
+      voltage_avg: toFiniteOrNull(rawItem.voltage_avg),
       loss: rawItem.loss,
       threshold: rawItem.threshold ?? 0.163046,
       confidence: rawItem.confidence,
@@ -139,12 +144,12 @@ export default function LiveChart({ onConnect, onData, initialData = [] }) {
           id: r.id || `seed-${i}`,
           device_id: r.device || `Device-${String(i).padStart(3, '0')}`,
           machine_name: r.machine_name || r.device || 'Machine',
-          temperature: r.temp != null ? Number(r.temp) : (r.value != null ? Number(r.value) : null),
-          vibration: r.vib != null ? Number(r.vib) : null,
-          power_usage: r.pwr != null ? Number(r.pwr) : null,
-          pressure: r.pressure != null ? Number(r.pressure) : null,
-          current_avg: r.current_avg != null ? Number(r.current_avg) : null,
-          voltage_avg: r.voltage_avg != null ? Number(r.voltage_avg) : null,
+          temperature: toFiniteOrNull(r.temp) ?? toFiniteOrNull(r.value),
+          vibration: toFiniteOrNull(r.vib),
+          power_usage: toFiniteOrNull(r.pwr),
+          pressure: toFiniteOrNull(r.pressure),
+          current_avg: toFiniteOrNull(r.current_avg),
+          voltage_avg: toFiniteOrNull(r.voltage_avg),
           loss: r.loss,
           threshold: r.threshold ?? 0.163046,
           confidence: r.confidence,
