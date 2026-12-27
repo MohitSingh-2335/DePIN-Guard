@@ -1,4 +1,4 @@
-import { getStoredToken } from './sessionAuth';
+import { captureSessionSnapshot, isSessionCurrent } from './sessionAuth';
 
 const getAuthUrl = () => {
   const envUrl = (import.meta.env.VITE_AUTH_URL || import.meta.env.VITE_API_URL || '').trim().replace(/\/$/, '');
@@ -13,17 +13,27 @@ export const authFetch = async (path, options = {}) => {
   const cleanPath = path.startsWith('/') ? path : `/${path}`;
   const authUrl = getAuthUrl();
   const url = path.startsWith('http') ? path : `${authUrl}${cleanPath}`;
-  const token = getStoredToken();
+
+  const { sessionSnapshot, ...fetchOptions } = options;
+  const snap = sessionSnapshot || captureSessionSnapshot();
+  if (sessionSnapshot && !isSessionCurrent(sessionSnapshot)) {
+    const err = new Error('Session changed; request cancelled.');
+    err.code = 'STALE_SESSION';
+    throw err;
+  }
 
   const headers = {
     'Content-Type': 'application/json',
-    ...options.headers,
+    ...fetchOptions.headers,
   };
 
-  if (token) {
-    headers.Authorization = `Bearer ${token}`;
+  if (snap.token) {
+    headers.Authorization = `Bearer ${snap.token}`;
   }
 
-  const response = await fetch(url, { ...options, headers });
+  const response = await fetch(url, { ...fetchOptions, headers });
+  if (sessionSnapshot && !isSessionCurrent(sessionSnapshot)) {
+    return null;
+  }
   return response;
 };
