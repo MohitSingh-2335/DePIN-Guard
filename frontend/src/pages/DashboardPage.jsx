@@ -242,14 +242,14 @@ const DashboardPage = () => {
         <div className="page-header">
           <div>
             <div style={{ display: 'flex', alignItems: 'center', gap: '10px', marginBottom: '4px', flexWrap: 'wrap' }}>
-              <h1 className="page-title">Industrial IoT Telemetry &amp; DePIN Audit Fleet</h1>
+              <h1 className="page-title">Simulated Industrial Telemetry Dashboard</h1>
               <span className="live-status-pill">
                 <span className="status-dot connected" style={{ width: '8px', height: '8px' }} />
-                MONGODB PERSISTENT STREAM (5.0s)
+                REPLAY FEED (5.0s ACTIVE / IDLE-AWARE)
               </span>
             </div>
             <p className="page-subtitle">
-              Real-time 6-channel industrial telemetry, PyTorch LSTM Autoencoder inference, and SHA-256 ledger anchoring
+              Replayed 6-channel simulated dataset, single PyTorch LSTM autoencoder scoring, and optional dual-service audit log
             </p>
           </div>
           <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
@@ -286,7 +286,7 @@ const DashboardPage = () => {
             </div>
             <div className="stat-content">
               <div className="stat-value">{renderStatValue(stats.totalData, (v) => Number(v).toLocaleString())}</div>
-              <div className="stat-label">Total Verified Telemetry Scans (MongoDB)</div>
+              <div className="stat-label">Total Recorded Scans</div>
             </div>
           </div>
           <div className="stat-card">
@@ -432,21 +432,21 @@ const DashboardPage = () => {
             }}>
               <div>
                 <span style={{ color: '#38bdf8', fontWeight: 600, display: 'block', marginBottom: '2px' }}>
-                  Cyber-Physical Fleet Topology (33 Assets)
+                  Simulated Equipment Labels (33 Assets)
                 </span>
-                Continuous telemetry stream from 4 integrated manufacturing lines: <strong>Line 1</strong> Machining (CNC Lathes, Mills, Laser Cutters), <strong>Line 2</strong> Thermal &amp; Fluids (Boilers, Furnaces, Compressors), <strong>Line 3</strong> Robotics (6-Axis Arms, AGVs, 3D Printers), and <strong>Line 4</strong> Logistics &amp; QA (Metrology, X-Ray, Conveyors).
+                Replayed rows from two joined synthetic Kaggle datasets are assigned to 33 simulated machine labels across 4 illustrative lines. This does not represent live physical factory sensors.
               </div>
               <div>
                 <span style={{ color: '#f59e0b', fontWeight: 600, display: 'block', marginBottom: '2px' }}>
-                  Mechanical Fault vs. Deliberate Sabotage
+                  Observed Deviation Scope
                 </span>
-                Monitors 6 sensor channels (Temp, Vibration, Power, Pressure, Current, Voltage). Differentiates standard mechanical fatigue (gradual bearing wear, thermal drift) from human tampering or sensor spoofing (sudden step-changes, anomalous loss spikes across dependent nodes).
+                One PyTorch LSTM autoencoder compares 6 channels (Temp, Vibration, Energy kWh, Pressure, Current, Voltage) against a fixed cutoff (0.163046). It cannot distinguish mechanical wear, tampering, or sensor faults.
               </div>
               <div>
                 <span style={{ color: '#10b981', fontWeight: 600, display: 'block', marginBottom: '2px' }}>
-                  Immutable Consortium Chain-of-Custody
+                  Signed Audit Log (Anomalies Only)
                 </span>
-                Every anomaly is evaluated by the PyTorch LSTM Autoencoder, hashed via SHA-256, and signed across Org 1 and Org 2. Reading provenance can be verified against the hash-chain audit log.
+                Normal readings stay outside the audit chain. Flagged anomalies are batch-anchored with Ed25519 + SHA-256 signatures and dual-signed only when Org 2 is configured and reachable.
               </div>
             </div>
 
@@ -459,9 +459,9 @@ const DashboardPage = () => {
               fontSize: '0.72rem',
               color: '#94a3b8'
             }}>
-              <div><strong style={{ color: '#cbd5e1' }}>Multi-Sensor Fusion:</strong> 6 channels (Temp, Vib, Pwr, Pressure, Curr, Volt)</div>
-              <div><strong style={{ color: '#cbd5e1' }}>Edge AI Scoring:</strong> PyTorch LSTM reconstruction MSE vs 0.163046 threshold</div>
-              <div><strong style={{ color: '#cbd5e1' }}>Audit Log:</strong> Ed25519 + SHA-256 signed records across Org 1 &amp; Org 2</div>
+              <div><strong style={{ color: '#cbd5e1' }}>Channels:</strong> 6 replayed values (energy in kWh)</div>
+              <div><strong style={{ color: '#cbd5e1' }}>Model Scoring:</strong> Single LSTM autoencoder score vs 0.163046 cutoff</div>
+              <div><strong style={{ color: '#cbd5e1' }}>Verification:</strong> Check Audit-Log Explorer for local vs 2-peer status</div>
             </div>
           </div>
 
@@ -489,10 +489,10 @@ const DashboardPage = () => {
                   confidence={data.confidence}
                   recommendations={
                     data.status === 'critical'
-                      ? ['Stop machine immediately and alert maintenance team', 'Inspect cooling fluid loop, motor bearings, and hydraulic valves', 'Verify SHA-256 anomaly record in Fraud Alerts & Blockchain Explorer']
+                      ? ['Have authorized personnel review the observed sensor readings', 'Verify sensor calibration before taking physical action', 'Check Audit-Log Explorer for actual anchoring and peer status']
                       : data.status === 'warning'
-                        ? ['Schedule inspection within the next 2 hours', 'Check cooling system and lubrication', 'Monitor reconstruction loss trend']
-                        : ['Continue normal operation', 'Next scheduled maintenance on time', 'All 6 sensor channels within nominal thresholds']
+                        ? ['Review recent readings and score trend with authorized personnel', 'Verify sensor calibration']
+                        : ['No automatic action triggered', 'Within configured threshold (not a guarantee of safety)']
                   }
                   timestamp={data.time}
                 />
