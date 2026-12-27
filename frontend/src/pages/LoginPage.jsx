@@ -67,6 +67,12 @@ const LoginPage = () => {
       const data = await response.json();
       const token = data.access_token;
 
+      // Clear any previous account's cached frames and preferences before switching sessions
+      localStorage.removeItem('iot-settings');
+      localStorage.removeItem('depin_recent_frames');
+      localStorage.removeItem('security_unlocked');
+      sessionStorage.removeItem('depin_recent_frames');
+
       storeAuthToken(token, formData.rememberMe);
       localStorage.setItem('isAuthenticated', 'true');
       localStorage.setItem('rememberMe', String(formData.rememberMe));
