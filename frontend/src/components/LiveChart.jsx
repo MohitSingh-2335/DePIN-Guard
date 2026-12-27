@@ -16,6 +16,9 @@ import './LiveChart.css';
 
 const MAX_POINTS = 20;
 const PREVIEW_COUNT = 5;
+// Disabled by default because browser WebSocket APIs cannot send Authorization headers
+// and reusable access tokens must not be passed in URL query parameters.
+const WS_LIVE_ENABLED = import.meta.env.VITE_ENABLE_WS_AUTH_HEADER === 'true';
 
 const getWsUrl = () => {
   const apiUrl = (import.meta.env.VITE_API_URL || '').trim().replace(/\/$/, '');
@@ -63,19 +66,8 @@ const CustomStreamTooltip = ({ active, payload }) => {
 };
 
 export default function LiveChart({ onConnect, onData, initialData = [] }) {
-  const [data, setData] = useState(() => {
-    try {
-      const cached = localStorage.getItem('depin_recent_frames');
-      if (cached) {
-        const parsed = JSON.parse(cached);
-        if (Array.isArray(parsed) && parsed.length > 0) return parsed;
-      }
-    } catch {
-      return [];
-    }
-    return [];
-  });
-  const [streamMode, setStreamMode] = useState('connecting');
+  const [data, setData] = useState([]);
+  const [streamMode, setStreamMode] = useState(WS_LIVE_ENABLED ? 'connecting' : 'http');
   const [expanded, setExpanded] = useState(false);
   const [chartMetric, setChartMetric] = useState('temp');
 
@@ -163,27 +155,45 @@ export default function LiveChart({ onConnect, onData, initialData = [] }) {
     }
   }, [initialData, data.length]);
 
-  // Persist recent rolling frames to localStorage cache so page refresh never resets to empty
+  // Clear any legacy cached cross-session frame storage from older builds
   useEffect(() => {
-    if (data.length > 0) {
-      try {
-        localStorage.setItem('depin_recent_frames', JSON.stringify(data.slice(-MAX_POINTS)));
-      } catch {
-        // Ignore storage quota errors
-      }
-    }
-  }, [data]);
+    localStorage.removeItem('depin_recent_frames');
+    sessionStorage.removeItem('depin_recent_frames');
+  }, []);
 
-  // Primary WebSocket + Resilient HTTP Fallback
+  // Authenticated HTTP polling fallback (plus optional preserved header-auth WebSocket)
   useEffect(() => {
     isComponentMounted.current = true;
 
-    const connectWs = () => {
+    const fetchLatestHistory = async () => {
+      if (!getStoredToken()) {
+        setData([]);
+        return;
+      }
       try {
-        const token = getStoredToken();
-        if (!token) return;
-        const baseUrl = getWsUrl();
-        const url = `${baseUrl}?token=${encodeURIComponent(token)}`;
+        const res = await authenticatedFetch('/api/history?limit=1');
+        if (!isComponentMounted.current || !res || !res.ok) return;
+        const json = await res.json();
+        const list = json.history || [];
+        if (list.length > 0) {
+          setStreamMode('http');
+          ingestTelemetry({
+            ...list[0],
+            total_scans: json.total_scans,
+            anomalies: json.total_anomalies,
+          });
+          onConnectRef.current?.();
+        }
+      } catch {
+        // Keep retrying quietly
+      }
+    };
+
+    const connectWs = () => {
+      if (!WS_LIVE_ENABLED) return;
+      try {
+        if (!getStoredToken()) return;
+        const url = getWsUrl();
         const ws = new WebSocket(url);
 
         ws.onopen = () => {
@@ -216,29 +226,16 @@ export default function LiveChart({ onConnect, onData, initialData = [] }) {
       }
     };
 
-    connectWs();
+    if (WS_LIVE_ENABLED) {
+      connectWs();
+    } else {
+      fetchLatestHistory();
+    }
 
     pollIntervalRef.current = setInterval(async () => {
       const timeSinceLast = Date.now() - lastPacketTimeRef.current;
       if (timeSinceLast > 5500) {
-        try {
-          const res = await authenticatedFetch('/api/history?limit=1');
-          if (res && res.ok) {
-            const json = await res.json();
-            const list = json.history || [];
-            if (list.length > 0) {
-              setStreamMode('http');
-              ingestTelemetry({
-                ...list[0],
-                total_scans: json.total_scans,
-                anomalies: json.total_anomalies,
-              });
-              onConnectRef.current?.();
-            }
-          }
-        } catch {
-          // Keep retrying quietly
-        }
+        await fetchLatestHistory();
       }
     }, 6000);
 
@@ -247,6 +244,7 @@ export default function LiveChart({ onConnect, onData, initialData = [] }) {
       if (retryTimeoutRef.current) clearTimeout(retryTimeoutRef.current);
       if (pollIntervalRef.current) clearInterval(pollIntervalRef.current);
       if (wsRef.current) wsRef.current.close();
+      setData([]);
     };
   }, [ingestTelemetry]);
 
@@ -285,8 +283,8 @@ export default function LiveChart({ onConnect, onData, initialData = [] }) {
               {streamMode === 'ws'
                 ? 'WebSocket Live (5.0s)'
                 : streamMode === 'http'
-                ? 'MongoDB Poll Sync (6.0s)'
-                : 'Connecting Pipeline...'}
+                ? 'Auth Poll Sync (6.0s)'
+                : 'Syncing Stream...'}
             </span>
           </div>
 
