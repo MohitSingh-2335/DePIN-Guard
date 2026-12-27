@@ -625,7 +625,7 @@ def readiness_check():
         "degraded": degraded,
         "app_env": "dev" if _is_dev() else "production",
         "mongodb_connected": mongo_ok,
-        "mongodb_error": None if mongo_ok else get_last_db_error(),
+        "mongodb_error": None if mongo_ok else ("database unavailable" if get_last_db_error() else "not connected"),
         "org2_configured": org2_configured,
         "org2_ready": org2_ready,
         "org2_cache_age_seconds": blockchain_status.get("cache_age_seconds"),
@@ -1541,7 +1541,7 @@ async def process_data(request: Request, data: SensorData):
         import traceback
         error_msg = str(exc) if str(exc) else repr(exc)
         print(f"process_data unhandled error: {error_msg}\n{traceback.format_exc()}")
-        raise HTTPException(status_code=500, detail=f"Error: {error_msg or 'Unknown error'}")
+        raise HTTPException(status_code=500, detail="Internal telemetry processing error")
 
 
 @app.post("/api/data/reset", dependencies=[Depends(require_admin_jwt)])
@@ -1567,15 +1567,17 @@ async def reset_telemetry_data(request: Request):
     if org2_configured:
         preflight = await asyncio.to_thread(fabric_client.check_reset_preflight)
         if preflight.get("status") != "ok" or not preflight.get("reset_enabled"):
+            print(f"[Reset] Org 2 preflight declined: {preflight}")
             raise HTTPException(
                 status_code=409,
-                detail=f"Org 2 peer reset preflight declined ({preflight}); Org 1 left untouched",
+                detail="Org 2 peer reset preflight declined; Org 1 left untouched",
             )
         remote_reset = await asyncio.to_thread(fabric_client.reset_remote, API_KEY)
         if remote_reset.get("status") != "reset":
+            print(f"[Reset] Org 2 reset failed: {remote_reset}")
             raise HTTPException(
                 status_code=502,
-                detail=f"Org 2 peer reset failed ({remote_reset}); Org 1 left untouched",
+                detail="Org 2 peer reset failed; Org 1 left untouched",
             )
 
     import database as db_mod
@@ -1586,9 +1588,10 @@ async def reset_telemetry_data(request: Request):
             await mongo_db["fraud_alerts"].delete_many({})
             await mongo_db["blockchain_blocks"].delete_many({})
         except Exception as exc:
+            print(f"[Reset] Org 1 MongoDB wipe failed ({type(exc).__name__}): {exc}")
             raise HTTPException(
                 status_code=500,
-                detail=f"PARTIAL_RESET: Org 2 reset={'ok' if remote_reset else 'skipped'}, Org 1 MongoDB wipe failed: {exc}",
+                detail=f"PARTIAL_RESET: Org 2 reset={'ok' if remote_reset else 'skipped'}, Org 1 MongoDB wipe failed",
             )
 
     _last_ledger_anchor_ts = 0.0
@@ -1644,7 +1647,8 @@ async def get_storage_status():
             "timestamp": datetime.now(timezone.utc).isoformat(),
         }
     except Exception as e:
-        return {"status": "ERROR", "message": str(e), "error": True}
+        print(f"[StorageStatus] Error ({type(e).__name__}): {e}")
+        return {"status": "ERROR", "message": "Unable to read storage status", "error": True}
 
 
 @app.get("/api/data/export", dependencies=[Depends(require_admin_jwt)])
@@ -1662,7 +1666,8 @@ async def export_data(request: Request):
             "export_size_mb": round(len(json.dumps(export_data_dict)) / (1024 * 1024), 2),
         }
     except Exception as e:
-        return {"status": "ERROR", "message": str(e), "error": True}
+        print(f"[ExportData] Error ({type(e).__name__}): {e}")
+        return {"status": "ERROR", "message": "Unable to export telemetry data", "error": True}
 
 
 @app.get("/api/statistics/summary", dependencies=[Depends(verify_api_key)])
@@ -1688,4 +1693,5 @@ async def get_statistics_summary():
             "timestamp": datetime.now(timezone.utc).isoformat(),
         }
     except Exception as e:
-        return {"status": "ERROR", "message": str(e), "error": True}
+        print(f"[StatsSummary] Error ({type(e).__name__}): {e}")
+        return {"status": "ERROR", "message": "Unable to compute statistics summary", "error": True}
