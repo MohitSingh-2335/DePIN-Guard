@@ -948,6 +948,122 @@ def test_security_self_test_disabled_in_prod_isolated_in_dev_and_errors_redacted
     assert r_ready.json()["mongodb_error"] == "database unavailable"
 
 
+def test_zero_sensor_readings_preserved_and_canonical_stats_exclude_manual_reports(monkeypatch):
+    import asyncio
+    import database as db_mod
+    import main as backend_main
+
+    # 1. Genuine zero readings preserved; None and absent remain None
+    rows = [
+        {
+            "_id": "z1",
+            "device_id": "Device-000",
+            "temperature": 0.0,
+            "vibration": 0.0,
+            "power_usage": 0.0,
+            "pressure": 0.0,
+            "current_avg": 0.0,
+            "voltage_avg": 0.0,
+            "is_anomaly": False,
+            "timestamp": "2026-12-27T00:00:00+00:00",
+        },
+        {
+            "_id": "m1",
+            "device_id": "Device-001",
+            "temperature": None,
+            "vibration": None,
+            "power_usage": 2.1,
+            "pressure": None,
+            "timestamp": "2026-12-27T00:00:05+00:00",
+        },
+    ]
+    out = backend_main._transform_history_docs(rows)
+    assert out[0]["temp"] == 0.0
+    assert out[0]["vib"] == 0.0
+    assert out[0]["pwr"] == 0.0
+    assert out[0]["pressure"] == 0.0
+    assert out[0]["current_avg"] == 0.0
+    assert out[0]["voltage_avg"] == 0.0
+    assert out[0]["value"] == "0.0°C"
+    assert out[1]["temp"] is None
+    assert out[1]["pressure"] is None
+    assert out[1]["current_avg"] is None
+    assert out[1]["voltage_avg"] is None
+    assert out[1]["value"] == "—"
+
+    # 2. Canonical stats use sensor_data only and authoritative severity only
+    def _match(doc, query):
+        if not query:
+            return True
+        if "$and" in query:
+            return all(_match(doc, sub) for sub in query["$and"])
+        if "$or" in query:
+            return any(_match(doc, sub) for sub in query["$or"])
+        for k, v in query.items():
+            if isinstance(v, dict) and "$in" in v:
+                if doc.get(k) not in v["$in"]:
+                    return False
+            elif doc.get(k) != v:
+                return False
+        return True
+
+    class _AggCur:
+        async def to_list(self, n):
+            return []
+
+    class _StatsCol:
+        def __init__(self, docs):
+            self.docs = docs
+        async def count_documents(self, query):
+            return sum(1 for d in self.docs if _match(d, query))
+        def aggregate(self, pipeline):
+            return _AggCur()
+
+    class _StatsDb:
+        def __init__(self, cols):
+            self.cols = cols
+        def __getitem__(self, name):
+            return self.cols[name]
+
+    sensor_docs = [
+        {"_id": "s1", "is_anomaly": False, "severity": "low", "resolved": False},
+        # Medium anomaly with high heuristic confidence MUST NOT count as critical/high
+        {"_id": "s2", "is_anomaly": True, "severity": "medium", "confidence": 95.0, "resolved": False},
+        # Resolved sensor anomaly counts
+        {"_id": "s3", "is_anomaly": True, "severity": "low", "resolved": True},
+    ]
+    fraud_docs = [
+        # Resolved manual user report MUST NOT affect sensor_data resolved/pending totals
+        {"_id": "u1", "source": "user_report", "resolved": True},
+        {"_id": "u2", "source": "user_report", "resolved": False},
+    ]
+    monkeypatch.setattr(db_mod, "mongodb_client", object())
+    monkeypatch.setattr(
+        db_mod,
+        "db",
+        _StatsDb({
+            "sensor_data": _StatsCol(sensor_docs),
+            "fraud_alerts": _StatsCol(fraud_docs),
+            "blockchain_blocks": _StatsCol([{"index": 0}]),
+        }),
+    )
+    stats = asyncio.run(db_mod.get_canonical_stats())
+    assert stats["total_scans"] == 3
+    assert stats["anomalies"] == 2
+    assert stats["critical_anomalies"] == 0
+    assert stats["resolved_alerts"] == 1
+    assert stats["pending_alerts"] == 1
+    assert stats["manual_reports_total"] == 2
+    assert stats["manual_reports_resolved"] == 1
+
+    # Reopen sensor anomaly -> counts update consistently
+    sensor_docs[2]["resolved"] = False
+    stats_reopened = asyncio.run(db_mod.get_canonical_stats())
+    assert stats_reopened["resolved_alerts"] == 0
+    assert stats_reopened["pending_alerts"] == 2
+
+
+
 
 
 
