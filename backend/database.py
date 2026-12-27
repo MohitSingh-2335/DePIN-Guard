@@ -176,9 +176,9 @@ class FraudAlertModel(BaseModel):
 
 async def get_canonical_stats(fallback_state: Optional[dict] = None) -> dict:
     """
-    Single Source of Truth for all telemetry, anomaly, fraud, and blockchain counters.
-    Queries MongoDB directly so Dashboard, AI Analysis, History, Fraud Alerts,
-    Blockchain Explorer, and Landing Page always return identical persistent numbers.
+    Single Source of Truth for all telemetry, anomaly, and ledger counters.
+    Sensor anomaly counts and resolutions come strictly from the sensor_data
+    anomaly population; manual user reports are counted separately.
     """
     anom_filter = {"$or": [{"is_anomaly": True}, {"status": "critical"}]}
     if db is not None and mongodb_client is not None:
@@ -188,16 +188,19 @@ async def get_canonical_stats(fallback_state: Optional[dict] = None) -> dict:
             critical_anomalies = await db["sensor_data"].count_documents({
                 "$and": [
                     anom_filter,
-                    {"$or": [{"severity": {"$in": ["critical", "high"]}}, {"confidence": {"$gte": 80.0}}]}
+                    {"severity": {"$in": ["critical", "high"]}},
                 ]
             })
-            resolved_alerts = await db["fraud_alerts"].count_documents({"resolved": True})
-            if resolved_alerts == 0:
-                resolved_alerts = await db["sensor_data"].count_documents({
-                    "$and": [anom_filter, {"resolved": True}]
-                })
+            resolved_alerts = await db["sensor_data"].count_documents({
+                "$and": [anom_filter, {"resolved": True}]
+            })
             resolved_alerts = min(anomalies, resolved_alerts)
             pending_alerts = max(0, anomalies - resolved_alerts)
+            manual_reports_total = await db["fraud_alerts"].count_documents({"source": "user_report"})
+            manual_reports_resolved = await db["fraud_alerts"].count_documents({
+                "source": "user_report",
+                "resolved": True,
+            })
             normal_scans = max(0, total_scans - anomalies)
             raw_blocks = await db["blockchain_blocks"].count_documents({})
             total_blocks = raw_blocks if raw_blocks > 0 else 1
@@ -210,16 +213,19 @@ async def get_canonical_stats(fallback_state: Optional[dict] = None) -> dict:
                 "total_scans": total_scans,
                 "anomalies": anomalies,
                 "normal_scans": normal_scans,
-                "critical_anomalies": critical_anomalies if critical_anomalies > 0 else anomalies,
+                "critical_anomalies": critical_anomalies,
                 "resolved_alerts": resolved_alerts,
                 "pending_alerts": pending_alerts,
+                "manual_reports_total": manual_reports_total,
+                "manual_reports_resolved": manual_reports_resolved,
                 "total_blocks": total_blocks,
                 "transactions": total_transactions,
                 "uptime": get_measured_uptime(),
+                "population": "sensor_data_anomalies",
                 "source": "mongodb",
             }
         except Exception as exc:
-            print(f"[CanonicalStats] MongoDB query notice: {exc}")
+            print(f"[CanonicalStats] MongoDB query notice ({type(exc).__name__})")
 
     dash = (fallback_state or {}).get("dashboard", {})
     chain = (fallback_state or {}).get("blockchain", {})
@@ -235,9 +241,12 @@ async def get_canonical_stats(fallback_state: Optional[dict] = None) -> dict:
         "critical_anomalies": anomalies,
         "resolved_alerts": 0,
         "pending_alerts": anomalies,
+        "manual_reports_total": 0,
+        "manual_reports_resolved": 0,
         "total_blocks": total_blocks,
         "transactions": total_transactions,
         "uptime": get_measured_uptime(),
+        "population": "sensor_data_anomalies",
         "source": "in_memory",
     }
 
