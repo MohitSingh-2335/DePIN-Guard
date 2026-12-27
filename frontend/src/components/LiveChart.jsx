@@ -52,14 +52,14 @@ const CustomStreamTooltip = ({ active, payload }) => {
       </div>
       <div className="tooltip-body">
         <div><strong>Machine:</strong> {item.machine_name || item.device_id}</div>
-        <div><strong>Temperature:</strong> {Number(item.temperature || 0).toFixed(2)} °C</div>
-        <div><strong>Vibration:</strong> {Number(item.vibration || 0).toFixed(2)} mm/s</div>
-        <div><strong>Power Usage:</strong> {Number(item.power_usage || 0).toFixed(2)} kW</div>
-        <div><strong>Pressure:</strong> {Number(item.pressure || 0).toFixed(1)} bar</div>
+        <div><strong>Temperature:</strong> {item.temperature != null ? `${Number(item.temperature).toFixed(2)} °C` : '—'}</div>
+        <div><strong>Vibration:</strong> {item.vibration != null ? `${Number(item.vibration).toFixed(2)} mm/s` : '—'}</div>
+        <div><strong>Energy:</strong> {item.power_usage != null ? `${Number(item.power_usage).toFixed(2)} kWh` : '—'}</div>
+        <div><strong>Pressure:</strong> {item.pressure != null ? `${Number(item.pressure).toFixed(1)} bar` : '—'}</div>
         {item.loss !== undefined && (
-          <div><strong>AI Loss / Conf:</strong> {Number(item.loss).toFixed(4)} ({Number(item.confidence || 85).toFixed(1)}%)</div>
+          <div><strong>Anomaly Score:</strong> {Number(item.loss).toFixed(4)} / {Number(item.threshold ?? 0.163046).toFixed(4)}{item.confidence != null ? ` (heuristic ${Number(item.confidence).toFixed(1)}%)` : ''}</div>
         )}
-        <div><strong>Timestamp:</strong> {item.time_label || 'Live'}</div>
+        <div><strong>Timestamp:</strong> {item.time_label || 'Recorded'}</div>
       </div>
     </div>
   );
@@ -70,6 +70,7 @@ export default function LiveChart({ onConnect, onData, initialData = [] }) {
   const [streamMode, setStreamMode] = useState(WS_LIVE_ENABLED ? 'connecting' : 'http');
   const [expanded, setExpanded] = useState(false);
   const [chartMetric, setChartMetric] = useState('temp');
+  const [selectedDevice, setSelectedDevice] = useState('all');
 
   const wsRef = useRef(null);
   const lastPacketTimeRef = useRef(0);
@@ -248,16 +249,20 @@ export default function LiveChart({ onConnect, onData, initialData = [] }) {
     };
   }, [ingestTelemetry]);
 
-  const reversed = [...data].reverse();
+  const deviceOptions = Array.from(new Set(data.map((d) => d.device_id))).sort();
+  const chartData = selectedDevice === 'all'
+    ? data
+    : data.filter((d) => d.device_id === selectedDevice);
+  const reversed = [...chartData].reverse();
   const visibleRows = expanded ? reversed : reversed.slice(0, PREVIEW_COUNT);
   const hiddenCount = reversed.length - PREVIEW_COUNT;
 
-  const validTemps = data.filter((d) => d.temperature != null);
+  const validTemps = chartData.filter((d) => d.temperature != null);
   const currentMeanTemp = validTemps.length > 0
     ? (validTemps.reduce((acc, d) => acc + d.temperature, 0) / validTemps.length).toFixed(2)
     : '—';
 
-  const validVibs = data.filter((d) => d.vibration != null);
+  const validVibs = chartData.filter((d) => d.vibration != null);
   const currentPeakVib = validVibs.length > 0
     ? Math.max(...validVibs.map((d) => d.vibration)).toFixed(2)
     : '—';
@@ -269,10 +274,10 @@ export default function LiveChart({ onConnect, onData, initialData = [] }) {
         <div className="scada-title-group">
           <div className="scada-title">
             <span className="scada-accent-bar" />
-            <h3>Real-Time Industrial Sensor Telemetry Stream</h3>
+            <h3>Replayed Simulated Telemetry Stream</h3>
           </div>
           <p className="scada-subtitle">
-            Autonomous 6-channel ingestion, temporal LSTM autoencoder scoring, and SHA-256 consortium audit trail
+            Simulated 6-channel replay (joined CSV demo), single LSTM autoencoder scoring, and optional audit log
           </p>
         </div>
 
@@ -287,6 +292,25 @@ export default function LiveChart({ onConnect, onData, initialData = [] }) {
                 : 'Syncing Stream...'}
             </span>
           </div>
+
+          <select
+            aria-label="Filter stream by device"
+            value={selectedDevice}
+            onChange={(e) => setSelectedDevice(e.target.value)}
+            style={{
+              background: 'rgba(15,23,42,0.8)',
+              color: '#e2e8f0',
+              border: '1px solid rgba(148,163,184,0.3)',
+              borderRadius: '6px',
+              padding: '5px 8px',
+              fontSize: '0.76rem',
+            }}
+          >
+            <option value="all">Fleet Arrival Stream (Mixed Devices)</option>
+            {deviceOptions.map((devId) => (
+              <option key={devId} value={devId}>{devId} Only</option>
+            ))}
+          </select>
 
           <div className="chart-metric-selector">
             <button
@@ -324,14 +348,14 @@ export default function LiveChart({ onConnect, onData, initialData = [] }) {
           <span className="strip-note">Nominal &le; 3.08 mm/s</span>
         </div>
         <div className="strip-item">
-          <span className="strip-label">Sampling Cadence</span>
+          <span className="strip-label">Replay Interval</span>
           <span className="strip-value emerald">1 / 5.0 s</span>
-          <span className="strip-note">Industrial SCADA Rate</span>
+          <span className="strip-note">Active View (Idle-Aware)</span>
         </div>
         <div className="strip-item">
           <span className="strip-label">Recent Frame Buffer</span>
-          <span className="strip-value purple">{data.length} / {MAX_POINTS}</span>
-          <span className="strip-note">MongoDB Synchronized</span>
+          <span className="strip-value purple">{chartData.length} / {MAX_POINTS}</span>
+          <span className="strip-note">{selectedDevice === 'all' ? 'Mixed Fleet Arrival' : selectedDevice}</span>
         </div>
       </div>
 
@@ -339,7 +363,9 @@ export default function LiveChart({ onConnect, onData, initialData = [] }) {
       <div className="scada-chart-card">
         <div className="chart-card-top">
           <span className="chart-card-label">
-            Multi-Sensor Rolling Temporal Waveform (Last {data.length} Transmissions)
+            {selectedDevice === 'all'
+              ? `Fleet Arrival Stream — Mixed Simulated Devices (Last ${chartData.length} Packets, not one continuous machine)`
+              : `${selectedDevice} Rolling Observations (Last ${chartData.length} Packets)`}
           </span>
           <div className="chart-legend-row">
             {(chartMetric === 'temp' || chartMetric === 'dual') && (
@@ -348,19 +374,19 @@ export default function LiveChart({ onConnect, onData, initialData = [] }) {
             {(chartMetric === 'vib' || chartMetric === 'dual') && (
               <span className="legend-item"><span className="legend-color amber" /> Vibration (mm/s)</span>
             )}
-            <span className="legend-item"><span className="legend-color red" /> Anomaly Boundary (25.0 °C)</span>
+            <span className="legend-item"><span className="legend-color red" /> Ref Temp (25.0 °C)</span>
           </div>
         </div>
 
         <div className="waveform-chart-wrapper">
-          {data.length === 0 ? (
+          {chartData.length === 0 ? (
             <div className="chart-loading-placeholder">
               <div className="loading-spinner" />
-              <span>Synchronizing sensor edge telemetry...</span>
+              <span>Synchronizing replayed telemetry...</span>
             </div>
           ) : (
             <ResponsiveContainer width="100%" height={220}>
-              <AreaChart data={data} margin={{ top: 12, right: 18, left: -10, bottom: 0 }}>
+              <AreaChart data={chartData} margin={{ top: 12, right: 18, left: -10, bottom: 0 }}>
                 <defs>
                   <linearGradient id="tempGradient" x1="0" y1="0" x2="0" y2="1">
                     <stop offset="5%" stopColor="#38bdf8" stopOpacity={0.4} />
@@ -428,14 +454,14 @@ export default function LiveChart({ onConnect, onData, initialData = [] }) {
         </div>
       </div>
 
-      {/* ── SCADA Live Packet Feed Table ── */}
+      {/* ── Replayed Packet Feed Table ── */}
       <div className="scada-table-card">
         <div className="table-card-top">
-          <span className="table-card-title">Edge Telemetry Packet Feed</span>
-          <span className="table-card-count">{data.length} recent verified frames</span>
+          <span className="table-card-title">Recent Packet Arrival Feed</span>
+          <span className="table-card-count">{chartData.length} recent recorded frames</span>
         </div>
 
-        {data.length === 0 ? (
+        {chartData.length === 0 ? (
           <p className="scada-empty-text">Awaiting next telemetry cycle...</p>
         ) : (
           <>
@@ -445,20 +471,20 @@ export default function LiveChart({ onConnect, onData, initialData = [] }) {
                   <tr>
                     <th>Timestamp</th>
                     <th>Node ID</th>
-                    <th>Equipment Type</th>
+                    <th>Equipment Label</th>
                     <th>Thermal (°C)</th>
                     <th>Vibration (mm/s)</th>
-                    <th>Power (kW)</th>
+                    <th>Energy (kWh)</th>
                     <th>Pressure</th>
-                    <th>AI Evaluation</th>
-                    <th>Provenance</th>
+                    <th>Model Score</th>
+                    <th>Recording State</th>
                   </tr>
                 </thead>
                 <tbody>
                   {visibleRows.map((row, idx) => {
                     const isAlert = row.is_anomaly || row.status === 'critical';
-                    const isTempExcursion = row.temperature > 25.0 || row.temperature < 20.5;
-                    const isVibExcursion = row.vibration > 3.10;
+                    const isTempExcursion = row.temperature != null && (row.temperature > 25.0 || row.temperature < 20.5);
+                    const isVibExcursion = row.vibration != null && row.vibration > 3.10;
                     return (
                       <tr key={row.id || idx} className={isAlert ? 'scada-row-alert' : 'scada-row-nominal'}>
                         <td className="time-cell">{row.time_label}</td>
@@ -473,24 +499,24 @@ export default function LiveChart({ onConnect, onData, initialData = [] }) {
                           {row.vibration != null ? `${Number(row.vibration).toFixed(2)} mm/s` : '—'}
                         </td>
                         <td className="numeric-cell">
-                          {row.power_usage != null ? `${Number(row.power_usage).toFixed(2)} kW` : '—'}
+                          {row.power_usage != null ? `${Number(row.power_usage).toFixed(2)} kWh` : '—'}
                         </td>
                         <td className="numeric-cell">
-                          {row.pressure != null && row.pressure > 0 ? `${Number(row.pressure).toFixed(1)} bar` : '—'}
+                          {row.pressure != null ? `${Number(row.pressure).toFixed(1)} bar` : '—'}
                         </td>
                         <td>
                           <span className={`ai-badge ${isAlert ? 'critical' : 'optimal'}`}>
                             {isAlert
-                              ? `Anomaly (${row.confidence ? `${Number(row.confidence).toFixed(1)}%` : 'Critical'})`
-                              : 'Optimal'}
+                              ? `Anomaly (${row.loss != null ? Number(row.loss).toFixed(3) : 'flag'})`
+                              : 'Within cutoff'}
                           </span>
                         </td>
                         <td className="provenance-cell">
                           <span
                             className="sha-pill"
-                            title={isAlert ? 'See Signed Audit-Log Explorer for block anchoring status' : 'Routine telemetry stored in MongoDB (only anomalies are written to signed audit blocks)'}
+                            title={isAlert ? 'Check Signed Audit-Log Explorer for batch anchoring and peer status' : 'Routine reading recorded outside the anomaly audit chain'}
                           >
-                            {isAlert ? 'Alert Logged' : 'Telemetry Logged'}
+                            {isAlert ? 'Alert Logged' : 'Recorded'}
                           </span>
                         </td>
                       </tr>
@@ -505,7 +531,7 @@ export default function LiveChart({ onConnect, onData, initialData = [] }) {
                 className="scada-expand-btn"
                 onClick={() => setExpanded((p) => !p)}
               >
-                {expanded ? '▲ Collapse Feed' : `▼ View ${hiddenCount} More Live Edge Records`}
+                {expanded ? '▲ Collapse Feed' : `▼ View ${hiddenCount} More Recent Records`}
               </button>
             )}
           </>
