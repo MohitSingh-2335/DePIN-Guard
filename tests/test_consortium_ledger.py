@@ -939,3 +939,181 @@ def test_org2_record_id_tamper_concurrent_anchoring_and_coordinated_reset(client
         fabric_manager.fabric_client._status_cache = None
 
 
+def test_telemetry_persistence_and_audit_failure_states(monkeypatch):
+    import asyncio
+    import pytest
+    from fastapi import HTTPException
+    import database as db_mod
+    import org2_peer_client as fabric_manager
+
+    def _signed_spike(offset_us: int):
+        s = backend_main.SensorData(
+            device_id="Device-003",
+            temperature=95.0,
+            vibration=12.0,
+            power_usage=15.0,
+            pressure=5.0,
+            current_avg=5.0,
+            voltage_avg=245.0,
+            timestamp=(datetime.now(timezone.utc) + timedelta(microseconds=offset_us)).isoformat(),
+            signature="",
+        )
+        s.signature = backend_main._sensor_signature(s)
+        return s
+
+    class _MemCursor:
+        def __init__(self, rows):
+            self._rows = list(rows)
+        def sort(self, *a, **kw):
+            return self
+        def limit(self, n):
+            self._rows = self._rows[:n]
+            return self
+        async def to_list(self, length=None):
+            return list(self._rows[:length] if length is not None else self._rows)
+
+    class _MemCol:
+        def __init__(self, fail_insert=False, fail_update_many=False):
+            self.docs = []
+            self.fail_insert = fail_insert
+            self.fail_update_many = fail_update_many
+            self._seq = 1
+        async def insert_one(self, doc):
+            if self.fail_insert:
+                raise RuntimeError("simulated insert outage")
+            c = dict(doc)
+            c.setdefault("_id", f"id-{self._seq}")
+            self._seq += 1
+            self.docs.append(c)
+            return type("R", (), {"inserted_id": c["_id"]})()
+        async def find_one(self, *a, **kw):
+            return dict(self.docs[-1]) if self.docs else None
+        def find(self, *a, **kw):
+            return _MemCursor([d for d in self.docs if not d.get("anchored")])
+        async def update_many(self, query, update):
+            if self.fail_update_many:
+                raise RuntimeError("simulated update_many outage")
+            ids = set(query.get("_id", {}).get("$in", []))
+            for d in self.docs:
+                if d.get("_id") in ids:
+                    d.update(update.get("$set", {}))
+            return type("R", (), {"matched_count": len(ids)})()
+        async def count_documents(self, query=None):
+            return len(self.docs)
+        def aggregate(self, pipeline):
+            return _MemCursor([])
+
+    class _FakeStoreDb:
+        def __init__(self, sensor_fail=False, alert_fail=False, flag_fail=False):
+            self.cols = {
+                "sensor_data": _MemCol(fail_insert=sensor_fail),
+                "fraud_alerts": _MemCol(fail_insert=alert_fail, fail_update_many=flag_fail),
+                "blockchain_blocks": _MemCol(),
+            }
+        def __getitem__(self, name):
+            return self.cols[name]
+
+    orig_db = db_mod.db
+    orig_client = db_mod.mongodb_client
+    orig_all = list(backend_main.system_state["blockchain"]["all_blocks"])
+    orig_recent = list(backend_main.system_state["blockchain"]["recent_blocks"])
+    orig_pending = list(backend_main.system_state["blockchain"]["pending_hashes"])
+    orig_gw = os.environ.get("FABRIC_GATEWAY_URL", "")
+    monkeypatch.setenv("FABRIC_GATEWAY_URL", "")
+    monkeypatch.setattr(db_mod, "mongodb_client", object())
+
+    try:
+        # 1. Sensor write failure -> HTTP 503 and no alert/block attempted
+        fake_sfail = _FakeStoreDb(sensor_fail=True)
+        monkeypatch.setattr(db_mod, "db", fake_sfail)
+        with pytest.raises(HTTPException) as exc_s:
+            asyncio.run(backend_main._execute_telemetry_pipeline(_signed_spike(301), anchor_ledger=True))
+        assert exc_s.value.status_code == 503
+        assert len(fake_sfail.cols["fraud_alerts"].docs) == 0
+        assert len(fake_sfail.cols["blockchain_blocks"].docs) == 0
+
+        # 2. Alert write failure during cooldown -> sensor preserved, explicit Partial + alert_write_failed
+        fake_afail = _FakeStoreDb(alert_fail=True)
+        monkeypatch.setattr(db_mod, "db", fake_afail)
+        res_afail = asyncio.run(backend_main._execute_telemetry_pipeline(_signed_spike(302), anchor_ledger=False))
+        assert res_afail["status"] == "Partial"
+        assert res_afail["sensor_saved"] is True
+        assert res_afail["alert_saved"] is False
+        assert res_afail["audit_status"] == "alert_write_failed"
+        assert res_afail["ledger_anchored"] is False
+        assert res_afail["consortium_verified"] is False
+        assert len(fake_afail.cols["sensor_data"].docs) == 1
+
+        # 3. Alert saved during cooldown -> pending_batch
+        fake_ok = _FakeStoreDb()
+        monkeypatch.setattr(db_mod, "db", fake_ok)
+        res_pend = asyncio.run(backend_main._execute_telemetry_pipeline(_signed_spike(303), anchor_ledger=False))
+        assert res_pend["status"] == "Processed"
+        assert res_pend["alert_saved"] is True
+        assert res_pend["audit_status"] == "pending_batch"
+        assert res_pend["ledger_anchored"] is False
+        assert len(fake_ok.cols["fraud_alerts"].docs) == 1
+
+        # 4. Next eligible batch with Org 2 unconfigured -> local_only_org1 (NOT consortium_verified)
+        res_local = asyncio.run(backend_main._execute_telemetry_pipeline(_signed_spike(304), anchor_ledger=True))
+        assert res_local["status"] == "Processed"
+        assert res_local["ledger_anchored"] is True
+        assert res_local["local_only"] is True
+        assert res_local["consortium_verified"] is False
+        assert res_local["audit_status"] == "local_only_org1"
+        assert fake_ok.cols["blockchain_blocks"].docs[0]["status"] == "local_only_org1"
+
+        # 5. Org 2 configured but endorsement fails -> Partial + local_only_peer_failed
+        monkeypatch.setenv("FABRIC_GATEWAY_URL", "https://org2.offline.test")
+        monkeypatch.setattr(
+            fabric_manager.fabric_client,
+            "endorse_and_commit",
+            lambda *a, **kw: {"status": "offline", "error": "connection refused"},
+        )
+        res_pfail = asyncio.run(backend_main._execute_telemetry_pipeline(_signed_spike(305), anchor_ledger=True))
+        assert res_pfail["status"] == "Partial"
+        assert res_pfail["ledger_anchored"] is True
+        assert res_pfail["local_only"] is True
+        assert res_pfail["consortium_verified"] is False
+        assert res_pfail["audit_status"] == "local_only_peer_failed"
+
+        # 6. Local block insert succeeds but alert anchored-flag update fails -> Partial + block preserved
+        fake_ffail = _FakeStoreDb(flag_fail=True)
+        monkeypatch.setattr(db_mod, "db", fake_ffail)
+        monkeypatch.setenv("FABRIC_GATEWAY_URL", "")
+        res_ffail = asyncio.run(backend_main._execute_telemetry_pipeline(_signed_spike(306), anchor_ledger=True))
+        assert res_ffail["status"] == "Partial"
+        assert res_ffail["ledger_anchored"] is True
+        assert res_ffail["consortium_verified"] is False
+        assert res_ffail["audit_status"] == "partial_flag_update_failed"
+        assert len(fake_ffail.cols["blockchain_blocks"].docs) == 1
+
+        # 7. _transform_history_docs must NOT fabricate missing hash or label normal reading as verified
+        transformed = backend_main._transform_history_docs([
+            {
+                "_id": "h1",
+                "device_id": "Device-001",
+                "temperature": 22.0,
+                "vibration": 0.2,
+                "power_usage": 2.0,
+                "pressure": 0.0,
+                "is_anomaly": False,
+                "status": "normal",
+                "hash": "",
+                "timestamp": "2026-12-27T00:00:00+00:00",
+            }
+        ])
+        assert transformed[0]["hash"] is None
+        assert transformed[0]["has_recorded_hash"] is False
+        assert transformed[0]["status"] == "recorded"
+        assert transformed[0]["record_status"] == "recorded"
+    finally:
+        monkeypatch.setattr(db_mod, "db", orig_db)
+        monkeypatch.setattr(db_mod, "mongodb_client", orig_client)
+        monkeypatch.setenv("FABRIC_GATEWAY_URL", orig_gw)
+        backend_main.system_state["blockchain"]["all_blocks"] = orig_all
+        backend_main.system_state["blockchain"]["recent_blocks"] = orig_recent
+        backend_main.system_state["blockchain"]["pending_hashes"] = orig_pending
+
+
+
