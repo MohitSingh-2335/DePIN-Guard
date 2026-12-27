@@ -1,4 +1,7 @@
+import copy
+import os
 import time
+from collections import defaultdict, deque
 from typing import Literal
 from datetime import datetime, timezone
 from fastapi import APIRouter, HTTPException, Request
@@ -6,6 +9,16 @@ from pydantic import BaseModel, Field, ValidationError, field_validator
 import database as db_mod
 
 router = APIRouter()
+
+
+def _is_attack_test_enabled() -> bool:
+    app_env = os.getenv("APP_ENV", "production").strip().lower()
+    flag = os.getenv("ALLOW_SECURITY_SELF_TEST", "").strip().lower()
+    if flag in ("true", "1", "yes"):
+        return True
+    if flag in ("false", "0", "no"):
+        return False
+    return app_env == "dev"
 
 
 class AttackTestRequest(BaseModel):
@@ -35,11 +48,13 @@ async def get_security_status():
 
     return {
         "status": "operational",
+        "attack_test_enabled": _is_attack_test_enabled(),
         "rate_limit": "60/min",
         "auth_rate_limit": "10/min",
+        "rate_limit_scope": "in-process per-connection address (proxy forwarding headers not trusted)",
         "verification_layers": [
             "HMAC-SHA256 Canonical Telemetry Guard",
-            "SlowAPI Ingestion Rate Limiter (in-process)",
+            "SlowAPI Ingestion Rate Limiter (in-process, proxy forwarding unverified)",
             "Pydantic Strict Type & Schema Validator",
             "PyTorch LSTM Autoencoder Anomaly Detector"
         ],
@@ -51,9 +66,14 @@ async def get_security_status():
 @router.post("/security/test-attack")
 async def execute_attack_test(request: Request, payload: AttackTestRequest):
     """
-    Executes real live defense checks across all 4 architectural layers
-    without polluting production sensor_data or fraud_alerts collections.
+    Executes development-only defense checks across 4 layers without touching
+    production telemetry collections or the shared detector buffers.
     """
+    if not _is_attack_test_enabled():
+        raise HTTPException(
+            status_code=403,
+            detail="Security self-test controls are disabled outside local development",
+        )
     target = payload.attack_type.lower()
     results = []
 
@@ -112,8 +132,8 @@ async def execute_attack_test(request: Request, payload: AttackTestRequest):
                 probe_detail_parts.append(
                     f"SlowAPI moving window allowed {allowed_hits}/60 requests and rejected request #61 (HTTP 429)"
                 )
-            except Exception as exc:
-                probe_detail_parts.append(f"SlowAPI probe error: {exc}")
+            except Exception:
+                probe_detail_parts.append("SlowAPI probe failed")
         else:
             probe_detail_parts.append("SlowAPI limiter inactive")
 
@@ -179,15 +199,16 @@ async def execute_attack_test(request: Request, payload: AttackTestRequest):
     if target in ("slowite", "injection", "all"):
         t0 = time.perf_counter()
         from main import anomaly_detector
-        ai_res = anomaly_detector.predict(
+        # Shallow copy shares read-only model/scaler while isolating per-device buffers
+        isolated_detector = copy.copy(anomaly_detector)
+        isolated_detector.buffers = defaultdict(lambda: deque(maxlen=30))
+        ai_res = isolated_detector.predict(
             device_id="Attack-Test-Node",
             temperature=27.5,
             vibration=4.8,
             power_usage=6.5,
             pressure=5.0
         )
-        # Clean temporary buffer for Attack-Test-Node so it never affects the 33 plant devices
-        anomaly_detector.buffers.pop("Attack-Test-Node", None)
         is_detected = ai_res.get("is_anomaly", True)
 
         latency = round((time.perf_counter() - t0) * 1000, 2)
