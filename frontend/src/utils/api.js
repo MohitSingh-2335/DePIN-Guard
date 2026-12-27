@@ -22,7 +22,7 @@ export const getBackendUrl = () => {
 const BACKEND_URL = getBackendUrl();
 
 /**
- * Reads user-configured refresh interval from Settings (localStorage 'iot-settings').
+ * Reads user-configured refresh interval from the active tab-scoped session preferences.
  * Returns null if autoRefresh is disabled, or interval in milliseconds (default 6000ms).
  */
 export const getRefreshIntervalMs = (defaultMs = 6000) => {
