@@ -1116,4 +1116,136 @@ def test_telemetry_persistence_and_audit_failure_states(monkeypatch):
         backend_main.system_state["blockchain"]["pending_hashes"] = orig_pending
 
 
+def test_batch_anchoring_skips_hashless_alert_and_labels_signature_scope(monkeypatch):
+    import asyncio
+    import database as db_mod
+    import org2_peer_client as fabric_manager
 
+    def _signed_spike(offset_us: int):
+        s = backend_main.SensorData(
+            device_id="Device-004",
+            temperature=95.0,
+            vibration=12.0,
+            power_usage=15.0,
+            pressure=5.0,
+            current_avg=5.0,
+            voltage_avg=245.0,
+            timestamp=(datetime.now(timezone.utc) + timedelta(microseconds=offset_us)).isoformat(),
+            signature="",
+        )
+        s.signature = backend_main._sensor_signature(s)
+        return s
+
+    class _MemCursor:
+        def __init__(self, rows):
+            self._rows = list(rows)
+        def sort(self, *a, **kw):
+            return self
+        def limit(self, n):
+            self._rows = self._rows[:n]
+            return self
+        async def to_list(self, length=None):
+            return list(self._rows[:length] if length is not None else self._rows)
+
+    class _MemCol:
+        def __init__(self, fail_insert=False, fail_update_many=False):
+            self.docs = []
+            self.fail_insert = fail_insert
+            self.fail_update_many = fail_update_many
+            self._seq = 1
+        async def insert_one(self, doc):
+            if self.fail_insert:
+                raise RuntimeError("simulated insert outage")
+            c = dict(doc)
+            c.setdefault("_id", f"id-{self._seq}")
+            self._seq += 1
+            self.docs.append(c)
+            return type("R", (), {"inserted_id": c["_id"]})()
+        async def find_one(self, *a, **kw):
+            return dict(self.docs[-1]) if self.docs else None
+        def find(self, *a, **kw):
+            return _MemCursor([d for d in self.docs if not d.get("anchored")])
+        async def update_many(self, query, update):
+            if self.fail_update_many:
+                raise RuntimeError("simulated update_many outage")
+            ids = set(query.get("_id", {}).get("$in", []))
+            for d in self.docs:
+                if d.get("_id") in ids:
+                    d.update(update.get("$set", {}))
+            return type("R", (), {"matched_count": len(ids)})()
+        async def count_documents(self, query=None):
+            return len(self.docs)
+        def aggregate(self, pipeline):
+            return _MemCursor([])
+
+    class _FakeDb:
+        def __init__(self, alert_fail=False, flag_fail=False):
+            self.cols = {
+                "sensor_data": _MemCol(),
+                "fraud_alerts": _MemCol(fail_insert=alert_fail, fail_update_many=flag_fail),
+                "blockchain_blocks": _MemCol(),
+            }
+        def __getitem__(self, name):
+            return self.cols[name]
+
+    orig_db = db_mod.db
+    orig_client = db_mod.mongodb_client
+    orig_all = list(backend_main.system_state["blockchain"]["all_blocks"])
+    orig_recent = list(backend_main.system_state["blockchain"]["recent_blocks"])
+    orig_pending = list(backend_main.system_state["blockchain"]["pending_hashes"])
+    orig_gw = os.environ.get("FABRIC_GATEWAY_URL", "")
+    monkeypatch.setattr(db_mod, "mongodb_client", object())
+
+    try:
+        # 1. Valid alert + hashless alert in same pending batch: ONLY valid alert marked anchored
+        fake_batch = _FakeDb()
+        valid_hash = "11" * 32
+        fake_batch.cols["fraud_alerts"].docs.extend([
+            {"_id": "valid-1", "anchored": False, "anomaly_data": {"hash": valid_hash}},
+            {"_id": "hashless-1", "anchored": False, "anomaly_data": {}},
+        ])
+        monkeypatch.setattr(db_mod, "db", fake_batch)
+        monkeypatch.setenv("FABRIC_GATEWAY_URL", "")
+
+        res_batch = asyncio.run(backend_main._execute_telemetry_pipeline(_signed_spike(501), anchor_ledger=True))
+        assert res_batch["ledger_anchored"] is True
+        by_id = {d["_id"]: d for d in fake_batch.cols["fraud_alerts"].docs}
+        assert by_id["valid-1"]["anchored"] is True
+        assert by_id["hashless-1"]["anchored"] is False
+        assert res_batch["unanchored_missing_digest_count"] == 1
+        assert fake_batch.cols["blockchain_blocks"].docs[0]["status"] == "local_only_org1"
+        assert valid_hash in fake_batch.cols["blockchain_blocks"].docs[0]["batch_hashes"]
+
+        # 2. Peer commits, alert insert fails -> block stored with signature scope dual_signed (NOT consortium_verified)
+        fake_afail = _FakeDb(alert_fail=True)
+        monkeypatch.setattr(db_mod, "db", fake_afail)
+        monkeypatch.setenv("FABRIC_GATEWAY_URL", "https://org2.mock.test")
+        monkeypatch.setattr(
+            fabric_manager.fabric_client,
+            "endorse_and_commit",
+            lambda *a, **kw: {
+                "status": "committed",
+                "block": {"mnt_signature": "aa" * 64, "mnt_public_key": "bb" * 32, "hash": "cc" * 32},
+            },
+        )
+        res_afail = asyncio.run(backend_main._execute_telemetry_pipeline(_signed_spike(502), anchor_ledger=True))
+        assert res_afail["status"] == "Partial"
+        assert res_afail["consortium_verified"] is False
+        assert res_afail["audit_status"] == "partial_alert_write_failed"
+        assert fake_afail.cols["blockchain_blocks"].docs[0]["status"] == "dual_signed"
+
+        # 3. Peer commits, alert flag update fails -> block stored with signature scope dual_signed (NOT consortium_verified)
+        fake_ffail = _FakeDb(flag_fail=True)
+        monkeypatch.setattr(db_mod, "db", fake_ffail)
+        res_ffail = asyncio.run(backend_main._execute_telemetry_pipeline(_signed_spike(503), anchor_ledger=True))
+        assert res_ffail["status"] == "Partial"
+        assert res_ffail["consortium_verified"] is False
+        assert res_ffail["audit_status"] == "partial_flag_update_failed"
+        assert fake_ffail.cols["blockchain_blocks"].docs[0]["status"] == "dual_signed"
+    finally:
+        monkeypatch.setattr(db_mod, "db", orig_db)
+        monkeypatch.setattr(db_mod, "mongodb_client", orig_client)
+        monkeypatch.setenv("FABRIC_GATEWAY_URL", orig_gw)
+        backend_main.system_state["blockchain"]["all_blocks"] = orig_all
+        backend_main.system_state["blockchain"]["recent_blocks"] = orig_recent
+        backend_main.system_state["blockchain"]["pending_hashes"] = orig_pending
