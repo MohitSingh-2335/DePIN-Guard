@@ -1,22 +1,16 @@
-import { useState, useEffect } from 'react';
+import { useState } from 'react';
 import { useNavigate, Link } from 'react-router-dom';
 import './AuthPages.css';
 import { authFetch } from '../utils/authApi';
-import { storeAuthToken, storeUserProfile } from '../utils/sessionAuth';
+import { createAuthSession } from '../utils/sessionAuth';
 
 const LoginPage = () => {
   const navigate = useNavigate();
-  const [formData, setFormData] = useState({ email: '', password: '', rememberMe: false });
+  const [formData, setFormData] = useState({ email: '', password: '' });
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [fieldErrors, setFieldErrors] = useState({});
-
-  useEffect(() => {
-    const savedEmail = localStorage.getItem('savedEmail') || localStorage.getItem('userEmail') || '';
-    const rememberMe = localStorage.getItem('rememberMe') === 'true';
-    setFormData(prev => ({ ...prev, email: savedEmail, rememberMe }));
-  }, []);
 
   const isValidEmail = (email) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email);
 
@@ -65,25 +59,12 @@ const LoginPage = () => {
       }
 
       const data = await response.json();
-      const token = data.access_token;
-
-      // Clear any previous account's cached frames and preferences before switching sessions
-      localStorage.removeItem('iot-settings');
-      localStorage.removeItem('depin_recent_frames');
-      localStorage.removeItem('security_unlocked');
-      sessionStorage.removeItem('depin_recent_frames');
-
-      storeAuthToken(token, formData.rememberMe);
-      localStorage.setItem('isAuthenticated', 'true');
-      localStorage.setItem('rememberMe', String(formData.rememberMe));
-      localStorage.setItem('savedEmail', normalizedEmail);
-      localStorage.setItem('userEmail', normalizedEmail);
-      
-      // Store user profile from auth service response (reset empty phone cleanly)
-      storeUserProfile({
-        email: normalizedEmail,
+      createAuthSession({
+        token: data.access_token,
+        email: data.user_email || normalizedEmail,
         full_name: data.full_name || normalizedEmail,
         phone: data.phone || '',
+        bio: data.bio || '',
       });
 
       navigate('/dashboard');
@@ -161,10 +142,9 @@ const LoginPage = () => {
             </div>
 
             <div className="form-options">
-              <label className="checkbox-label">
-                <input type="checkbox" name="rememberMe" checked={formData.rememberMe} onChange={handleChange} />
-                <span>Remember me</span>
-              </label>
+              <span style={{ fontSize: '0.78rem', color: '#94a3b8' }}>
+                Tab-scoped session only (Remember Me is disabled; login clears when this tab closes).
+              </span>
             </div>
 
             <button type="submit" className="submit-button" disabled={isLoading}>
