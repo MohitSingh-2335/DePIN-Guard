@@ -227,7 +227,7 @@ export default function SettingsPage() {
       return setPwMsg({ text: 'All fields are required.', type: 'error' });
     if (pw.newPass.length < 8)
       return setPwMsg({ text: 'Minimum 8 characters required.', type: 'error' });
-    if (new TextEncoder().encode(pw.current).length > 72 || new TextEncoder().encode(pw.newPass).length > 72)
+    if (new Blob([pw.current]).size > 72 || new Blob([pw.newPass]).size > 72)
       return setPwMsg({ text: 'Password must not exceed 72 UTF-8 bytes.', type: 'error' });
     if (pw.newPass !== pw.confirm)
       return setPwMsg({ text: 'Passwords do not match.', type: 'error' });
