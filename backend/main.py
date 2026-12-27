@@ -130,7 +130,14 @@ if ORG1_KEY_MODE != "env_key":
     print("Notice: Using derived dev ManufacturerMSP Ed25519 key (APP_ENV=dev).")
 
 # Initialize in-memory AI engine
-from ai_engine import AnomalyDetector, sanitize_advisory_text
+from ai_engine import (
+    ANOMALY_RECOMMENDATION_TEXT,
+    ANOMALY_STATUS_TEXT,
+    AnomalyDetector,
+    NORMAL_RECOMMENDATION_TEXT,
+    NORMAL_STATUS_TEXT,
+    normalize_advisory_fields,
+)
 anomaly_detector = AnomalyDetector()
 _ANOMALY_THRESHOLD = anomaly_detector.threshold
 
@@ -275,6 +282,11 @@ async def _hydrate_system_state():
                 is_anom = bool(doc.get("is_anomaly") or doc.get("status") == "critical")
                 ts_val = doc.get("timestamp", "")
                 ts_iso = ts_val.isoformat() if hasattr(ts_val, "isoformat") else str(ts_val)
+                safe_status, _, safe_rec = normalize_advisory_fields(
+                    is_anom,
+                    loss=_optional_float(doc.get("ai_loss")),
+                    threshold=_optional_float(doc.get("ai_threshold")) or _ANOMALY_THRESHOLD,
+                )
                 system_state["latest_by_device"][dev_id] = {
                     "id": str(doc.get("_id", dev_id)),
                     "device": dev_id,
@@ -286,8 +298,8 @@ async def _hydrate_system_state():
                     "current_avg": _optional_float(doc.get("current_avg")),
                     "voltage_avg": _optional_float(doc.get("voltage_avg")),
                     "status": "critical" if is_anom else "normal",
-                    "status_short": sanitize_advisory_text(doc.get("status_short")) or ("Abnormal reading detected" if is_anom else "Within configured threshold"),
-                    "recommendations": [sanitize_advisory_text(doc.get("recommendation")) or ("Have authorized personnel review the readings." if is_anom else "Continue standard operation")],
+                    "status_short": safe_status,
+                    "recommendations": [safe_rec],
                     "loss": float(doc.get("ai_loss", 0.0)),
                     "threshold": float(doc.get("ai_threshold", _ANOMALY_THRESHOLD)),
                     "confidence": _compute_dynamic_confidence(doc, is_anom),
@@ -340,8 +352,8 @@ async def _setup_system_state():
                     "current_avg": float(rec.get("current_avg", 0.12)),
                     "voltage_avg": float(rec.get("voltage_avg", 217.5)),
                     "status": "critical" if is_anom else "normal",
-                    "status_short": ai_res.get("description", "Machine operating within safe parameters"),
-                    "recommendations": [ai_res.get("recommendation", "Continue standard operation")],
+                    "status_short": ai_res.get("description", NORMAL_STATUS_TEXT),
+                    "recommendations": [ai_res.get("recommendation", NORMAL_RECOMMENDATION_TEXT)],
                     "loss": float(ai_res.get("loss", 0.05)),
                     "threshold": float(ai_res.get("threshold", _ANOMALY_THRESHOLD)),
                     "confidence": float(ai_res.get("confidence", 85.0)),
@@ -695,6 +707,11 @@ async def get_dashboard():
                 ts = doc.get("timestamp", "")
                 ts_iso = ts.isoformat() if hasattr(ts, "isoformat") else str(ts)
                 is_anom = bool(doc.get("is_anomaly") or doc.get("status") == "critical")
+                safe_status, _, _ = normalize_advisory_fields(
+                    is_anom,
+                    loss=_optional_float(doc.get("ai_loss")),
+                    threshold=_optional_float(doc.get("ai_threshold")) or _ANOMALY_THRESHOLD,
+                )
                 recent_data.append({
                     "id": str(doc.get("_id", idx)),
                     "device": doc.get("device_id", "unknown"),
@@ -709,7 +726,7 @@ async def get_dashboard():
                     "threshold": float(doc.get("ai_threshold", _ANOMALY_THRESHOLD)),
                     "confidence": _compute_dynamic_confidence(doc, is_anom),
                     "status": "critical" if is_anom else "normal",
-                    "status_short": sanitize_advisory_text(doc.get("status_short")) or ("Abnormal reading detected" if is_anom else "Within configured threshold"),
+                    "status_short": safe_status,
                     "timestamp": ts_iso,
                     "data_origin": "persisted",
                 })
@@ -933,6 +950,7 @@ async def get_ai_analysis():
                 conf_float = _compute_dynamic_confidence(a, True)
                 loss_v = float(a.get("ai_loss", 0.0))
                 thresh_v = float(a.get("ai_threshold", _ANOMALY_THRESHOLD))
+                _, safe_desc, safe_rec = normalize_advisory_fields(True, loss=loss_v, threshold=thresh_v)
                 results.append({
                     "id": str(a.get("_id", f"ai-{a.get('device_id', 'dev')}-{i}")),
                     "device": a.get("device_id", "Unknown"),
@@ -943,12 +961,8 @@ async def get_ai_analysis():
                     "loss": round(loss_v, 6),
                     "threshold": round(thresh_v, 6),
                     "timestamp": ts_iso,
-                    "description": sanitize_advisory_text(a.get("description")) or (
-                        f"Observed deviation on {a.get('device_id')} "
-                        f"(Temp: {a.get('temperature')}°C, Vib: {a.get('vibration')} mm/s, Energy: {a.get('power_usage')} kWh) "
-                        f"| Score: {loss_v:.4f} > {thresh_v:.4f}"
-                    ),
-                    "recommendation": sanitize_advisory_text(a.get("recommendation")) or "Have authorized personnel review the observed sensor readings; physical root cause is not determined automatically.",
+                    "description": safe_desc,
+                    "recommendation": safe_rec,
                     "model_name": "PyTorch 6-Channel Temporal LSTM Autoencoder",
                 })
 
@@ -1002,12 +1016,18 @@ def _transform_history_docs(raw_history: list) -> list:
         current_val = _optional_float(doc.get("current_avg"))
         voltage_val = _optional_float(doc.get("voltage_avg"))
 
+        safe_status, safe_desc, safe_rec = normalize_advisory_fields(
+            is_anom,
+            loss=loss_val,
+            threshold=thresh_val,
+        )
+
         history.append({
             "id": doc_id,
             "device": dev_id,
             "device_id": dev_id,
             "machine_name": doc.get("machine_name") or dev_id,
-            "status_short": doc.get("status_short") or ("Abnormal reading detected" if is_anom else "Within configured threshold"),
+            "status_short": safe_status,
             "hash": raw_hash,
             "has_recorded_hash": bool(raw_hash),
             "record_status": "anomaly_detected" if is_anom else "recorded",
@@ -1027,12 +1047,12 @@ def _transform_history_docs(raw_history: list) -> list:
             "threshold": round(thresh_val, 6),
             "confidence": round(conf_float, 1),
             "severity": doc.get("severity", "critical" if is_anom else "low"),
-            "description": sanitize_advisory_text(doc.get("description", "")),
+            "description": safe_desc,
             "anomaly": 1 if is_anom else 0,
             "is_anomaly": is_anom,
             "ai_source": doc.get("ai_source", "PyTorch 6-Channel LSTM Autoencoder"),
             "ai_error": doc.get("ai_error", ""),
-            "recommendation": sanitize_advisory_text(doc.get("recommendation")) or "Recorded telemetry; see model score and threshold.",
+            "recommendation": safe_rec,
             "recorded_at": ts_iso,
         })
     return history
@@ -1114,8 +1134,8 @@ async def _execute_telemetry_pipeline(data: SensorData, anchor_ledger: bool = Tr
         voltage_avg=getattr(data, "voltage_avg", 217.5),
     )
     is_anomaly = bool(ai_result.get("is_anomaly", False))
-    recommendation = ai_result.get("recommendation", "Machine operating within safe nominal parameters.")
-    description = ai_result.get("description", "")
+    recommendation = ai_result.get("recommendation", ANOMALY_RECOMMENDATION_TEXT if is_anomaly else NORMAL_RECOMMENDATION_TEXT)
+    description = ai_result.get("description", ANOMALY_STATUS_TEXT if is_anomaly else NORMAL_STATUS_TEXT)
     loss_val = float(ai_result.get("loss", 0.0))
     threshold_val = float(ai_result.get("threshold", _ANOMALY_THRESHOLD))
     confidence_val = float(ai_result.get("confidence", 85.0))
@@ -1125,7 +1145,7 @@ async def _execute_telemetry_pipeline(data: SensorData, anchor_ledger: bool = Tr
     now_dt = datetime.now(timezone.utc)
     now_iso = now_dt.isoformat()
     canonical_machine_name = CANONICAL_MACHINE_NAMES.get(data.device_id, data.device_id)
-    canonical_status_short = description if is_anomaly else "Machine operating within safe parameters"
+    canonical_status_short = description if is_anomaly else NORMAL_STATUS_TEXT
     canonical_tx_payload = {
         "device_id": data.device_id,
         "machine_name": canonical_machine_name,
@@ -1218,6 +1238,7 @@ async def _execute_telemetry_pipeline(data: SensorData, anchor_ledger: bool = Tr
         mongo_db = db_mod.db
         async with _get_anchor_lock():
             pending_ids = []
+            unanchored_missing_digest_ids = []
             batch_hashes = []
             if mongo_db is not None:
                 latest_blk = await mongo_db["blockchain_blocks"].find_one({}, {"_id": 0, "index": 1, "hash": 1}, sort=[("index", -1)])
@@ -1231,10 +1252,14 @@ async def _execute_telemetry_pipeline(data: SensorData, anchor_ledger: bool = Tr
                     {"anchored": False}, {"_id": 1, "anomaly_data.hash": 1}
                 ).to_list(length=5000)
                 for pdoc in pending_docs:
-                    pending_ids.append(pdoc["_id"])
-                    p_hash = (pdoc.get("anomaly_data") or {}).get("hash")
-                    if p_hash and p_hash not in batch_hashes:
-                        batch_hashes.append(p_hash)
+                    raw_p_hash = (pdoc.get("anomaly_data") or {}).get("hash")
+                    p_hash = raw_p_hash.strip() if isinstance(raw_p_hash, str) else ""
+                    if p_hash:
+                        pending_ids.append(pdoc["_id"])
+                        if p_hash not in batch_hashes:
+                            batch_hashes.append(p_hash)
+                    else:
+                        unanchored_missing_digest_ids.append(pdoc["_id"])
                 if tx_hash not in batch_hashes:
                     batch_hashes.append(tx_hash)
             else:
@@ -1284,7 +1309,8 @@ async def _execute_telemetry_pipeline(data: SensorData, anchor_ledger: bool = Tr
                         mnt_public_key = remote_blk["mnt_public_key"]
                         block_hash = remote_blk["hash"]
                         ledger_mode = "consortium_2org"
-                        block_status = "consortium_verified"
+                        # Store signature scope; verification status requires a live verifier check
+                        block_status = "dual_signed"
                         org_msp = "ManufacturerMSP + MaintenanceMSP"
                         validator_name = "ManufacturerMSP + MaintenanceMSP"
                     else:
@@ -1459,6 +1485,10 @@ async def _execute_telemetry_pipeline(data: SensorData, anchor_ledger: bool = Tr
     if len(system_state["history"]) > 100:
         system_state["history"].pop(0)
 
+    storage_mode = "durable_mongodb" if db_mod.db is not None else "volatile_memory"
+    sensor_saved = bool(inserted_sensor_id is not None)
+    alert_saved_flag = (alert_saved if is_anomaly else None)
+    missing_digest_count = len(unanchored_missing_digest_ids) if (is_anomaly and anchor_ledger) else 0
     anchored = bool(is_anomaly and anchor_ledger and block_persisted)
     consortium_ok = bool(
         anchored
@@ -1490,12 +1520,15 @@ async def _execute_telemetry_pipeline(data: SensorData, anchor_ledger: bool = Tr
 
     return {
         "status": outcome_status,
-        "sensor_saved": True,
+        "storage_mode": storage_mode,
+        "sensor_saved": sensor_saved if db_mod.db is not None else None,
         "sensor_id": inserted_sensor_id,
         "anomaly": is_anomaly,
-        "alert_saved": alert_saved,
+        "alert_saved": (alert_saved_flag if db_mod.db is not None else None),
         "alert_id": inserted_alert_id,
         "audit_status": audit_status,
+        "unanchored_missing_digest_count": missing_digest_count,
+        "missing_digest_review_required": missing_digest_count > 0,
         "loss": loss_val,
         "threshold": threshold_val,
         "confidence": confidence_val,
@@ -1578,8 +1611,8 @@ async def autonomous_feeder_loop():
                     voltage_avg=rec.get("voltage_avg", 217.5),
                     timestamp=datetime.now(timezone.utc).isoformat(),
                     machine_name=meta.get("machine_name", "Industrial Machine"),
-                    status_short=meta.get("status_short", "Machine operating within safe parameters"),
-                    recommendations=meta.get("recommendations", ["Continue standard operation"]),
+                    status_short=NORMAL_STATUS_TEXT,
+                    recommendations=[NORMAL_RECOMMENDATION_TEXT],
                     signature="",
                 )
                 sensor_obj.signature = _sensor_signature(sensor_obj)
@@ -1589,7 +1622,12 @@ async def autonomous_feeder_loop():
                 if result.get("ledger_anchored"):
                     _last_ledger_anchor_ts = _time.monotonic()
                 if result.get("anomaly"):
-                    if result.get("ledger_anchored"):
+                    if result.get("status") == "Partial":
+                        print(
+                            f"[AutonomousFeeder] ANOMALY PARTIAL on {device_id} "
+                            f"(audit_status={result.get('audit_status')}, alert_saved={result.get('alert_saved')})"
+                        )
+                    elif result.get("ledger_anchored"):
                         print(
                             f"[AutonomousFeeder] ANOMALY on {device_id} (conf={result.get('confidence')}%, "
                             f"loss={result.get('loss')}) -> Block: {str(result.get('tx_hash'))[:16]}..."
@@ -1597,7 +1635,7 @@ async def autonomous_feeder_loop():
                     else:
                         print(
                             f"[AutonomousFeeder] ANOMALY on {device_id} (conf={result.get('confidence')}%, "
-                            f"loss={result.get('loss')}) [alert logged; ledger cooldown active]"
+                            f"loss={result.get('loss')}) [alert pending batch; ledger cooldown active]"
                         )
                 if dev_idx % 30 == 0:
                     print(f"[AutonomousFeeder] Pulse | total_scans={result.get('total_scans')} | anomalies={result.get('anomalies')}")
