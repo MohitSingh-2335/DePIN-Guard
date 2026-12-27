@@ -79,16 +79,17 @@ const BlockchainPage = () => {
   };
 
   const getStatusClass = (status) => {
-    const s = status?.toLowerCase() || 'confirmed';
+    const s = status?.toLowerCase() || 'recorded';
     if (s === 'confirmed' || s === 'success' || s === 'consortium_verified') return 'status-confirmed';
-    if (s === 'pending' || s === 'pending_org2_endorsement' || s === 'mempool') return 'status-pending';
+    if (s === 'pending' || s === 'local_only_org1' || s === 'pending_org2_endorsement' || s === 'mempool') return 'status-pending';
     return 'status-error';
   };
 
   const formatStatusLabel = (status) => {
-    if (!status) return 'Confirmed';
+    if (!status) return 'Recorded';
     if (status === 'consortium_verified') return '2-Org Verified';
-    if (status === 'pending_org2_endorsement') return 'Org 1 Signed';
+    if (status === 'local_only_org1') return 'Org 1 Local Only';
+    if (status === 'pending_org2_endorsement') return 'Org 1 Signed (Legacy Status)';
     return status;
   };
 
@@ -122,17 +123,25 @@ const BlockchainPage = () => {
         </div>
 
         {verifyResult && (
-          <div className={`verify-banner ${verifyResult.verified ? 'verify-ok' : 'verify-fail'}`}>
+          <div className={`verify-banner ${verifyResult.consortium_verified ? 'verify-ok' : 'verify-fail'}`}>
             <div className="verify-banner-header">
               <strong>
-                {verifyResult.verified ? 'Ledger Integrity Verified' : 'Ledger Verification Alert'} ({verifyResult.status || 'UNKNOWN'})
+                {verifyResult.consortium_verified
+                  ? 'Cross-Peer Consortium Verified'
+                  : verifyResult.status === 'ORG1_ONLY' && verifyResult.local_integrity_verified && !verifyResult.truncated
+                  ? 'Local Chain Only — Org 2 Not Configured'
+                  : 'Verification Incomplete or Failed'} ({verifyResult.status || 'UNKNOWN'})
               </strong>
               <button className="verify-dismiss" onClick={() => setVerifyResult(null)} aria-label="Dismiss verification notice">
                 ×
               </button>
             </div>
             <div className="verify-metrics">
+              <span>Local Integrity: {verifyResult.local_integrity_verified ? 'Pass' : 'Fail'}</span>
               <span>Checked: {verifyResult.checked_blocks ?? 0}</span>
+              {verifyResult.verified_range && (
+                <span>Range: {verifyResult.verified_range.from_index ?? '—'}–{verifyResult.verified_range.to_index ?? '—'}{verifyResult.truncated ? ' (Truncated)' : ''}</span>
+              )}
               <span>2-Org Signed: {verifyResult.dual_signed_blocks ?? 0}</span>
               <span>Org 1 Only: {verifyResult.org1_only_blocks ?? 0}</span>
               <span>Legacy: {verifyResult.legacy_unsigned_blocks ?? 0}</span>
