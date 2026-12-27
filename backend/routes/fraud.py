@@ -64,6 +64,16 @@ class ResolveAlertRequest(BaseModel):
     resolution_note: Optional[str] = Field(default=None, max_length=500)
 
 
+def _optional_float(val) -> Optional[float]:
+    if val is None or val == "":
+        return None
+    try:
+        num = float(val)
+    except (TypeError, ValueError):
+        return None
+    return num if math.isfinite(num) else None
+
+
 def _compute_alert_confidence(doc: dict) -> float:
     conf = doc.get("confidence")
     if conf is None and isinstance(doc.get("anomaly_data"), dict):
@@ -79,8 +89,14 @@ def _compute_alert_confidence(doc: dict) -> float:
             pass
 
     anom_data = doc.get("anomaly_data") if isinstance(doc.get("anomaly_data"), dict) else {}
-    loss = float(doc.get("ai_loss", anom_data.get("ai_loss", 0.0)) or 0.0)
-    thresh = float(doc.get("ai_threshold", anom_data.get("ai_threshold", 0.163046)) or 0.163046)
+    raw_loss = doc["ai_loss"] if "ai_loss" in doc else anom_data.get("ai_loss")
+    loss = _optional_float(raw_loss)
+    if loss is None:
+        loss = 0.0
+    raw_thresh = doc["ai_threshold"] if "ai_threshold" in doc else anom_data.get("ai_threshold", 0.163046)
+    thresh = _optional_float(raw_thresh)
+    if thresh is None or thresh <= 0:
+        thresh = 0.163046
     ratio = loss / max(thresh, 1e-6)
     raw_conf = 54.0 + 45.4 * (1.0 - math.exp(-0.75 * max(0.05, ratio - 1.0)))
     return round(min(99.4, max(55.0, raw_conf)), 1)
@@ -161,8 +177,12 @@ async def get_all_fraud_alerts(device_id: Optional[str] = None, limit: int = 100
             ts = sdoc.get("timestamp", "")
             ts_iso = ts.isoformat() if hasattr(ts, "isoformat") else str(ts)
             conf_val = _compute_alert_confidence(sdoc)
-            loss_val = float(sdoc.get("ai_loss", 0.0) or 0.0)
-            thresh_val = float(sdoc.get("ai_threshold", 0.163046) or 0.163046)
+            raw_loss = sdoc["ai_loss"] if "ai_loss" in sdoc else sdoc.get("loss")
+            loss_val = _optional_float(raw_loss)
+            raw_thresh = sdoc["ai_threshold"] if "ai_threshold" in sdoc else sdoc.get("threshold", 0.163046)
+            thresh_val = _optional_float(raw_thresh)
+            if thresh_val is None or thresh_val <= 0:
+                thresh_val = 0.163046
             is_res = bool(sdoc.get("resolved", False))
             raw_sev = str(sdoc.get("severity") or "medium").strip().lower()
             sev = raw_sev if raw_sev in allowed_severities else "medium"
@@ -174,7 +194,7 @@ async def get_all_fraud_alerts(device_id: Optional[str] = None, limit: int = 100
                 "asset_id": sdoc.get("device_id", "Unknown"),
                 "machine_name": sdoc.get("machine_name") or sdoc.get("device_id", "Unknown"),
                 "confidence": conf_val,
-                "loss": round(loss_val, 6),
+                "loss": round(loss_val, 6) if loss_val is not None else None,
                 "threshold": round(thresh_val, 6),
                 "timestamp": ts_iso,
                 "severity": sev,
