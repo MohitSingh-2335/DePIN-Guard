@@ -973,11 +973,10 @@ def _transform_history_docs(raw_history: list) -> list:
         ts = doc.get("timestamp", "")
         ts_iso = ts.isoformat() if hasattr(ts, "isoformat") else str(ts)
         is_anom = bool(doc.get("is_anomaly") or doc.get("anomaly") or doc.get("status") == "critical")
-        status_val = "critical" if is_anom else "verified"
+        status_val = "critical" if is_anom else "recorded"
 
-        raw_hash = doc.get("hash")
-        if not raw_hash:
-            raw_hash = hashlib.sha256(f"{dev_id}:{ts_iso}:{doc.get('temperature', 0)}:{doc.get('vibration', 0)}".encode()).hexdigest()
+        raw_hash_val = doc.get("hash")
+        raw_hash = str(raw_hash_val).strip() if raw_hash_val is not None and str(raw_hash_val).strip() else None
 
         loss_val = float(doc.get("ai_loss", doc.get("loss", 0.0)) or 0.0)
         thresh_val = float(doc.get("ai_threshold", doc.get("threshold", _ANOMALY_THRESHOLD)) or _ANOMALY_THRESHOLD)
@@ -988,8 +987,10 @@ def _transform_history_docs(raw_history: list) -> list:
             "device": dev_id,
             "device_id": dev_id,
             "machine_name": doc.get("machine_name") or dev_id,
-            "status_short": doc.get("status_short") or ("Abnormal reading detected" if is_anom else "Operating normally"),
+            "status_short": doc.get("status_short") or ("Abnormal reading detected" if is_anom else "Within configured threshold"),
             "hash": raw_hash,
+            "has_recorded_hash": bool(raw_hash),
+            "record_status": "anomaly_detected" if is_anom else "recorded",
             "value": f"{doc.get('temperature', 0)}°C",
             "timestamp": ts_iso,
             "status": status_val,
@@ -1149,6 +1150,13 @@ async def _execute_telemetry_pipeline(data: SensorData, anchor_ledger: bool = Tr
 
     # 3. If anomaly, save alert to fraud_alerts; anchor batched consortium block unless cooldown skipped it
     tx_count = 1
+    alert_saved = None
+    inserted_alert_id = None
+    peer_failed = False
+    flag_update_failed = False
+    block_persisted = False
+    ledger_mode = "org1_hash_chain"
+    block_record = None
     if is_anomaly:
         fraud_alert = FraudAlertModel(
             device_id=data.device_id,
@@ -1176,11 +1184,14 @@ async def _execute_telemetry_pipeline(data: SensorData, anchor_ledger: bool = Tr
             },
             timestamp=now_dt,
         )
-        await save_fraud_alert(fraud_alert)
-        if not anchor_ledger:
-            import database as db_mod
-            if db_mod.db is None:
-                system_state["blockchain"]["pending_hashes"].append(tx_hash)
+        inserted_alert_id = await save_fraud_alert(fraud_alert)
+        if db_mod.db is not None and inserted_alert_id is None:
+            alert_saved = False
+            print(f"[TelemetryPipeline] Alert write failed for sensor={inserted_sensor_id} device={data.device_id}")
+        else:
+            alert_saved = True
+        if not anchor_ledger and db_mod.db is None:
+            system_state["blockchain"]["pending_hashes"].append(tx_hash)
 
     if is_anomaly and anchor_ledger:
         import database as db_mod
@@ -1225,7 +1236,7 @@ async def _execute_telemetry_pipeline(data: SensorData, anchor_ledger: bool = Tr
             mnt_signature = ""
             mnt_public_key = ""
             ledger_mode = "org1_hash_chain"
-            block_status = "pending_org2_endorsement"
+            block_status = "local_only_org1"
             org_msp = "ManufacturerMSP"
             validator_name = "ManufacturerMSP-Org1"
             org2_extra = {}
@@ -1256,9 +1267,11 @@ async def _execute_telemetry_pipeline(data: SensorData, anchor_ledger: bool = Tr
                         block_status = "consortium_verified"
                         org_msp = "ManufacturerMSP + MaintenanceMSP"
                         validator_name = "ManufacturerMSP + MaintenanceMSP"
-                    elif tx_result.get("error"):
-                        print(f"Consortium peer notice: {tx_result.get('error')}")
+                    else:
+                        peer_failed = True
+                        print(f"Consortium peer notice: {tx_result.get('error') or tx_result.get('status')}")
                 except Exception as exc:
+                    peer_failed = True
                     print(f"Consortium peer notice: {exc}")
 
             if ledger_mode != "consortium_2org":
@@ -1298,17 +1311,27 @@ async def _execute_telemetry_pipeline(data: SensorData, anchor_ledger: bool = Tr
             if mongo_db is not None:
                 try:
                     await mongo_db["blockchain_blocks"].insert_one(dict(block_record))
-                    if pending_ids:
+                    block_persisted = True
+                except Exception as exc:
+                    print(f"MongoDB block insert error after ledger assembly: {exc}")
+                    detail_msg = (
+                        "Local ledger persistence failed after Org 2 commit; cross-peer reconciliation required"
+                        if ledger_mode == "consortium_2org"
+                        else "Local ledger block persistence failed"
+                    )
+                    raise HTTPException(status_code=500, detail=detail_msg)
+
+                if pending_ids:
+                    try:
                         await mongo_db["fraud_alerts"].update_many(
                             {"_id": {"$in": pending_ids}},
                             {"$set": {"anchored": True, "anchored_block": next_block_idx}},
                         )
-                except Exception as exc:
-                    print(f"MongoDB block insert error after ledger assembly: {exc}")
-                    raise HTTPException(
-                        status_code=500,
-                        detail="Local ledger persistence failed; cross-peer reconciliation required",
-                    )
+                    except Exception as exc:
+                        flag_update_failed = True
+                        print(f"MongoDB alert anchor-flag update error for block #{next_block_idx}: {type(exc).__name__}")
+            else:
+                block_persisted = True
 
             system_state["blockchain"]["all_blocks"].append(block_record)
             system_state["blockchain"]["recent_blocks"].insert(0, block_record)
@@ -1392,9 +1415,11 @@ async def _execute_telemetry_pipeline(data: SensorData, anchor_ledger: bool = Tr
         "device": data.device_id,
         "machine_name": canonical_machine_name,
         "hash": tx_hash,
+        "has_recorded_hash": bool(tx_hash),
+        "record_status": "anomaly_detected" if is_anomaly else "recorded",
         "value": f"{data.temperature}°C",
         "timestamp": now_iso,
-        "status": "critical" if is_anomaly else "verified",
+        "status": "critical" if is_anomaly else "recorded",
         "temp": data.temperature,
         "vib": data.vibration,
         "pwr": data.power_usage,
@@ -1413,10 +1438,43 @@ async def _execute_telemetry_pipeline(data: SensorData, anchor_ledger: bool = Tr
     if len(system_state["history"]) > 100:
         system_state["history"].pop(0)
 
-    anchored = bool(is_anomaly and anchor_ledger)
+    anchored = bool(is_anomaly and anchor_ledger and block_persisted)
+    consortium_ok = bool(
+        anchored
+        and ledger_mode == "consortium_2org"
+        and not flag_update_failed
+        and alert_saved is not False
+    )
+    if not is_anomaly:
+        audit_status = "not_required"
+        outcome_status = "Processed"
+    elif not anchor_ledger:
+        audit_status = "alert_write_failed" if alert_saved is False else "pending_batch"
+        outcome_status = "Partial" if alert_saved is False else "Processed"
+    elif alert_saved is False:
+        audit_status = "partial_alert_write_failed"
+        outcome_status = "Partial"
+    elif flag_update_failed:
+        audit_status = "partial_flag_update_failed"
+        outcome_status = "Partial"
+    elif ledger_mode == "consortium_2org":
+        audit_status = "consortium_verified"
+        outcome_status = "Processed"
+    elif peer_failed:
+        audit_status = "local_only_peer_failed"
+        outcome_status = "Partial"
+    else:
+        audit_status = "local_only_org1"
+        outcome_status = "Processed"
+
     return {
-        "status": "Processed",
+        "status": outcome_status,
+        "sensor_saved": True,
+        "sensor_id": inserted_sensor_id,
         "anomaly": is_anomaly,
+        "alert_saved": alert_saved,
+        "alert_id": inserted_alert_id,
+        "audit_status": audit_status,
         "loss": loss_val,
         "threshold": threshold_val,
         "confidence": confidence_val,
@@ -1424,7 +1482,10 @@ async def _execute_telemetry_pipeline(data: SensorData, anchor_ledger: bool = Tr
         "anomalies": c_stats["anomalies"],
         "ai_source": ai_source,
         "ledger_anchored": anchored,
+        "consortium_verified": consortium_ok,
+        "local_only": bool(anchored and ledger_mode != "consortium_2org"),
         "tx_hash": tx_hash if anchored else None,
+        "block_hash": block_record["hash"] if (anchored and block_record is not None) else None,
     }
 
 
