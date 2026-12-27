@@ -20,7 +20,11 @@ export const clearAuthStorage = () => {
   localStorage.removeItem('userPhone');
   localStorage.removeItem('savedEmail');
   localStorage.removeItem('rememberMe');
+  localStorage.removeItem('iot-settings');
+  localStorage.removeItem('depin_recent_frames');
+  localStorage.removeItem('security_unlocked');
   sessionStorage.removeItem('token');
+  sessionStorage.removeItem('depin_recent_frames');
 };
 
 export const storeUserProfile = (profile = {}) => {
