@@ -53,12 +53,11 @@ from routes.stream import (
 from routes.fraud import router as fraud_router
 from routes.security import router as security_router
 from routes.auth import (
-    get_user_role,
     limiter,
     require_admin_jwt,
     require_user_jwt,
     router as auth_router,
-    verify_access_token_payload,
+    validate_active_access_token,
 )
 from ledger import (
     GENESIS_HASH,
@@ -425,14 +424,13 @@ async def require_ingest_or_admin(
             token = auth_header.split(" ", 1)[1].strip()
 
     if token:
-        payload = verify_access_token_payload(token)
-        role = await get_user_role(payload["sub"])
-        if role != "admin":
+        identity = await validate_active_access_token(token)
+        if identity["role"] != "admin":
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail="Telemetry ingestion requires trusted ingestion API key or admin role",
             )
-        return {"auth": "jwt", "user": payload["sub"], "role": role}
+        return identity
 
     raise HTTPException(
         status_code=status.HTTP_401_UNAUTHORIZED,
