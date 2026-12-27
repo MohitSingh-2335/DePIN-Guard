@@ -86,6 +86,7 @@ const DashboardPage = () => {
       time: formattedTime,
       timestamp: item.timestamp,
       status_short: item.status_short,
+      data_origin: item.data_origin || 'ingested',
     };
 
     setRecentData(prev => [newRecord, ...prev.filter(r => r.device !== item.device_id).slice(0, 32)]);
@@ -142,6 +143,7 @@ const DashboardPage = () => {
                 time: rec.timestamp ? formatUtcTimestamp(rec.timestamp, false) : '—',
                 timestamp: rec.timestamp,
                 status_short: rec.status_short,
+                data_origin: rec.data_origin || 'persisted',
               };
             })
           );
@@ -197,11 +199,13 @@ const DashboardPage = () => {
       time: latest
         ? (latest.time || (latest.timestamp ? formatUtcTimestamp(latest.timestamp, false) : null))
         : lastLiveTick,
-      status_short: latest?.status_short || (latest ? (latest.status === 'critical' ? 'Abnormal reading detected' : 'Operating within nominal parameters') : 'Awaiting first telemetry sample'),
+      status_short: latest?.status_short || (latest ? (latest.status === 'critical' ? 'Observed reading above threshold' : 'Within configured threshold') : 'Awaiting first telemetry sample'),
+      data_origin: latest?.data_origin || 'missing',
       hasData,
     };
   });
-  const reportingCount = fleetList.filter(m => m.hasData).length;
+  const reportingCount = fleetList.filter(m => m.hasData && m.data_origin !== 'seeded_preview').length;
+  const seededCount = fleetList.filter(m => m.data_origin === 'seeded_preview').length;
 
   const optimalCount = fleetList.filter(m => m.status === 'normal').length;
   const alertCount = fleetList.filter(m => m.status === 'critical' || m.status === 'warning').length;
@@ -271,7 +275,7 @@ const DashboardPage = () => {
             </div>
             <div className="stat-content">
               <div className="stat-value">{loading && stats.activeDevices === null ? '...' : reportingCount} <span style={{ fontSize: '0.9rem', color: '#94a3b8', fontWeight: 500 }}>/ {stats.activeDevices ?? 33}</span></div>
-              <div className="stat-label">Nodes With Live Data (Configured Fleet)</div>
+              <div className="stat-label">Nodes With Persisted/Live Data{seededCount > 0 ? ` (${seededCount} seeded preview)` : ''}</div>
             </div>
           </div>
           <div className="stat-card">
