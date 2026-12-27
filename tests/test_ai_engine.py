@@ -277,3 +277,25 @@ def test_normal_ingestion_and_legacy_advisories_use_neutral_allowlisted_text():
     # Original input dictionaries remain untouched
     assert "overload" in legacy_docs[0]["recommendation"].lower()
     assert "safe parameters" in legacy_docs[1]["status_short"].lower()
+
+
+def test_missing_and_invalid_scores_omit_comparison_and_preserve_zero():
+    import main as backend_main
+
+    docs = [
+        {"_id": "m-absent", "device_id": "Device-001", "is_anomaly": True, "timestamp": "2026-12-01T00:00:00+00:00"},
+        {"_id": "m-none", "device_id": "Device-002", "is_anomaly": True, "ai_loss": None, "timestamp": "2026-12-01T00:00:01+00:00"},
+        {"_id": "m-bad", "device_id": "Device-003", "is_anomaly": True, "ai_loss": "bad", "timestamp": "2026-12-01T00:00:02+00:00"},
+        {"_id": "m-nan", "device_id": "Device-004", "is_anomaly": True, "ai_loss": float("nan"), "timestamp": "2026-12-01T00:00:03+00:00"},
+        {"_id": "m-inf", "device_id": "Device-005", "is_anomaly": True, "ai_loss": float("inf"), "timestamp": "2026-12-01T00:00:04+00:00"},
+        {"_id": "m-zero", "device_id": "Device-006", "is_anomaly": True, "ai_loss": 0.0, "ai_threshold": 0.163046, "timestamp": "2026-12-01T00:00:05+00:00"},
+    ]
+    out = backend_main._transform_history_docs(docs)
+    for row in out[:5]:
+        assert row["loss"] is None
+        assert "0.0000" not in row["description"]
+        assert ">" not in row["description"]
+        assert "unavailable" in row["description"].lower()
+    assert out[5]["loss"] == 0.0
+    assert ">" not in out[5]["description"]
+    assert "0.0000 >" not in out[5]["description"]
