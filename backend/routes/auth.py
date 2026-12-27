@@ -214,7 +214,14 @@ async def validate_active_access_token(token: str) -> dict:
             detail="Account not found or session revoked",
         )
 
-    current_ver = int(db_user.get("token_version", 0))
+    raw_current_ver = db_user.get("token_version", 0)
+    try:
+        current_ver = 0 if raw_current_ver is None else int(raw_current_ver)
+    except (TypeError, ValueError):
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid account session state")
+    if isinstance(raw_current_ver, bool) or current_ver < 0:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid account session state")
+
     token_ver_raw = payload.get("ver", 0)
     try:
         token_ver = int(token_ver_raw)
@@ -303,6 +310,11 @@ async def signup(request: Request, user: UserSignup):
 
     mongo_db = _require_db_or_dev_fallback()
     if mongo_db is not None:
+        if not _is_dev_mode() and not getattr(db_module, "users_email_unique_index_ready", False):
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="Public registration unavailable until unique email index is verified",
+            )
         try:
             existing = await mongo_db["users"].find_one({"email": email_clean})
             if existing:
@@ -370,7 +382,13 @@ async def login(request: Request, user: UserLogin):
     else:
         db_user["last_login"] = now_iso
 
-    token_version = int(db_user.get("token_version", 0))
+    raw_tv = db_user.get("token_version", 0)
+    try:
+        token_version = 0 if raw_tv is None else int(raw_tv)
+    except (TypeError, ValueError):
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid account session state")
+    if isinstance(raw_tv, bool) or token_version < 0:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid account session state")
     account_id = db_user.get("account_id")
     access_token = create_access_token(
         email_clean,
