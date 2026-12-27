@@ -1202,9 +1202,90 @@ def test_public_health_redacts_peer_exception_and_url(client, monkeypatch):
     fabric_manager.fabric_client._status_cache = None
     fabric_manager.fabric_client.network_status(force_refresh=True)
 
-    r = client.get("/health")
-    assert r.status_code == 200
-    text = r.text
-    assert "secret-peer.internal" not in text
-    assert "token=leak" not in text
-    assert "connect failed" not in text
+    r_fail = client.get("/health")
+    assert r_fail.status_code == 200
+    assert "secret-peer.internal" not in r_fail.text
+    assert "token=leak" not in r_fail.text
+    assert "connect failed" not in r_fail.text
+    assert "url" not in r_fail.json()["blockchain_status"]
+
+    class _OkResp:
+        status_code = 200
+
+        def json(self):
+            return {
+                "status": "healthy",
+                "org_msp": "MaintenanceMSP",
+                "storage_backend": "neon_postgresql",
+                "mnt_public_key": "deadbeef" * 8,
+                "total_blocks": 12,
+                "db_queried": False,
+            }
+
+    monkeypatch.setattr(fabric_manager.requests, "get", lambda *a, **kw: _OkResp())
+    fabric_manager.fabric_client.network_status(force_refresh=True)
+    r_ok = client.get("/health")
+    assert r_ok.status_code == 200
+    assert "secret-peer.internal" not in r_ok.text
+    assert "deadbeef" not in r_ok.text
+    bs = r_ok.json()["blockchain_status"]
+    assert bs["ready"] is True
+    assert "url" not in bs
+    assert "mnt_public_key" not in bs
+
+
+def test_strict_token_version_validation_on_login_and_session(client, monkeypatch):
+    import asyncio
+    import pytest
+    import database as db_mod
+    import main as backend_main
+    from fastapi import HTTPException
+    from routes import auth as auth_mod
+
+    monkeypatch.setattr(db_mod, "db", None)
+    email = "vercheck@example.com"
+    pw = "ValidPassword123"
+    base_hash = auth_mod.hash_password(pw)
+
+    try:
+        if hasattr(backend_main.limiter, "reset"):
+            backend_main.limiter.reset()
+
+        # Valid missing key defaults to 0; non-negative ints pass
+        auth_mod.fallback_users[email] = {"email": email, "password_hash": base_hash, "role": "user", "account_id": "aid-v"}
+        assert client.post("/api/login", json={"email": email, "password": pw}).status_code == 200
+        tok_missing = auth_mod.create_access_token(email, token_version=0, account_id="aid-v")
+        assert asyncio.run(auth_mod.validate_active_access_token(tok_missing))["token_version"] == 0
+
+        auth_mod.fallback_users[email]["token_version"] = 2
+        assert client.post("/api/login", json={"email": email, "password": pw}).status_code == 200
+        tok_two = auth_mod.create_access_token(email, token_version=2, account_id="aid-v")
+        assert asyncio.run(auth_mod.validate_active_access_token(tok_two))["token_version"] == 2
+
+        # Invalid types, explicit None, floats, NaN, infinities, booleans, and negatives all return 401
+        bad_values = [None, "0", "bad", True, False, -1, 0.5, float("nan"), float("inf"), float("-inf")]
+        for bad in bad_values:
+            if hasattr(backend_main.limiter, "reset"):
+                backend_main.limiter.reset()
+            auth_mod.fallback_users[email]["token_version"] = bad
+            resp = client.post("/api/login", json={"email": email, "password": pw})
+            assert resp.status_code == 401, f"Login accepted or errored on token_version={bad!r}: {resp.status_code}"
+            with pytest.raises(HTTPException) as exc_info:
+                asyncio.run(auth_mod.validate_active_access_token(tok_missing))
+            assert exc_info.value.status_code == 401, f"Validation accepted or errored on token_version={bad!r}"
+
+        # Invalid JWT payload ver claim also returns 401
+        auth_mod.fallback_users[email]["token_version"] = 0
+        for bad_ver in (None, "0", True, 0.5, -1):
+            bad_tok = auth_mod.jwt.encode(
+                {"sub": email, "type": "access", "ver": bad_ver, "aid": "aid-v", "exp": datetime.now(timezone.utc) + timedelta(minutes=5)},
+                auth_mod.SECRET_KEY,
+                algorithm="HS256",
+            )
+            with pytest.raises(HTTPException) as exc_tok:
+                asyncio.run(auth_mod.validate_active_access_token(bad_tok))
+            assert exc_tok.value.status_code == 401
+    finally:
+        auth_mod.fallback_users.pop(email, None)
+        if hasattr(backend_main.limiter, "reset"):
+            backend_main.limiter.reset()
