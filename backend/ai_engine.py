@@ -43,6 +43,30 @@ class LSTMAutoencoder(nn.Module):
 
 DEFAULT_ANOMALY_THRESHOLD = 0.163046
 
+_LEGACY_TEXT_REPLACEMENTS = (
+    ("(Emergency Stop state)", "(low pressure reading)"),
+    ("Emergency stop sequence activated. Clear hydraulic loop and reset pressure valves.", "Have authorized personnel review pressure readings and sensor calibration; physical root cause is not determined automatically."),
+    ("Stop machine immediately and alert maintenance team", "Have authorized personnel review the observed sensor readings"),
+    ("Stop machine immediately", "Have authorized personnel review the observed readings"),
+    ("Inspect machine immediately", "Have authorized personnel review the observed readings"),
+    ("Machine operating within safe nominal parameters.", "No automatic action triggered; continue monitoring."),
+    ("Machine operating within safe parameters", "Within configured anomaly threshold"),
+    ("Check cooling circuit and verify vibration damper.", "Have authorized personnel review the observed readings; physical root cause is not determined automatically."),
+    ("Inspect physical equipment and verify hydraulic pressure.", "Have authorized personnel review the observed readings; physical root cause is not determined automatically."),
+    (" kW)", " kWh)"),
+)
+
+
+def sanitize_advisory_text(text: str) -> str:
+    """Rewrite legacy stored advisory phrases for display without altering database records."""
+    if not text:
+        return ""
+    cleaned = str(text)
+    for old, new in _LEGACY_TEXT_REPLACEMENTS:
+        if old in cleaned:
+            cleaned = cleaned.replace(old, new)
+    return cleaned
+
 
 class AnomalyDetector:
     def __init__(
@@ -149,33 +173,33 @@ class AnomalyDetector:
             confidence = round(min(99.4, max(55.0, raw_conf)), 1)
             severity = "critical" if ratio >= 2.0 else ("high" if ratio >= 1.35 else "medium")
 
-            # Dynamic description and recommendation identifying exact channel
+            # Advisory text reports observed channel deviations without claiming physical root cause
             if pressure < 30.0 and pressure > 0.0:
-                description = f"Hydraulic pressure dropped to {pressure:.1f} bar (Emergency Stop state) | LSTM MSE: {loss:.4f} > {self.threshold:.4f}"
-                recommendation = "Emergency stop sequence activated. Clear hydraulic loop and reset pressure valves."
+                description = f"Observed low pressure ({pressure:.1f} bar) | Score: {loss:.4f} > {self.threshold:.4f}"
+                recommendation = "Have authorized personnel review pressure readings and sensor calibration; physical root cause is not determined automatically."
             elif vibration > 3.08:
-                description = f"Vibration level shift ({vibration:.2f} mm/s > 3.08 mm/s max) | LSTM MSE: {loss:.4f} > {self.threshold:.4f}"
-                recommendation = "Excessive mechanical vibration detected. Inspect bearings, mounts, and rotor alignment."
+                description = f"Observed vibration deviation ({vibration:.2f} mm/s > 3.08 mm/s ref) | Score: {loss:.4f} > {self.threshold:.4f}"
+                recommendation = "Have authorized personnel review vibration readings and sensor calibration; physical root cause is not determined automatically."
             elif temperature < 20.9 or temperature > 24.9:
-                description = f"Temperature excursion ({temperature:.1f} °C outside normal 20.9-24.9 °C) | LSTM MSE: {loss:.4f} > {self.threshold:.4f}"
-                recommendation = "Thermal boundary violation. Check cooling fluid circulation and ventilation."
+                description = f"Observed temperature deviation ({temperature:.1f} °C outside 20.9-24.9 °C ref) | Score: {loss:.4f} > {self.threshold:.4f}"
+                recommendation = "Have authorized personnel review temperature readings and sensor calibration; physical root cause is not determined automatically."
             elif power_usage > 4.85:
-                description = f"Power consumption surge ({power_usage:.2f} kWh > 4.85 kWh nominal) | LSTM MSE: {loss:.4f} > {self.threshold:.4f}"
-                recommendation = "Electrical load overload. Verify motor phases and drive inverter."
+                description = f"Observed energy reading deviation ({power_usage:.2f} kWh > 4.85 kWh ref) | Score: {loss:.4f} > {self.threshold:.4f}"
+                recommendation = "Have authorized personnel review energy readings and sensor calibration; physical root cause is not determined automatically."
             else:
                 deviating = []
                 for idx, d_val in enumerate(np.maximum(over_max, under_min)):
                     if d_val > 0.0:
                         deviating.append(self.channel_names[idx])
-                ch_str = ", ".join(deviating) if deviating else "temporal pattern"
-                description = f"Reconstruction anomaly on {device_id} ({ch_str}) | LSTM MSE: {loss:.4f} > {self.threshold:.4f}"
-                recommendation = f"Inspect machine calibration and mechanical sensor load on {ch_str}."
+                ch_str = ", ".join(deviating) if deviating else "temporal sequence"
+                description = f"Reconstruction score above threshold on {device_id} ({ch_str}) | Score: {loss:.4f} > {self.threshold:.4f}"
+                recommendation = f"Have authorized personnel review readings for {ch_str}; physical root cause is not determined automatically."
         else:
             raw_conf = 99.0 - 35.0 * min(1.0, ratio)
             confidence = round(min(99.2, max(62.0, raw_conf)), 1)
             severity = "low"
-            description = f"Nominal baseline operation on {device_id}."
-            recommendation = "Machine operating within safe nominal parameters."
+            description = f"Within configured anomaly threshold on {device_id}."
+            recommendation = "No automatic action triggered; continue monitoring."
 
         return {
             "device_id": device_id,
