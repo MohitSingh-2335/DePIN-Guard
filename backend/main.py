@@ -222,8 +222,14 @@ def _compute_dynamic_confidence(doc: dict, is_anom: bool = True) -> float:
         except (ValueError, TypeError):
             pass
 
-    loss_v = float(doc.get("ai_loss", doc.get("loss", 0.0)) or 0.0)
-    thresh_v = float(doc.get("ai_threshold", doc.get("threshold", _ANOMALY_THRESHOLD)) or _ANOMALY_THRESHOLD)
+    raw_loss = doc["ai_loss"] if "ai_loss" in doc else doc.get("loss")
+    loss_v = _optional_float(raw_loss)
+    if loss_v is None:
+        loss_v = 0.0
+    raw_thresh = doc["ai_threshold"] if "ai_threshold" in doc else doc.get("threshold", _ANOMALY_THRESHOLD)
+    thresh_v = _optional_float(raw_thresh)
+    if thresh_v is None or thresh_v <= 0:
+        thresh_v = _ANOMALY_THRESHOLD
     ratio_v = loss_v / max(thresh_v, 1e-6)
     if is_anom:
         raw_conf = 54.0 + 45.4 * (1.0 - math.exp(-0.75 * max(0.05, ratio_v - 1.0)))
@@ -616,9 +622,23 @@ def health_check():
     org2_configured = bool(fabric_client is not None and fabric_client.is_configured())
     if BLOCKCHAIN_ACTIVE and fabric_client is not None:
         blockchain_status = fabric_client.get_cached_status()
+    public_peer_status = {
+        k: blockchain_status[k]
+        for k in (
+            "ready",
+            "mode",
+            "storage_backend",
+            "remote_blocks",
+            "db_queried",
+            "checks",
+            "reason",
+            "cache_age_seconds",
+        )
+        if k in blockchain_status
+    }
     mongo_ok = is_mongo_connected()
     ready = bool(mongo_ok or _is_dev())
-    degraded = bool((not mongo_ok) or (org2_configured and not blockchain_status.get("ready")))
+    degraded = bool((not mongo_ok) or (org2_configured and not public_peer_status.get("ready")))
     return {
         "status": "degraded" if degraded else "healthy",
         "ready": ready,
@@ -626,8 +646,8 @@ def health_check():
         "mongodb_connected": mongo_ok,
         "org2_configured": org2_configured,
         "blockchain_active": BLOCKCHAIN_ACTIVE,
-        "blockchain_status": blockchain_status,
-        "cache_age_seconds": blockchain_status.get("cache_age_seconds"),
+        "blockchain_status": public_peer_status,
+        "cache_age_seconds": public_peer_status.get("cache_age_seconds"),
     }
 
 
@@ -948,8 +968,12 @@ async def get_ai_analysis():
                 ts = a.get("timestamp", "")
                 ts_iso = ts.isoformat() if hasattr(ts, "isoformat") else str(ts)
                 conf_float = _compute_dynamic_confidence(a, True)
-                loss_v = float(a.get("ai_loss", 0.0))
-                thresh_v = float(a.get("ai_threshold", _ANOMALY_THRESHOLD))
+                raw_loss = a["ai_loss"] if "ai_loss" in a else a.get("loss")
+                loss_v = _optional_float(raw_loss)
+                raw_thresh = a["ai_threshold"] if "ai_threshold" in a else a.get("threshold", _ANOMALY_THRESHOLD)
+                thresh_v = _optional_float(raw_thresh)
+                if thresh_v is None or thresh_v <= 0:
+                    thresh_v = _ANOMALY_THRESHOLD
                 _, safe_desc, safe_rec = normalize_advisory_fields(True, loss=loss_v, threshold=thresh_v)
                 results.append({
                     "id": str(a.get("_id", f"ai-{a.get('device_id', 'dev')}-{i}")),
@@ -958,7 +982,7 @@ async def get_ai_analysis():
                     "analysis_type": "6-Channel Temporal Reconstruction",
                     "severity": a.get("severity", "high"),
                     "confidence": conf_float,
-                    "loss": round(loss_v, 6),
+                    "loss": round(loss_v, 6) if loss_v is not None else None,
                     "threshold": round(thresh_v, 6),
                     "timestamp": ts_iso,
                     "description": safe_desc,
@@ -1005,8 +1029,12 @@ def _transform_history_docs(raw_history: list) -> list:
         raw_hash_val = doc.get("hash")
         raw_hash = str(raw_hash_val).strip() if raw_hash_val is not None and str(raw_hash_val).strip() else None
 
-        loss_val = float(doc.get("ai_loss", doc.get("loss", 0.0)) or 0.0)
-        thresh_val = float(doc.get("ai_threshold", doc.get("threshold", _ANOMALY_THRESHOLD)) or _ANOMALY_THRESHOLD)
+        raw_loss = doc["ai_loss"] if "ai_loss" in doc else doc.get("loss")
+        loss_val = _optional_float(raw_loss)
+        raw_thresh = doc["ai_threshold"] if "ai_threshold" in doc else doc.get("threshold", _ANOMALY_THRESHOLD)
+        thresh_val = _optional_float(raw_thresh)
+        if thresh_val is None or thresh_val <= 0:
+            thresh_val = _ANOMALY_THRESHOLD
         conf_float = _compute_dynamic_confidence(doc, is_anom)
 
         temp_val = _optional_float(doc.get("temperature"))
@@ -1043,7 +1071,7 @@ def _transform_history_docs(raw_history: list) -> list:
             "pressure": pressure_val,
             "current_avg": current_val,
             "voltage_avg": voltage_val,
-            "loss": round(loss_val, 6),
+            "loss": round(loss_val, 6) if loss_val is not None else None,
             "threshold": round(thresh_val, 6),
             "confidence": round(conf_float, 1),
             "severity": doc.get("severity", "critical" if is_anom else "low"),
