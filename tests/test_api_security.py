@@ -901,5 +901,53 @@ def test_create_indexes_requests_unique_user_email_index(monkeypatch):
     assert ("users", "email", {"unique": True}) in created
 
 
+def test_security_self_test_disabled_in_prod_isolated_in_dev_and_errors_redacted(client, monkeypatch):
+    import database as db_mod
+    import main as backend_main
+    from routes import auth as auth_mod
+
+    user_headers = _login_user_headers(client, "sec.prod.user@example.com")
+    admin_headers = _login_user_headers(client, "sec.prod.admin@example.com", role="admin")
+
+    # Dev self-test must NOT mutate shared anomaly_detector.buffers
+    before_keys = set(backend_main.anomaly_detector.buffers.keys())
+    r_dev = client.post("/api/security/test-attack", json={"attack_type": "slowite"}, headers=user_headers)
+    assert r_dev.status_code == 200
+    assert set(backend_main.anomaly_detector.buffers.keys()) == before_keys
+    assert "Attack-Test-Node" not in backend_main.anomaly_detector.buffers
+
+    # Attach disposable fake DB so production auth validates users instead of RAM fallback
+    fake_db = _FakeDb()
+    u_rec = auth_mod.fallback_users["sec.prod.user@example.com"]
+    a_rec = auth_mod.fallback_users["sec.prod.admin@example.com"]
+    fake_db["users"].docs.extend([
+        dict(u_rec, _id="sec-u1"),
+        dict(a_rec, _id="sec-a1"),
+    ])
+    monkeypatch.setattr(db_mod, "db", fake_db)
+
+    # Production disables /api/security/test-attack for both user and admin
+    monkeypatch.setenv("APP_ENV", "production")
+    monkeypatch.delenv("ALLOW_SECURITY_SELF_TEST", raising=False)
+    st = client.get("/api/security/status", headers=user_headers)
+    assert st.status_code == 200
+    assert st.json()["attack_test_enabled"] is False
+    assert "not trusted" in st.json()["rate_limit_scope"].lower()
+    assert client.post("/api/security/test-attack", json={"attack_type": "all"}, headers=user_headers).status_code == 403
+    assert client.post("/api/security/test-attack", json={"attack_type": "all"}, headers=admin_headers).status_code == 403
+
+    # /ready redacts raw DB connection exceptions
+    monkeypatch.setattr(db_mod, "db", None)
+    monkeypatch.setattr(db_mod, "mongodb_client", None)
+    monkeypatch.setattr(db_mod, "_last_db_error", "mongodb+srv://secretuser:secretpass@cluster0.example.net")
+    r_ready = client.get("/ready")
+    assert r_ready.status_code == 503
+    body_text = r_ready.text
+    assert "secretpass" not in body_text
+    assert "cluster0.example.net" not in body_text
+    assert r_ready.json()["mongodb_error"] == "database unavailable"
+
+
+
 
 
