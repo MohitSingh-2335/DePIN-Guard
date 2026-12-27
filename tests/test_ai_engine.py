@@ -204,3 +204,76 @@ def test_detector_numeric_scores_unchanged_and_advisory_text_honest():
     assert "reset pressure valves" not in low_p_res["recommendation"].lower()
 
 
+def test_normal_ingestion_and_legacy_advisories_use_neutral_allowlisted_text():
+    import asyncio
+    from datetime import datetime, timezone
+    import main as backend_main
+
+    # 1. Normal ingestion uses neutral threshold wording (never "safe parameters")
+    normal_pkt = backend_main.SensorData(
+        device_id="Device-002",
+        temperature=22.5,
+        vibration=0.25,
+        power_usage=2.5,
+        pressure=110.0,
+        current_avg=0.12,
+        voltage_avg=217.5,
+        timestamp=datetime.now(timezone.utc).isoformat(),
+        signature="",
+    )
+    normal_pkt.signature = backend_main._sensor_signature(normal_pkt)
+    res = asyncio.run(backend_main._execute_telemetry_pipeline(normal_pkt, anchor_ledger=False))
+    assert res["anomaly"] is False
+    latest = backend_main.system_state["latest_by_device"]["Device-002"]
+    assert "safe parameters" not in latest["status_short"].lower()
+    assert "safe nominal" not in latest["recommendations"][0].lower()
+
+    # 2. Legacy stored docs are normalized via allowlisted neutral text without mutating originals
+    legacy_docs = [
+        {
+            "_id": "leg-1",
+            "device_id": "Device-005",
+            "temperature": 22.0,
+            "vibration": 0.2,
+            "power_usage": 8.5,
+            "pressure": 100.0,
+            "is_anomaly": True,
+            "status": "critical",
+            "ai_loss": 0.45,
+            "ai_threshold": 0.163046,
+            "status_short": "Electrical load overload detected",
+            "description": "Power consumption surge (8.50 kW > 4.85 kW nominal)",
+            "recommendation": "Electrical load overload. Verify motor phases and drive inverter.",
+            "timestamp": "2026-12-01T00:00:00+00:00",
+        },
+        {
+            "_id": "leg-2",
+            "device_id": "Device-006",
+            "temperature": 22.5,
+            "vibration": 0.25,
+            "power_usage": 2.5,
+            "pressure": 110.0,
+            "is_anomaly": False,
+            "status": "normal",
+            "ai_loss": 0.08,
+            "ai_threshold": 0.163046,
+            "status_short": "Machine operating within safe parameters",
+            "description": "Nominal baseline operation",
+            "recommendation": "Machine operating within safe nominal parameters.",
+            "timestamp": "2026-12-01T00:00:05+00:00",
+        },
+    ]
+    out = backend_main._transform_history_docs(legacy_docs)
+    for forbidden in ("overload", "motor phases", "inverter", "safe parameters", "safe nominal", " kW"):
+        assert forbidden not in out[0]["status_short"].lower()
+        assert forbidden not in out[0]["description"].lower()
+        assert forbidden not in out[0]["recommendation"].lower()
+        assert forbidden not in out[1]["status_short"].lower()
+        assert forbidden not in out[1]["description"].lower()
+        assert forbidden not in out[1]["recommendation"].lower()
+    assert "exceeds" in out[0]["status_short"].lower()
+    assert "review" in out[0]["recommendation"].lower()
+    assert "within the configured anomaly threshold" in out[1]["status_short"].lower()
+    # Original input dictionaries remain untouched
+    assert "overload" in legacy_docs[0]["recommendation"].lower()
+    assert "safe parameters" in legacy_docs[1]["status_short"].lower()
