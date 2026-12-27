@@ -24,6 +24,7 @@ MONGODB_URI = os.getenv("MONGODB_URI", "mongodb://localhost:27017/depin_guard")
 mongodb_client: Optional[AsyncClient] = None
 db: Optional[AsyncDatabase] = None
 _last_db_error: Optional[str] = None
+users_email_unique_index_ready: bool = False
 
 _runtime_health = {
     "total_requests": 0,
@@ -118,11 +119,14 @@ async def create_indexes():
         print(f"Index creation notice: {exc}")
 
     # Separate try/except so pre-existing duplicate emails warn without blocking startup
+    global users_email_unique_index_ready
+    users_email_unique_index_ready = False
     try:
         users_col = db["users"]
         await users_col.create_index("email", unique=True)
+        users_email_unique_index_ready = True
     except Exception as exc:
-        print(f"User email unique index notice (check for duplicate accounts manually): {exc}")
+        print(f"User email unique index notice (check for duplicate accounts manually): {type(exc).__name__}")
 
 
 class SensorDataModel(BaseModel):
