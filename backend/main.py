@@ -193,6 +193,16 @@ system_state = {
 }
 
 
+def _optional_float(val) -> Optional[float]:
+    if val is None or val == "":
+        return None
+    try:
+        num = float(val)
+    except (TypeError, ValueError):
+        return None
+    return num if math.isfinite(num) else None
+
+
 def _compute_dynamic_confidence(doc: dict, is_anom: bool = True) -> float:
     conf_val = doc.get("confidence")
     if conf_val is not None:
@@ -269,20 +279,21 @@ async def _hydrate_system_state():
                     "id": str(doc.get("_id", dev_id)),
                     "device": dev_id,
                     "machine_name": doc.get("machine_name") or dev_id,
-                    "temp": float(doc.get("temperature", 22.5)),
-                    "vib": float(doc.get("vibration", 0.25)),
-                    "pwr": float(doc.get("power_usage", 2.5)),
-                    "pressure": float(doc.get("pressure") or 100.0),
-                    "current_avg": float(doc.get("current_avg") or 0.12),
-                    "voltage_avg": float(doc.get("voltage_avg") or 217.5),
+                    "temp": _optional_float(doc.get("temperature")),
+                    "vib": _optional_float(doc.get("vibration")),
+                    "pwr": _optional_float(doc.get("power_usage")),
+                    "pressure": _optional_float(doc.get("pressure")),
+                    "current_avg": _optional_float(doc.get("current_avg")),
+                    "voltage_avg": _optional_float(doc.get("voltage_avg")),
                     "status": "critical" if is_anom else "normal",
-                    "status_short": doc.get("status_short") or ("Abnormal reading detected" if is_anom else "Machine operating within safe parameters"),
-                    "recommendations": [doc.get("recommendation") or ("Inspect machine immediately" if is_anom else "Continue standard operation")],
+                    "status_short": doc.get("status_short") or ("Abnormal reading detected" if is_anom else "Within configured threshold"),
+                    "recommendations": [doc.get("recommendation") or ("Have authorized personnel review the readings." if is_anom else "Continue standard operation")],
                     "loss": float(doc.get("ai_loss", 0.0)),
                     "threshold": float(doc.get("ai_threshold", _ANOMALY_THRESHOLD)),
                     "confidence": _compute_dynamic_confidence(doc, is_anom),
                     "severity": doc.get("severity", "critical" if is_anom else "low"),
                     "timestamp": ts_iso,
+                    "data_origin": "persisted",
                 }
 
             print(
@@ -336,6 +347,7 @@ async def _setup_system_state():
                     "confidence": float(ai_res.get("confidence", 85.0)),
                     "severity": ai_res.get("severity", "low"),
                     "timestamp": datetime.now(timezone.utc).isoformat(),
+                    "data_origin": "seeded_preview",
                 }
         except Exception as exc:
             print(f"[SystemState] Fleet seed notice: {exc}")
@@ -687,18 +699,19 @@ async def get_dashboard():
                     "id": str(doc.get("_id", idx)),
                     "device": doc.get("device_id", "unknown"),
                     "machine_name": doc.get("machine_name") or doc.get("device_id", "unknown"),
-                    "temp": float(doc.get("temperature", 0)),
-                    "vib": float(doc.get("vibration", 0)),
-                    "pwr": float(doc.get("power_usage", 0)),
-                    "pressure": float(doc.get("pressure") or 0),
-                    "current_avg": float(doc.get("current_avg") or 0.12),
-                    "voltage_avg": float(doc.get("voltage_avg") or 217.5),
+                    "temp": _optional_float(doc.get("temperature")),
+                    "vib": _optional_float(doc.get("vibration")),
+                    "pwr": _optional_float(doc.get("power_usage")),
+                    "pressure": _optional_float(doc.get("pressure")),
+                    "current_avg": _optional_float(doc.get("current_avg")),
+                    "voltage_avg": _optional_float(doc.get("voltage_avg")),
                     "loss": float(doc.get("ai_loss", 0.0)),
                     "threshold": float(doc.get("ai_threshold", _ANOMALY_THRESHOLD)),
                     "confidence": _compute_dynamic_confidence(doc, is_anom),
                     "status": "critical" if is_anom else "normal",
-                    "status_short": doc.get("status_short") or ("Abnormal reading detected" if is_anom else "Machine operating within safe parameters"),
+                    "status_short": doc.get("status_short") or ("Abnormal reading detected" if is_anom else "Within configured threshold"),
                     "timestamp": ts_iso,
+                    "data_origin": "persisted",
                 })
         except Exception as e:
             print(f"[Dashboard] MongoDB read notice: {e}")
@@ -982,6 +995,13 @@ def _transform_history_docs(raw_history: list) -> list:
         thresh_val = float(doc.get("ai_threshold", doc.get("threshold", _ANOMALY_THRESHOLD)) or _ANOMALY_THRESHOLD)
         conf_float = _compute_dynamic_confidence(doc, is_anom)
 
+        temp_val = _optional_float(doc.get("temperature"))
+        vib_val = _optional_float(doc.get("vibration"))
+        pwr_val = _optional_float(doc.get("power_usage"))
+        pressure_val = _optional_float(doc.get("pressure"))
+        current_val = _optional_float(doc.get("current_avg"))
+        voltage_val = _optional_float(doc.get("voltage_avg"))
+
         history.append({
             "id": doc_id,
             "device": dev_id,
@@ -991,18 +1011,18 @@ def _transform_history_docs(raw_history: list) -> list:
             "hash": raw_hash,
             "has_recorded_hash": bool(raw_hash),
             "record_status": "anomaly_detected" if is_anom else "recorded",
-            "value": f"{doc.get('temperature', 0)}°C",
+            "value": f"{temp_val}°C" if temp_val is not None else "—",
             "timestamp": ts_iso,
             "status": status_val,
-            "temp": float(doc.get("temperature", 0)),
-            "temperature": float(doc.get("temperature", 0)),
-            "vib": float(doc.get("vibration", 0)),
-            "vibration": float(doc.get("vibration", 0)),
-            "pwr": float(doc.get("power_usage", 0)),
-            "power_usage": float(doc.get("power_usage", 0)),
-            "pressure": float(doc.get("pressure") or 0),
-            "current_avg": float(doc.get("current_avg") or 0.12),
-            "voltage_avg": float(doc.get("voltage_avg") or 217.5),
+            "temp": temp_val,
+            "temperature": temp_val,
+            "vib": vib_val,
+            "vibration": vib_val,
+            "pwr": pwr_val,
+            "power_usage": pwr_val,
+            "pressure": pressure_val,
+            "current_avg": current_val,
+            "voltage_avg": voltage_val,
             "loss": round(loss_val, 6),
             "threshold": round(thresh_val, 6),
             "confidence": round(conf_float, 1),
@@ -1380,6 +1400,7 @@ async def _execute_telemetry_pipeline(data: SensorData, anchor_ledger: bool = Tr
         "confidence": confidence_val,
         "severity": severity_val,
         "timestamp": now_iso,
+        "data_origin": "ingested",
     }
 
     # 6. Broadcast to WebSocket clients with canonical MongoDB counters
