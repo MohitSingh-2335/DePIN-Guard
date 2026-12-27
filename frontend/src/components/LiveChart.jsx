@@ -61,7 +61,7 @@ const CustomStreamTooltip = ({ active, payload }) => {
         <div><strong>Vibration:</strong> {item.vibration != null ? `${Number(item.vibration).toFixed(2)} mm/s` : '—'}</div>
         <div><strong>Energy:</strong> {item.power_usage != null ? `${Number(item.power_usage).toFixed(2)} kWh` : '—'}</div>
         <div><strong>Pressure:</strong> {item.pressure != null ? `${Number(item.pressure).toFixed(1)} bar` : '—'}</div>
-        {item.loss !== undefined && (
+        {item.loss != null && (
           <div><strong>Anomaly Score:</strong> {Number(item.loss).toFixed(4)} / {Number(item.threshold ?? 0.163046).toFixed(4)}{item.confidence != null ? ` (heuristic ${Number(item.confidence).toFixed(1)}%)` : ''}</div>
         )}
         <div><strong>Timestamp:</strong> {item.time_label || 'Recorded'}</div>
