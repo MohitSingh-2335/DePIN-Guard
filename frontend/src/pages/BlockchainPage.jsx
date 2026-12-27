@@ -80,16 +80,17 @@ const BlockchainPage = () => {
 
   const getStatusClass = (status) => {
     const s = status?.toLowerCase() || 'recorded';
-    if (s === 'confirmed' || s === 'success' || s === 'consortium_verified') return 'status-confirmed';
-    if (s === 'pending' || s === 'local_only_org1' || s === 'pending_org2_endorsement' || s === 'mempool') return 'status-pending';
+    if (s === 'dual_signed' || s === 'consortium_verified' || s === 'pending' || s === 'local_only_org1' || s === 'pending_org2_endorsement' || s === 'mempool') return 'status-pending';
+    if (s === 'confirmed' || s === 'success') return 'status-confirmed';
     return 'status-error';
   };
 
   const formatStatusLabel = (status) => {
     if (!status) return 'Recorded';
-    if (status === 'consortium_verified') return '2-Org Verified';
+    if (status === 'dual_signed') return 'Dual-Signed (Not Checked)';
+    if (status === 'consortium_verified') return 'Dual-Signed (Legacy Label)';
     if (status === 'local_only_org1') return 'Org 1 Local Only';
-    if (status === 'pending_org2_endorsement') return 'Org 1 Signed (Legacy Status)';
+    if (status === 'pending_org2_endorsement') return 'Org 1 Signed (Legacy Label)';
     return status;
   };
 
@@ -103,7 +104,7 @@ const BlockchainPage = () => {
         <div className="page-header">
           <div>
             <h1 className="page-title">Signed Audit-Log Explorer</h1>
-            <p className="page-subtitle">Two-service Ed25519 + SHA-256 append-only audit log synced across MongoDB (Org 1) and PostgreSQL (Org 2)</p>
+            <p className="page-subtitle">Ed25519 + SHA-256 append-only audit log (run Verify Ledger Integrity to check Org 1 and Org 2 sync state)</p>
           </div>
           <div className="blockchain-header-actions">
             <button
