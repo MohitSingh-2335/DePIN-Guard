@@ -204,6 +204,14 @@ async def get_user_role(email: str) -> str:
     return str(db_user.get("role", "user")).strip().lower()
 
 
+def _parse_token_version(raw_value, missing: bool = False, detail: str = "Invalid account session state") -> int:
+    if missing:
+        return 0
+    if isinstance(raw_value, bool) or not isinstance(raw_value, int) or raw_value < 0:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail=detail)
+    return raw_value
+
+
 async def validate_active_access_token(token: str) -> dict:
     payload = verify_access_token_payload(token)
     email_clean = _normalize_email(str(payload["sub"]))
@@ -214,19 +222,16 @@ async def validate_active_access_token(token: str) -> dict:
             detail="Account not found or session revoked",
         )
 
-    raw_current_ver = db_user.get("token_version", 0)
-    try:
-        current_ver = 0 if raw_current_ver is None else int(raw_current_ver)
-    except (TypeError, ValueError):
-        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid account session state")
-    if isinstance(raw_current_ver, bool) or current_ver < 0:
-        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid account session state")
-
-    token_ver_raw = payload.get("ver", 0)
-    try:
-        token_ver = int(token_ver_raw)
-    except (TypeError, ValueError):
-        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid session version")
+    current_ver = _parse_token_version(
+        db_user.get("token_version"),
+        missing="token_version" not in db_user,
+        detail="Invalid account session state",
+    )
+    token_ver = _parse_token_version(
+        payload.get("ver"),
+        missing="ver" not in payload,
+        detail="Invalid session version",
+    )
 
     if token_ver != current_ver:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Session revoked")
@@ -382,13 +387,11 @@ async def login(request: Request, user: UserLogin):
     else:
         db_user["last_login"] = now_iso
 
-    raw_tv = db_user.get("token_version", 0)
-    try:
-        token_version = 0 if raw_tv is None else int(raw_tv)
-    except (TypeError, ValueError):
-        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid account session state")
-    if isinstance(raw_tv, bool) or token_version < 0:
-        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid account session state")
+    token_version = _parse_token_version(
+        db_user.get("token_version"),
+        missing="token_version" not in db_user,
+        detail="Invalid account session state",
+    )
     account_id = db_user.get("account_id")
     access_token = create_access_token(
         email_clean,
