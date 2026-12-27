@@ -183,7 +183,7 @@ const IoTAlertCard = ({
         <span className="iot-meta-item">
           <span style={{ color: '#94a3b8' }}>Anomaly Score:</span>
           <strong style={{ color: alert_level === 'normal' ? '#38bdf8' : '#ef4444' }}>
-            {loss != null ? Number(loss).toFixed(4) : `<= ${Number(threshold).toFixed(3)}`}
+            {loss != null ? Number(loss).toFixed(4) : `Unavailable (cutoff ${Number(threshold).toFixed(3)})`}
           </strong>
           {confidence != null && (
             <span style={{ color: '#94a3b8', marginLeft: '4px' }}>
