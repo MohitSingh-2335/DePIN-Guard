@@ -7,6 +7,7 @@ import './FraudReport.css';
 export default function FraudReport() {
   const [alerts, setAlerts] = useState([]);
   const [summaryStats, setSummaryStats] = useState(null);
+  const [isRecentSubset, setIsRecentSubset] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
   const [filter, setFilter] = useState('all');
@@ -26,9 +27,10 @@ export default function FraudReport() {
       if (data.stats) {
         setSummaryStats(data.stats);
       }
+      setIsRecentSubset(Boolean(data.is_recent_subset));
       setError(null);
     } catch {
-      setError('Could not load fraud alerts. Is the backend running?');
+      setError('Could not load anomaly alerts. Is the backend running?');
     } finally {
       setLoading(false);
     }
@@ -55,11 +57,9 @@ export default function FraudReport() {
     return '#22c55e';
   };
 
-  const getSeverity = (confidence) => {
-    const c = getConfidenceRatio(confidence);
-    if (c > 0.8) return 'high';
-    if (c > 0.6) return 'medium';
-    return 'low';
+  const getSeverityBadge = (severity) => {
+    const s = String(severity || 'medium').toLowerCase();
+    return ['critical', 'high', 'medium', 'low'].includes(s) ? s : 'medium';
   };
 
   const getTypeBadge = (type) => {
@@ -76,19 +76,15 @@ export default function FraudReport() {
     );
   };
 
+  // Filter strictly by authoritative severity field (no overlapping ratio rules)
   const filtered = alerts.filter(a => {
-    const ratio = getConfidenceRatio(a.confidence);
-    const sev = (a.severity || '').toLowerCase();
-    if (filter === 'critical') return sev === 'critical' || ratio > 0.85;
-    if (filter === 'high') return sev === 'high' || (ratio > 0.7 && ratio <= 0.85);
-    if (filter === 'medium') return sev === 'medium' || (ratio > 0.55 && ratio <= 0.7);
-    if (filter === 'low') return sev === 'low' || ratio <= 0.55;
-    return true;
+    if (filter === 'all') return true;
+    return getSeverityBadge(a.severity) === filter;
   });
 
-  // Use canonical MongoDB counts so Fraud Alerts matches Dashboard, AI Analysis, and History
+  // Canonical sensor_data anomaly totals (manual user reports excluded)
   const totalAlertsCount = summaryStats?.total_alerts ?? alerts.length;
-  const criticalCount = summaryStats?.critical_alerts ?? alerts.filter(a => getConfidenceRatio(a.confidence) > 0.8).length;
+  const criticalCount = summaryStats?.critical_alerts ?? alerts.filter(a => ['critical', 'high'].includes(getSeverityBadge(a.severity))).length;
   const pendingCount = summaryStats?.pending_alerts;
   const totalBlocksCount = summaryStats?.total_blocks;
   const totalPages = Math.max(1, Math.ceil(filtered.length / itemsPerPage));
@@ -102,12 +98,12 @@ export default function FraudReport() {
         {/* Header */}
         <div className="fraud-header">
           <div>
-            <h1 className="fraud-title">Fraud &amp; Anomaly Alerts</h1>
-            <p className="fraud-subtitle">Real-time AI-detected sensor excursions &amp; tampering patterns synced with MongoDB</p>
+            <h1 className="fraud-title">Sensor Anomaly Alerts</h1>
+            <p className="fraud-subtitle">Observed sensor deviations from the LSTM autoencoder (manual user reports are tracked separately and excluded from these totals)</p>
             {totalAlertsCount > 0 && (
               <div className="fraud-alert-badge">
                 <span className="fraud-alert-dot" />
-                Live Monitoring ON ({totalAlertsCount.toLocaleString()} total in MongoDB)
+                {totalAlertsCount.toLocaleString()} sensor anomalies in DB{isRecentSubset ? ` (showing ${alerts.length} most recent)` : ''}
               </div>
             )}
           </div>
@@ -163,8 +159,8 @@ export default function FraudReport() {
             {/* ── Panel header + filter ── */}
             <div className="fraud-panel-header">
               <span className="fraud-panel-title">
-                Recent Alert Log
-                <span className="fraud-panel-badge">{filtered.length} shown</span>
+                Recent Anomaly Log
+                <span className="fraud-panel-badge">{filtered.length} matching filter of {alerts.length} loaded</span>
               </span>
               <div className="fraud-filter-row">
                 {['all', 'critical', 'high', 'medium', 'low'].map(f => (
@@ -190,9 +186,9 @@ export default function FraudReport() {
                 <table className="fraud-table">
                   <thead>
                     <tr>
-                      <th>Detection Type &amp; Rationale</th>
+                      <th>Detection Type &amp; Observation</th>
                       <th>Target Asset</th>
-                      <th>Severity Score</th>
+                      <th>Heuristic Score</th>
                       <th>Time Detected</th>
                       <th>Severity</th>
                       <th>Actions</th>
@@ -203,9 +199,7 @@ export default function FraudReport() {
                       const rawConf = parseFloat(alert.confidence || 0);
                       const confRatio = rawConf > 1.0 ? rawConf / 100.0 : rawConf;
                       const confPercent = (confRatio * 100.0).toFixed(1);
-                      const effectiveSev = (alert.severity && alert.severity !== 'low')
-                        ? alert.severity.toLowerCase()
-                        : (confRatio > 0.8 ? 'high' : confRatio > 0.6 ? 'medium' : 'low');
+                      const effectiveSev = getSeverityBadge(alert.severity);
                       return (
                         <tr
                           key={alert.id || i}
@@ -300,15 +294,15 @@ export default function FraudReport() {
                       </span>
                     </div>
                     <div className="fraud-detail-item">
-                      <span className="fraud-detail-label">Severity Score</span>
+                      <span className="fraud-detail-label">Heuristic Score</span>
                       <span className="fraud-detail-value" style={{ color: getConfidenceColor(selectedAlert.confidence) }}>
-                        {(getConfidenceRatio(selectedAlert.confidence) * 100).toFixed(1)}%
+                        {(getConfidenceRatio(selectedAlert.confidence) * 100).toFixed(1)}% (not probability)
                       </span>
                     </div>
                     <div className="fraud-detail-item">
                       <span className="fraud-detail-label">Severity</span>
                       <span className="fraud-detail-value">
-                        {(selectedAlert.severity || getSeverity(selectedAlert.confidence)).toUpperCase()}
+                        {getSeverityBadge(selectedAlert.severity).toUpperCase()}
                       </span>
                     </div>
                     <div className="fraud-detail-item">
@@ -338,9 +332,7 @@ export default function FraudReport() {
                   <div className="fraud-modal-section-title">Suggested Action</div>
                   <p>
                     {selectedAlert.recommendation ||
-                      (getConfidenceRatio(selectedAlert.confidence) > 0.8
-                        ? 'Critical: Immediately isolate the affected node and alert the maintenance team.'
-                        : 'Warning: Monitor the node closely for the next 30 minutes and schedule an inspection.')}
+                      'Review the observed readings with authorized personnel and check sensor calibration; the model does not determine physical root cause.'}
                   </p>
                 </div>
 
