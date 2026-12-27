@@ -8,6 +8,11 @@ import database as db_mod
 from database import get_canonical_stats
 
 try:
+    from ai_engine import sanitize_advisory_text
+except ImportError:
+    from backend.ai_engine import sanitize_advisory_text
+
+try:
     from routes.auth import limiter, require_admin_jwt, require_user_jwt
 except ImportError:
     from backend.routes.auth import limiter, require_admin_jwt, require_user_jwt
@@ -173,11 +178,11 @@ async def get_all_fraud_alerts(device_id: Optional[str] = None, limit: int = 100
                 "timestamp": ts_iso,
                 "severity": sev,
                 "resolved": is_res,
-                "message": sdoc.get("description") or (
+                "message": sanitize_advisory_text(sdoc.get("description")) or (
                     f"Observed sensor deviation on {sdoc.get('device_id')} "
                     f"(Temp: {sdoc.get('temperature')}°C, Vib: {sdoc.get('vibration')} mm/s, Energy: {sdoc.get('power_usage')} kWh)"
                 ),
-                "recommendation": sdoc.get("recommendation") or "Have authorized personnel inspect sensor calibration and equipment state.",
+                "recommendation": sanitize_advisory_text(sdoc.get("recommendation")) or "Have authorized personnel inspect sensor calibration and equipment state.",
             })
 
         return {
