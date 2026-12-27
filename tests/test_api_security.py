@@ -311,6 +311,8 @@ def test_internal_telemetry_pipeline_rejects_unsigned_payload():
 
 def test_websocket_requires_valid_access_token(client):
     import pytest
+    from routes import auth as auth_mod
+    from routes import stream as stream_mod
     from starlette.websockets import WebSocketDisconnect
 
     email = "ws.auth@example.com"
@@ -321,16 +323,73 @@ def test_websocket_requires_valid_access_token(client):
     access_tok = r_login.json()["access_token"]
     refresh_tok = r_login.json()["refresh_token"]
 
+    # Missing token rejected
     with pytest.raises(WebSocketDisconnect):
         with client.websocket_connect("/ws/live"):
             pass
 
+    # Reusable tokens in URL query parameters must be rejected
     with pytest.raises(WebSocketDisconnect):
         with client.websocket_connect(f"/ws/live?token={refresh_tok}"):
             pass
+    with pytest.raises(WebSocketDisconnect):
+        with client.websocket_connect(f"/ws/live?token={access_tok}"):
+            pass
 
-    with client.websocket_connect(f"/ws/live?token={access_tok}") as ws:
+    # Expired access token in header rejected
+    expired_tok = auth_mod.create_access_token(
+        email,
+        expires_delta=timedelta(seconds=-10),
+        token_version=auth_mod.fallback_users[email]["token_version"],
+        account_id=auth_mod.fallback_users[email]["account_id"],
+    )
+    with pytest.raises(WebSocketDisconnect):
+        with client.websocket_connect("/ws/live", headers={"Authorization": f"Bearer {expired_tok}"}):
+            pass
+
+    # Refresh token in header rejected
+    with pytest.raises(WebSocketDisconnect):
+        with client.websocket_connect("/ws/live", headers={"Authorization": f"Bearer {refresh_tok}"}):
+            pass
+
+    # Valid header-authenticated session connects and cleans up promptly on disconnect
+    import time
+
+    with client.websocket_connect("/ws/live", headers={"Authorization": f"Bearer {access_tok}"}) as ws:
         assert ws is not None
+        assert len(stream_mod.active_connections) == 1
+    deadline = time.monotonic() + 1.0
+    while stream_mod.active_connections and time.monotonic() < deadline:
+        time.sleep(0.02)
+    assert len(stream_mod.active_connections) == 0
+
+    # Authenticated polling fallback succeeds with valid token
+    r_poll = client.get("/api/history?limit=1", headers={"Authorization": f"Bearer {access_tok}"})
+    assert r_poll.status_code == 200
+
+    # Password change revokes both WebSocket header auth and HTTP polling fallback
+    r_pw = client.post(
+        "/api/change-password",
+        json={"current_password": password, "new_password": "NewWsPassword123"},
+        headers={"Authorization": f"Bearer {access_tok}"},
+    )
+    assert r_pw.status_code == 200
+    with pytest.raises(WebSocketDisconnect):
+        with client.websocket_connect("/ws/live", headers={"Authorization": f"Bearer {access_tok}"}):
+            pass
+    assert client.get("/api/history?limit=1", headers={"Authorization": f"Bearer {access_tok}"}).status_code == 401
+
+    # Successive account login gets its own independent active token
+    email_b = "ws.second@example.com"
+    client.post("/api/signup", json={"email": email_b, "password": password, "full_name": "WS Second"})
+    tok_b = client.post("/api/login", json={"email": email_b, "password": password}).json()["access_token"]
+    assert client.get("/api/history?limit=1", headers={"Authorization": f"Bearer {tok_b}"}).status_code == 200
+    with client.websocket_connect("/ws/live", headers={"Authorization": f"Bearer {tok_b}"}) as ws_b:
+        assert ws_b is not None
+    deadline = time.monotonic() + 1.0
+    while stream_mod.active_connections and time.monotonic() < deadline:
+        time.sleep(0.02)
+    assert len(stream_mod.active_connections) == 0
 
 
 def test_cors_blocks_arbitrary_vercel_and_render_origins(client):
