@@ -473,7 +473,7 @@ def test_telemetry_device_allowlist_freshness_replay_bounds_and_server_metadata(
     assert r_first.status_code == 200
     latest_dev = backend_main.system_state["latest_by_device"]["Device-000"]
     assert latest_dev["machine_name"] != "SPOOFED_MACHINE"
-    assert latest_dev["status_short"] == "Machine operating within safe parameters"
+    assert latest_dev["status_short"] == "Observed readings are within the configured anomaly threshold."
 
     # Replaying identical signed packet within freshness window must return 409
     r_replay = client.post("/api/process_data", json=valid, headers=api_headers)
@@ -779,6 +779,13 @@ def test_signup_normalizes_email_and_handles_concurrent_duplicate_key(client, mo
             return _RaceUsersCol()
 
     monkeypatch.setattr(db_mod, "db", _RaceDb())
+    # Outside dev, refuse registration if unique email index is not confirmed
+    monkeypatch.setenv("APP_ENV", "production")
+    monkeypatch.setattr(db_mod, "users_email_unique_index_ready", False)
+    r_noindex = client.post("/api/signup", json={"email": "noindex@example.com", "password": "TestPassword123"})
+    assert r_noindex.status_code == 503
+
+    monkeypatch.setattr(db_mod, "users_email_unique_index_ready", True)
     r_race = client.post("/api/signup", json={"email": "race@example.com", "password": "TestPassword123"})
     assert r_race.status_code == 409
 
@@ -1062,8 +1069,142 @@ def test_zero_sensor_readings_preserved_and_canonical_stats_exclude_manual_repor
     assert stats_reopened["resolved_alerts"] == 0
     assert stats_reopened["pending_alerts"] == 2
 
+    # Explicitly malformed token_version returns 401 instead of 500
+    import pytest
+    from fastapi import HTTPException
+    from routes import auth as auth_mod
+
+    auth_mod.fallback_users["badver@example.com"] = {
+        "email": "badver@example.com",
+        "role": "user",
+        "token_version": "not-an-int",
+        "account_id": "aid-bad",
+    }
+    monkeypatch.setattr(db_mod, "db", None)
+    tok = auth_mod.create_access_token("badver@example.com", account_id="aid-bad")
+    with pytest.raises(HTTPException) as exc_bv:
+        asyncio.run(auth_mod.validate_active_access_token(tok))
+    assert exc_bv.value.status_code == 401
+    auth_mod.fallback_users.pop("badver@example.com", None)
 
 
+def test_security_self_test_production_blocks_positive_overrides(client, monkeypatch):
+    import database as db_mod
+    from routes import auth as auth_mod
+
+    user_headers = _login_user_headers(client, "sec.ovr.user@example.com")
+    admin_headers = _login_user_headers(client, "sec.ovr.admin@example.com", role="admin")
+
+    fake_db = _FakeDb()
+    fake_db["users"].docs.extend([
+        dict(auth_mod.fallback_users["sec.ovr.user@example.com"], _id="ovr-u1"),
+        dict(auth_mod.fallback_users["sec.ovr.admin@example.com"], _id="ovr-a1"),
+    ])
+    monkeypatch.setattr(db_mod, "db", fake_db)
+    monkeypatch.setenv("APP_ENV", "production")
+
+    for override in ("true", "1", "yes"):
+        monkeypatch.setenv("ALLOW_SECURITY_SELF_TEST", override)
+        st = client.get("/api/security/status", headers=user_headers)
+        assert st.status_code == 200
+        assert st.json()["attack_test_enabled"] is False, f"Override {override!r} enabled status in production"
+        assert client.post("/api/security/test-attack", json={"attack_type": "all"}, headers=user_headers).status_code == 403
+        assert client.post("/api/security/test-attack", json={"attack_type": "all"}, headers=admin_headers).status_code == 403
+
+    # In dev, explicit false still disables it
+    monkeypatch.setenv("APP_ENV", "dev")
+    monkeypatch.setenv("ALLOW_SECURITY_SELF_TEST", "false")
+    assert client.get("/api/security/status", headers=user_headers).json()["attack_test_enabled"] is False
+    assert client.post("/api/security/test-attack", json={"attack_type": "all"}, headers=user_headers).status_code == 403
 
 
+def test_websocket_disabled_outside_dev_and_active_revalidation_deadline(client, monkeypatch):
+    import time
+    import pytest
+    import database as db_mod
+    from routes import auth as auth_mod
+    from routes import stream as stream_mod
+    from starlette.websockets import WebSocketDisconnect
 
+    email = "ws.deadline@example.com"
+    pw = "TestPassword123"
+    headers_u = _login_user_headers(client, email, password=pw)
+    tok = headers_u["Authorization"].split(" ", 1)[1]
+
+    fake_db = _FakeDb()
+    fake_db["users"].docs.append(dict(auth_mod.fallback_users[email], _id="ws-u1"))
+    monkeypatch.setattr(db_mod, "db", fake_db)
+
+    # Outside dev (production), WebSocket must always reject even with valid Bearer header
+    monkeypatch.setenv("APP_ENV", "production")
+    with pytest.raises(WebSocketDisconnect):
+        with client.websocket_connect("/ws/live", headers={"Authorization": f"Bearer {tok}"}):
+            pass
+    # HTTP polling fallback remains supported in production
+    assert client.get("/api/history?limit=1", headers=headers_u).status_code == 200
+
+    # In dev, active incoming messages MUST NOT starve elapsed-time revocation revalidation
+    monkeypatch.setenv("APP_ENV", "dev")
+    monkeypatch.setattr(stream_mod, "WS_REVALIDATE_SECONDS", 0.2)
+    with client.websocket_connect("/ws/live", headers={"Authorization": f"Bearer {tok}"}) as ws:
+        assert len(stream_mod.active_connections) == 1
+        fake_db["users"].docs[0]["token_version"] = 1
+        deadline = time.monotonic() + 1.5
+        while stream_mod.active_connections and time.monotonic() < deadline:
+            try:
+                ws.send_text("ping")
+            except WebSocketDisconnect:
+                break
+            time.sleep(0.05)
+        assert len(stream_mod.active_connections) == 0, "Active WebSocket stayed open past revalidation deadline after revocation"
+        close_code = None
+        for _ in range(5):
+            try:
+                msg = ws.receive()
+            except WebSocketDisconnect as exc:
+                close_code = exc.code
+                break
+            if msg.get("type") in ("websocket.disconnect", "websocket.close"):
+                close_code = msg.get("code")
+                break
+        assert close_code == 1008
+
+    # Idle dev connection also closes with 1008 on elapsed-time expiry/revocation
+    fake_db["users"].docs[0]["token_version"] = 0
+    with client.websocket_connect("/ws/live", headers={"Authorization": f"Bearer {tok}"}) as ws_idle:
+        assert len(stream_mod.active_connections) == 1
+        fake_db["users"].docs[0]["token_version"] = 2
+        idle_code = None
+        for _ in range(5):
+            try:
+                msg = ws_idle.receive()
+            except WebSocketDisconnect as exc:
+                idle_code = exc.code
+                break
+            if msg.get("type") in ("websocket.disconnect", "websocket.close"):
+                idle_code = msg.get("code")
+                break
+        assert idle_code == 1008
+    end_wait = time.monotonic() + 1.0
+    while stream_mod.active_connections and time.monotonic() < end_wait:
+        time.sleep(0.02)
+    assert len(stream_mod.active_connections) == 0
+
+
+def test_public_health_redacts_peer_exception_and_url(client, monkeypatch):
+    import org2_peer_client as fabric_manager
+
+    def _boom(*a, **kw):
+        raise RuntimeError("connect failed to https://secret-peer.internal:8443/health?token=leak")
+
+    monkeypatch.setenv("FABRIC_GATEWAY_URL", "https://secret-peer.internal:8443")
+    monkeypatch.setattr(fabric_manager.requests, "get", _boom)
+    fabric_manager.fabric_client._status_cache = None
+    fabric_manager.fabric_client.network_status(force_refresh=True)
+
+    r = client.get("/health")
+    assert r.status_code == 200
+    text = r.text
+    assert "secret-peer.internal" not in text
+    assert "token=leak" not in text
+    assert "connect failed" not in text
