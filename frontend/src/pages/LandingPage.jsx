@@ -4,26 +4,26 @@ import { BACKEND_URL } from '../utils/api';
 import './LandingPage.css';
 
 const FEATURES = [
-  { tag: 'IoT', title: 'Real-Time IoT Monitoring', desc: '6-channel sensor stream replay across 33 simulated plant machines (temperature, vibration, power, pressure, current, voltage).' },
-  { tag: 'Audit', title: 'Signed Audit Log', desc: 'Anomalies are recorded in an Ed25519 + SHA-256 append-only hash chain across Org 1 (MongoDB) and Org 2 (PostgreSQL).' },
-  { tag: 'AI', title: 'PyTorch LSTM Autoencoder', desc: '6-channel temporal LSTM Autoencoder flags reconstruction errors above the calibrated 0.163046 threshold.' },
-  { tag: 'Security', title: 'Layered API Security', desc: 'JWT Bearer auth, bcrypt hashing, HMAC-SHA256 payload signatures, and 60/min SlowAPI rate limiting.' },
+  { tag: 'Replay', title: 'Simulated Telemetry Replay', desc: '6-channel CSV stream replay across 33 simulated device labels (temperature, vibration, energy in kWh, pressure, current, voltage).' },
+  { tag: 'Audit', title: 'Signed Audit Log', desc: 'Anomalies are batch-anchored in an Ed25519 + SHA-256 append-only hash chain (dual-signed only when Org 2 is configured and reachable).' },
+  { tag: 'AI', title: 'PyTorch LSTM Autoencoder', desc: 'One active 6-channel LSTM autoencoder scores readings against the 0.163046 threshold (17.96% recall on legacy validation).' },
+  { tag: 'Security', title: 'Layered API Security', desc: 'JWT Bearer access tokens, bcrypt hashing, HMAC-SHA256 ingestion signatures, and in-process SlowAPI rate limiting.' },
 ];
 
 const STEPS = [
-  { num: '01', title: 'Sensor Ingests', desc: 'Industrial CSV telemetry replays signed JSON payloads over HTTPS with HMAC-SHA256 verification.' },
-  { num: '02', title: 'AI Analyzes', desc: 'PyTorch LSTM Autoencoder scores reconstruction MSE against the calibrated 0.163046 threshold.' },
-  { num: '03', title: 'Ledger Records', desc: 'Flagged events store tamper-evident Ed25519 + SHA-256 records across Org 1 (MongoDB) and Org 2 (PostgreSQL).' },
-  { num: '04', title: 'Dashboard Alerts', desc: 'WebSocket pushes live updates to the React dashboard for real-time triage.' },
+  { num: '01', title: 'Telemetry Replays', desc: 'Simulated CSV rows replay signed JSON payloads with HMAC-SHA256 verification and freshness checks.' },
+  { num: '02', title: 'Model Scores', desc: 'PyTorch LSTM Autoencoder compares the penalized reconstruction score against the 0.163046 threshold.' },
+  { num: '03', title: 'Audit Log Anchors', desc: 'Flagged anomalies are batched into Ed25519 + SHA-256 blocks (local-only or two-service when Org 2 is configured).' },
+  { num: '04', title: 'Dashboard Reviews', desc: 'Authenticated HTTP polling displays recent observations for human review (no automated machine control).' },
 ];
 
 const INDUSTRIES = [
-  { tag: 'Mfg', label: 'Smart Manufacturing' },
-  { tag: 'Energy', label: 'Energy Management' },
-  { tag: 'Logistics', label: 'Supply Chain' },
-  { tag: 'Pharma', label: 'Pharma Cold Chain' },
-  { tag: 'Energy', label: 'Oil and Gas' },
-  { tag: 'Infra', label: 'Structural Monitoring' },
+  { tag: 'Mfg', label: 'Manufacturing Concept' },
+  { tag: 'Energy', label: 'Energy Monitoring' },
+  { tag: 'Logistics', label: 'Supply Chain Logs' },
+  { tag: 'Pharma', label: 'Cold Chain Concept' },
+  { tag: 'Fluid', label: 'Process Equipment' },
+  { tag: 'Infra', label: 'Asset Monitoring' },
 ];
 
 const LandingPage = () => {
@@ -140,29 +140,29 @@ const LandingPage = () => {
       <section className="lp-hero" id="hero">
         <div className="lp-hero-inner">
           <div className="lp-hero-badge">
-            <span className="lp-badge-dot" /> Live Decentralized Monitoring
+            <span className="lp-badge-dot" /> Capstone Prototype · Simulated Facility Replay
           </div>
           <h1 className="lp-hero-title">
-            Industrial IoT Security<br />
-            <span className="lp-hero-gradient">Powered by AI and Blockchain</span>
+            Simulated Equipment Telemetry<br />
+            <span className="lp-hero-gradient">Anomaly Detection &amp; Signed Audit Log</span>
           </h1>
           <p className="lp-hero-desc">
-            DePIN-Guard combines a PyTorch LSTM Autoencoder anomaly detector with a two-service Ed25519 + SHA-256
-            signed append-only audit log for verifiable sensor event records.
+            DePIN-Guard is a portfolio prototype pairing one PyTorch LSTM autoencoder anomaly detector with an
+            Ed25519 + SHA-256 append-only audit log over replayed synthetic datasets.
           </p>
           <div className="lp-hero-btns">
-            <button className="lp-btn-cta" onClick={() => navigate('/signup')}>Start Monitoring Free</button>
+            <button className="lp-btn-cta" onClick={() => navigate('/signup')}>Open Shared Demo</button>
             <button className="lp-btn-ghost-hero" onClick={() => navigate('/login')}>Sign in to Dashboard</button>
           </div>
           <div className="lp-stats">
             <div className="lp-stat">
               <div className="lp-stat-num">{loading && stats.devices === 0 ? '...' : `${stats.devices.toLocaleString()}`}</div>
-              <div className="lp-stat-lbl">Active Devices</div>
+              <div className="lp-stat-lbl">Simulated Labels</div>
             </div>
             <div className="lp-stat-div" />
             <div className="lp-stat">
               <div className="lp-stat-num">{loading && stats.threats === 0 ? '...' : stats.threats.toLocaleString()}</div>
-              <div className="lp-stat-lbl">Threats Flagged</div>
+              <div className="lp-stat-lbl">Anomalies Flagged</div>
             </div>
             <div className="lp-stat-div" />
             <div className="lp-stat">
@@ -224,9 +224,9 @@ const LandingPage = () => {
 
       <section className="lp-cta-banner lp-fade">
         <div className="lp-cta-banner-inner">
-          <h2 className="lp-cta-banner-title">Ready to secure your infrastructure?</h2>
-          <p className="lp-cta-banner-sub">Join teams monitoring critical IoT networks with DePIN-Guard.</p>
-          <button className="lp-btn-cta" onClick={() => navigate('/signup')}>Get Started Free</button>
+          <h2 className="lp-cta-banner-title">Explore the portfolio prototype</h2>
+          <p className="lp-cta-banner-sub">Shared demo environment with simulated data replay. Public registration may be disabled by the administrator.</p>
+          <button className="lp-btn-cta" onClick={() => navigate('/login')}>Sign in to Dashboard</button>
         </div>
       </section>
 
