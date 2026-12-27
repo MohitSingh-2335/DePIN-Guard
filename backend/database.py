@@ -117,6 +117,13 @@ async def create_indexes():
     except Exception as exc:
         print(f"Index creation notice: {exc}")
 
+    # Separate try/except so pre-existing duplicate emails warn without blocking startup
+    try:
+        users_col = db["users"]
+        await users_col.create_index("email", unique=True)
+    except Exception as exc:
+        print(f"User email unique index notice (check for duplicate accounts manually): {exc}")
+
 
 class SensorDataModel(BaseModel):
     device_id: str
