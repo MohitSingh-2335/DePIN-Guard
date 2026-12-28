@@ -122,4 +122,22 @@ Different labels per evaluation unit, preprocessing and overlapping fit ranges p
 
 ## Separate offline research
 
-The [published experiment guide](https://github.com/MohitSingh-2335/DePIN-Guard/blob/f5173b8844d1a4c703e38ab55c7bde63e93f3733/ai-service/experiments/README.md) covers a ten-channel sensor diagnostic and a separate SKAB pump benchmark. The [virtual factory design](https://github.com/MohitSingh-2335/DePIN-Guard/blob/f5173b8844d1a4c703e38ab55c7bde63e93f3733/ai-service/experiments/virtual_factory/DESIGN.md) describes simulated coupled components. Treat correlation results at that revision as provisional. Association of synthetic alarms cannot establish a physical cause. These studies have different splits, data and models. Some inputs, checkpoints and intermediate evidence are outside Git. The application needs none of them.
+The [published experiment guide](https://github.com/MohitSingh-2335/DePIN-Guard/blob/95510c18863366e26dc2a2640d859553f1b17e8f/ai-service/experiments/README.md) covers two independent benchmarks. The ten-channel sensor study compares statistical baselines with LSTM reconstruction and forecasting without joining PLC rows. The SKAB pump benchmark keeps whole experimental runs together. Results depend on the split, warm-up and threshold selection. Neither benchmark measures the six-channel application's accuracy.
+
+### Do two simulated components share an incident?
+
+A separate [virtual factory simulation](https://github.com/MohitSingh-2335/DePIN-Guard/blob/95510c18863366e26dc2a2640d859553f1b17e8f/ai-service/experiments/virtual_factory/DESIGN.md) models six connected components and 17 sensor channels. A component can recover from one disturbance while another remains affected. Assigning one incident label to a whole run can therefore misclassify a pair at a particular second.
+
+The [timestamp-specific attribution summary](https://github.com/MohitSingh-2335/DePIN-Guard/blob/95510c18863366e26dc2a2640d859553f1b17e8f/ai-service/experiments/results/virtual_factory_attribution_v2_summary.json) compares component responses at the same run and second. The corrected evaluation excludes ambiguous or cancelled pairs from loss and scoring. It retains 809,702 of 810,000 validation pair observations and masks 298. The older run-level comparison is provisional.
+
+| Method on synthetic validation | Pair F1 | False merges among 737 different-incident pairs | False alert episodes per simulated factory hour |
+|---|---:|---:|---:|
+| Temporal coincidence within 10 seconds | 0.59536 | 568 | 1.733 |
+| One-hop topology within 10 seconds | 0.35899 | 50 | 1.733 |
+| Matched non-graph multilayer perceptron (MLP v2) | 0.91965 | 8 | 6.400 |
+
+The [corrected results](https://github.com/MohitSingh-2335/DePIN-Guard/blob/95510c18863366e26dc2a2640d859553f1b17e8f/ai-service/experiments/results/virtual_factory_corrected_correlation_results.json) show a trade-off. The MLP made fewer false associations but raised more false alert episodes across the factory. Only six validation runs supplied the 737 different-incident observations. Repeated seconds within a run are dependent. The early-stopping fold also contributed indirectly through the local detector evidence. Pair F1 measures whether two components share an incident at one instant. It cannot establish a physical cause or demonstrate end-to-end incident grouping.
+
+The [relational GNN and no-edge comparison](https://github.com/MohitSingh-2335/DePIN-Guard/blob/95510c18863366e26dc2a2640d859553f1b17e8f/ai-service/experiments/virtual_factory/GNN_CONTRACT.md) is a design proposal. It has no implementation or measured result. It is separate from the historical DeviceGCN above.
+
+The public branch includes source, manifests and summaries. Some datasets, model checkpoints, intermediate evidence and predictions are outside Git. The application needs none of those research files.
