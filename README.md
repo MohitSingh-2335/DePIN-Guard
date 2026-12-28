@@ -73,7 +73,7 @@ For optional model evaluation, install `ai-service/requirements.txt` and run `py
 
 ## Limitations
 
-- **Data alignment:** The [legacy replay](docs/data-card.md) pairs separate CSVs by row position. Sensor timestamps are in September 2026 (30 s, timezone unspecified). PLC `process_time` is in January 2026 (12 s, UTC+07:00). The 33 machine identities are simulated.
+- **Data alignment:** The [legacy replay](docs/data-card.md) pairs two simulated CSVs by row position. Sensor timestamps are in September 2026 (30 s, timezone unspecified). PLC `process_time` is in January 2026 (12 s, UTC+07:00). The 33 machine identities are simulated. The [published offline experiments](https://github.com/MohitSingh-2335/DePIN-Guard/blob/f5173b8844d1a4c703e38ab55c7bde63e93f3733/ai-service/experiments/README.md) evaluate datasets separately.
 - **Model recall:** The shared `0.163046` threshold missed 603 of 735 positive validation windows. Recall was `17.96%` across the combined labels, with `78.72%` accuracy against an always-normal baseline of `78.55%`.
 - **Audit Log Design:** Uses two-service Ed25519 signatures and SHA-256 hash chaining rather than a deployed Hyperledger Fabric network; Org 2 runs under least-privilege Neon role `depin_org2_writer` (`SELECT, INSERT` only, `ORG2_SKIP_DDL=true`, `ALLOW_PRODUCTION_RESET=false`) alongside append-only row triggers, and reference Go chaincode remains in `blockchain/` for documentation.
 
