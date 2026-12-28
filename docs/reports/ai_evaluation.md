@@ -1,49 +1,125 @@
-# DePIN-Guard AI Evaluation Report
+# What the saved anomaly models detect
 
-## Question
-How well do the 6-channel PyTorch LSTM Autoencoder and 2-layer DeviceGCN classify anomalies on held-out industrial sensor data, how do they compare against a majority-class baseline, and what are the dataset limitations?
+**The deployed LSTM missed 603 of 735 labeled validation endpoints.** Its 78.72% accuracy was only 0.17 percentage points above always predicting normal. Recall was 17.96% on the composite label. Neither the labels nor this evaluation establish a particular failure mechanism, drift-specific recall, sabotage or safe operating conditions.
 
-## Setup
-- **Datasets:** `data/sensor_data.csv` (`172,800` rows / `17,280` timestamps) positionally joined with the first `17,280` rows of `data/plc_industrial_control_dataset.csv` (un-timestamped PLC data), yielding `4,021 / 17,280` (`23.27%`) combined anomaly labels. See [`docs/data-card.md`](../data-card.md).
-- **Models (exact parameter counts verified directly from PyTorch modules):**
-  - `ai-service/lstm_autoencoder.pth`: **`20,160` parameters** (`input_dim=6`, `hidden_dim=64`, 30-step sliding window, `MinMaxScaler` exported to `ai-service/scaler_params.json`, threshold `0.163046` from 95th percentile training loss).
-  - `ai-service/gnn_model.pth`: **`146` parameters** (`DeviceGCN(6, 16, 2)`, 33-node adjacency graph built over consecutive 33-row snapshots).
-- **Split:** Chronological first 80% train / final 20% held-out validation (`ai-service/train_lstm.py`, `ai-service/train_gnn.py`).
-- **Scoring Formula Alignment:** `backend/ai_engine.py` now matches `train_lstm.py` and `evaluate_models.py` (`step_mse + bound_dev * threshold * 2.0`).
+This report describes the bundled checkpoints. See the [data card](../data-card.md) for source clocks, feature units and label construction, [architecture](../architecture.md) for the running service and [reproduction guide](../reproduction.md#saved-model-evaluation) for read-only evaluation.
 
-## Results
+## Three different operations
 
-| Model / Benchmark | Dataset & Split | Accuracy | Majority Baseline | Precision | Recall | F1 |
-|---|---|---:|---:|---:|---:|---:|
-| **6-Ch LSTM Autoencoder** | Held-out 20% split (`3,426` seqs: `TP=132, FP=126, TN=2565, FN=603`) | `78.72%` | `78.55%` | `51.16%` | `17.96%` | `26.59%` |
-| **6-Ch LSTM Autoencoder** | Synthetic injection (`200` samples: `150` normal + `50` spikes, raw MSE and serving formula identical) | `94.00%` | — | `83.93%` | `94.00%` | `88.68%` |
-| **DeviceGCN (33 Nodes)** | Held-out 20% snapshots (`3,465` node labels via `evaluate_models.py`) | `89.61%` | — | `86.29%` | `61.13%` | `71.56%` |
-| **DeviceGCN (33 Nodes)** | Training artifact record (`ai-service/metrics.json`) | `89.52%` | — | `85.93%` | `61.00%` | `71.35%` |
+| Operation | Input and output |
+|---|---|
+| [Training](../../ai-service/train_lstm.py) | Constructs the joined stream, filters the training prefix using labels, fits the scaler, minimizes reconstruction error and writes the scaler, weights, cutoff and metrics. Rerunning overwrites artifacts. The script does not fix all randomness. |
+| [Offline evaluation](../../ai-service/evaluate_models.py) | Rebuilds the rounded data, uses saved parameters and scores complete windows. Also checks injected changes and the historical GCN. Reads both checkpoints. |
+| [CPU inference](../../backend/ai_engine.py) | `AnomalyDetector` loads `lstm_autoencoder.pth`, `scaler_params.json` and `threshold.txt`. It scores one device arrival at a time. The browser's historical metric cards come from [metrics.json](../../ai-service/metrics.json). Runtime counters have no ground truth. |
 
-- On the held-out CSV split, the LSTM Autoencoder beats an always-normal majority baseline by only **`+0.17%`** accuracy (`78.72%` vs `78.55%`) because gradual drift stays close to the single shared `0.163046` cutoff (`17.96%` recall).
-- On sharp synthetic amplitude spikes (`1.5–2.0x` scaled shifts), both raw MSE and the serving penalty formula score `TP=47, FP=9, TN=141, FN=3` (`94.00%` accuracy / `94.00%` recall).
+## From CSVs to windows
 
-## Verification & Known Limitations
-- Verified by running `python ai-service/evaluate_models.py` and `pytest tests/test_ai_engine.py` on `2026-12-22`.
-- **Known Limitations:** Synthetic spike checks must not be cited as field failure accuracy; `sensor_data.csv` and `plc_industrial_control_dataset.csv` are joined by row index without shared timestamps; `DeviceGCN` treats 33 consecutive rows as 33 simultaneous machines and does not use `torch-geometric`.
+1. Pivot ten readings per sensor timestamp. Pair the 17,280 September 2026 timestamps (30 s) by position with the first 17,280 January 2026 PLC `process_time` rows (12 s). Combine any sensor anomaly with `emergency_stop` by logical OR. This artificial stream has 4,021 positives. There are no simultaneous measurements across sources.
+2. Order each vector as `temperature, vibration, power_usage, current_avg, voltage_avg, pressure`. Split by row before fitting. Indices 0–13,823 form the training prefix and 13,824–17,279 the validation suffix. Retain only 10,541 normal training rows. Fit `MinMaxScaler` on those six columns. Labels select training data but do not enter the network.
+3. For channel $j$ with training extrema $a_j,b_j$, apply the saved affine transform without clipping. The exported `min` is an offset. The observed minimum is `data_min`.
 
-## Preserved Offline DeviceGCN Reference & Discrepancy Analysis
-- **Actual Architecture (`ai-service/gnn_model.py`):** Custom pure-PyTorch 2-layer Kipf & Welling `GraphConvolution` (`nn.Linear` + `torch.matmul(adj_norm, support)`), `DeviceGCN(6, 16, 2)` (`146` parameters), with dense symmetric normalized adjacency ($D^{-1/2} A D^{-1/2}$). **Does not use PyTorch Geometric (`torch_geometric`).**
-- **Historical Backend Integration:** Prior to PR #4, `backend/main.py` loaded `ai-service/gnn_model.pth` and ran `run_gnn_analysis()` every 5 minutes via `APScheduler`. PR #4 retired only the runtime scheduler integration (to fix the background `deque` race `DG-19` and keep live runtime claims accurate). All source files, scripts, saved checkpoint (`ai-service/gnn_model.pth`), `ai-service/metrics.json`, and offline tests remain preserved.
-- **Exact Cause of `89.52%` vs `89.61%`:** `ai-service/train_gnn.py` leaves 5 channels unrounded (rounding only `Energy_Consumption`), yielding `TP=452, FP=74, TN=2650, FN=289` (`89.52%` acc, `85.93%` prec, `61.00%` rec, `71.35%` F1, matching `ai-service/metrics.json`). `ai-service/evaluate_models.py` rounds `temp`/`vib`/`pwr`/`voltage`/`pressure` to 2 decimals and `current_avg` to 3 decimals (max scaled diff `0.001767`), flipping `3 / 3,465` borderline predictions (`TP=453, FP=72, TN=2652, FN=288`, `89.61%` acc, `71.56%` F1). `float64 -> float32` scaling caused `0` flips.
-- **Additional Caveats:** The `3,465` test nodes are `105` non-overlapping 33-row windows of one single row-joined stream (`rows 13,794..17,258`). `scaler.save` was fit on normal rows inside `0..13,823`, overlapping `30` rows (`13,794..13,823`) of test snapshot `418`; excluding snapshot `418` (`3,432` rows) gives `89.51%` acc / `71.38%` F1. A zero-ML `pressure < 19.47` rule gives `85.11%` acc / `46.58%` F1 (`TP=225, FP=0`) on the same rows.
+$$
+z_j=x_j\,\mathrm{scale}_j+\mathrm{min}_j=\frac{x_j-a_j}{b_j-a_j}
+$$
 
-## Reproducible Offline DeviceGCN Demo Commands (No Retraining)
-```bash
-python ai-service/gnn_model.py
-python ai-service/evaluate_models.py
-pytest tests/test_ai_engine.py -v
-```
+4. Both scripts start a length-30 window at each `i` in `range(N - 30)`. Each covers rows `i` through `i + 29`. The last possible window is omitted. The training tensor is float32 `[10511, 30, 6]`. Removing positives first makes 4,769 windows bridge time gaps. Validation keeps all 3,456 rows and forms `[3426, 30, 6]`. Its target is the label at the **last** step, local indices 29–3,454 inclusive. The initial 29 rows supply context and the last row is unused.
 
-## Future GNN Improvement Task (ML Roadmap)
-Runtime `DeviceGCN` inference may only be reconsidered after all of the following are validated offline:
-1. Acquire synchronized multi-device timestamped telemetry (replacing row-joined single-stream pseudo-nodes).
-2. Construct physically meaningful inter-device graph edges grounded in real topology or measured correlations.
-3. Unify rounding and preprocessing across training, evaluation, and ingestion scripts with fixed random seeds.
-4. Enforce strictly leakage-free chronological train / validation / test splits (eliminating the `30`-row scaler overlap and gap-bridging windows).
-5. Compare fairly against non-graph baselines (always-normal, range rules, and a freshly trained standalone MLP) before restoring runtime GNN inference.
+## Reconstruction and threshold
+
+`LSTMAutoencoder.forward` passes the entire encoder output sequence into the decoder. Both are single-layer, unidirectional `nn.LSTM` modules with `batch_first=True`. Each starts with its own default zero state. There is no repeated latent vector or separate output projection.
+
+| Stage | Input | Output | Parameters |
+|---|---|---|---:|
+| Encoder | `[B, 30, 6]` | `[B, 30, 64]` | 18,432 |
+| Decoder | `[B, 30, 64]` | `[B, 30, 6]` | 1,728 |
+
+For input width $p$ and hidden width $h$, four gates each have input weights, recurrent weights and two bias vectors. That gives $4h(p+h+2)$ parameters per layer, **20,160** total. The input, forget and output gates regulate writing the candidate $g_t$, retaining memory and exposing the hidden state.
+
+$$
+c_t=f_t\odot c_{t-1}+i_t\odot g_t,\qquad h_t=o_t\odot\tanh(c_t)
+$$
+
+Training uses Adam with learning rate 0.001 and one full-batch update per epoch for 30 epochs. The target is the input itself. `MSELoss` averages across **all** windows, times and channels.
+
+$$
+L=\frac{1}{180B}\sum_{b=1}^{B}\sum_{t=1}^{30}\sum_{j=1}^{6}(z_{btj}-\hat z_{btj})^2
+$$
+
+After fitting, compute the **final-step** error $e$ for each normal training window. Its 95th percentile gives the cutoff $T$, saved to six decimal places as [0.163046](../../ai-service/threshold.txt). The cutoff uses raw reconstruction errors. It does not fix a future false alarm rate.
+
+## Scoring a new arrival
+
+`predict` scales the six finite values and appends them to a length-30 deque keyed by device. It left-pads a short copy with the earliest available vector. A new device's first input can therefore be 30 copies of one reading. Startup previews can already have populated some buffers. Each call reconstructs `[1, 30, 6]` in inference mode. No recurrent state carries across calls. Process restarts discard the deques.
+
+Let $z_j$ and $\hat z_j$ be the latest input and reconstruction. The range term uses only the largest excursion beyond the training interval, across all six channels.
+
+$$
+e=\frac{1}{6}\sum_{j=1}^{6}(z_j-\hat z_j)^2,\qquad
+d=\max_{1\le j\le6}\max(0,-z_j,z_j-1)
+$$
+
+$$
+s=\mathrm{round}(e+2Td,6),\qquad \mathrm{flag}=(s>T)
+$$
+
+Equality stays normal. The evaluator applies the same penalty before a strict comparison without serving's final rounding. Training-time validation also uses its in-memory percentile before export rounding. Per-device replay, padding and timing differ from the contiguous offline suffix.
+
+**Worked example.** A hypothetical API temperature of 25.299 °C maps to $(25.299-20.91)/(24.90-20.91)=1.1$. Suppose every other channel is in range, and only the temperature reconstruction has a residual of 0.90. Then $d=0.1$ and $e=0.90^2/6=0.135$. Adding $2(0.163046)(0.1)=0.0326092$ yields a rounded score of **0.167609**. The penalty takes this example over the cutoff. The assumed reconstruction is illustrative.
+
+For a flag, the detector maps the score-to-cutoff ratio to medium, high (at least 1.35) or critical (at least 2). Confidence and descriptions are heuristic. UI status labels may aggregate all flags. A missing historical score is unavailable and a valid zero remains zero.
+
+## Historical validation results
+
+| Composite label at endpoint | Flagged | Predicted normal | Total |
+|---|---:|---:|---:|
+| Positive | 132 true positives (TP) | 603 false negatives (FN) | 735 |
+| Normal | 126 false positives (FP) | 2,565 true negatives (TN) | 2,691 |
+| Total | 258 | 3,168 | 3,426 |
+
+| Measure | Calculation | Interpretation |
+|---|---|---|
+| Accuracy | (TP + TN) / all = 2,697 / 3,426 = **78.72%** | Correct endpoint decisions |
+| Precision | TP / (TP + FP) = 132 / 258 = **51.16%** | Share of alerts with a positive label |
+| Recall | TP / (TP + FN) = 132 / 735 = **17.96%** | Share of labeled positives found |
+| F1 | 2TP / (2TP + FP + FN) = 264 / 993 = **26.59%** | Harmonic mean of precision and recall |
+| Always normal | 2,691 / 3,426 = **78.55%** | No flags and zero recall |
+
+The model finds 132 positives at the cost of 126 false alarms, a net gain of six correct decisions. Consecutive windows overlap by 29 readings. These counts measure endpoints. Several may belong to one incident. Pressure alone separates the stop component in the joined slice. Omitted humidity, collapsed phases and mismatched clocks limit what the test can show. There is no independent industrial test set here.
+
+## Controlled injection check
+
+The evaluator filters the entire stream to normal rows, takes the last 20% of that filtered sequence and builds windows again. With NumPy seed 42 it samples 150 unchanged windows without replacement. The 50 modified copies use the first 50 selected indices shifted by 100 modulo the available window count. These are **additions in scaled units**, with zero-based injection index `k`.
+
+| `k` | Changed samples | Added value |
+|---|---|---|
+| 0–17 | Last vibration | `1.8 + 0.05k` |
+| 18–29 | Last three temperatures | `1.5 + 0.05k` |
+| 30–33 | Last temperature | `0.08` |
+| 34–49 | Last pressure | `2.0 + 0.05k` |
+
+Both raw error and penalized scoring yield TP 47, FP 9, TN 141 and FN 3. Accuracy is 188/200 (94.00%), precision 47/56 (83.93%), recall 47/50 (94.00%) and F1 94/106 (88.68%). The check measures sensitivity to chosen perturbations. Its constructed class balance and amplitudes cannot estimate performance in the field.
+
+## Historical DeviceGCN
+
+PR #4 retired the five-minute backend scheduler and its shared-buffer race (DG-19). The [pure PyTorch model](../../ai-service/gnn_model.py), [training script](../../ai-service/train_gnn.py) and `gnn_model.pth` remain offline. Running `gnn_model.py` alone checks shapes with random inputs. Use the evaluator for checkpoint predictions.
+
+Each graph treats 33 consecutive rows as simultaneous nodes, with assumed bidirectional neighbor and utility links plus self-loops. For adjacency $A$ and diagonal degree matrix $D$, each `GraphConvolution` applies a linear map then mixes neighbors.
+
+$$
+H'=D^{-1/2}AD^{-1/2}(HW+b)
+$$
+
+Two layers map `[33, 6] → [33, 16] → [33, 2]` with 146 parameters, ReLU and training dropout 0.2 between layers. Log-softmax and supervised negative log likelihood use per-node labels. Evaluation takes the larger class score. No PyTorch Geometric dependency is involved.
+
+| Input preparation | TP / FP / TN / FN | Accuracy | Precision | Recall | F1 |
+|---|---|---:|---:|---:|---:|
+| Training record, only energy rounded | 452 / 74 / 2,650 / 289 | 89.52% | 85.93% | 61.00% | 71.35% |
+| Evaluator, six rounded channels | 453 / 72 / 2,652 / 288 | 89.61% | 86.29% | 61.13% | 71.56% |
+
+The 22 December 2026 evaluation record traced three changed predictions among 3,465 nodes to rounding (maximum scaled difference 0.001767). Changing scaling precision alone flipped none. The 105 final non-overlapping snapshots span rows 13,794–17,258. The first 30 positions overlap the LSTM scaler's fitting prefix, which used only normal rows. Excluding snapshot 418 left 3,432 nodes with 89.51% accuracy and 71.38% F1. On the full 3,465 nodes the historical pressure rule alone had 225 TP, zero FP, 85.11% accuracy and 46.58% F1.
+
+Different labels per evaluation unit, preprocessing and overlapping fit ranges preclude a head-to-head deployment claim. Meaningful graph evidence would require synchronized devices, justified topology, consistent preprocessing, disjoint splits and comparable non-graph baselines.
+
+## Separate offline research
+
+The [published experiment guide](https://github.com/MohitSingh-2335/DePIN-Guard/blob/f5173b8844d1a4c703e38ab55c7bde63e93f3733/ai-service/experiments/README.md) covers a ten-channel sensor diagnostic and a separate SKAB pump benchmark. The [virtual factory design](https://github.com/MohitSingh-2335/DePIN-Guard/blob/f5173b8844d1a4c703e38ab55c7bde63e93f3733/ai-service/experiments/virtual_factory/DESIGN.md) describes simulated coupled components. Treat correlation results at that revision as provisional. Association of synthetic alarms cannot establish a physical cause. These studies have different splits, data and models. Some inputs, checkpoints and intermediate evidence are outside Git. The application needs none of them.
