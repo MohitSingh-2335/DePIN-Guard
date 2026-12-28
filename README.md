@@ -1,86 +1,84 @@
 # DePIN-Guard
 
-Industrial IoT telemetry monitoring with a 6-channel PyTorch LSTM Autoencoder and a two-service Ed25519 + SHA-256 append-only audit log backed by MongoDB Atlas and Neon PostgreSQL.
+DePIN-Guard is an industrial IoT simulation for investigating unusual readings and checking the integrity of the audit log. Users share a fleet of **33 simulated machines**. One PyTorch LSTM autoencoder scores replayed data at runtime, and a custom ledger records signed batches of anomalies.
 
-[![Live Dashboard](https://img.shields.io/badge/Dashboard-Vercel-0ea5e9?style=flat-square)](https://frontend-zeta-seven-1vermysdae.vercel.app/)
-[![Backend API](https://img.shields.io/badge/API-Render-10b981?style=flat-square)](https://depin-guard-backend-nsvs.onrender.com/health)
-[![CI Pipeline](https://github.com/MohitSingh-2335/DePIN-Guard/actions/workflows/ci.yml/badge.svg)](https://github.com/MohitSingh-2335/DePIN-Guard/actions/workflows/ci.yml)
-[![Python 3.11](https://img.shields.io/badge/Python-3.11-3776AB?style=flat-square&logo=python&logoColor=white)](https://www.python.org/)
-[![PyTorch](https://img.shields.io/badge/PyTorch-CPU-EE4C2C?style=flat-square&logo=pytorch&logoColor=white)](https://pytorch.org/)
-[![React 18](https://img.shields.io/badge/Frontend-React_18-61DAFB?style=flat-square&logo=react&logoColor=black)](https://react.dev/)
+[Hosted application](https://frontend-zeta-seven-1vermysdae.vercel.app/) · [Run locally](#run-locally) · [Screenshots](docs/screenshots/current/README.md) · [Architecture](docs/architecture.md) · [Repository](https://github.com/MohitSingh-2335/DePIN-Guard)
 
-[Live Dashboard](https://frontend-zeta-seven-1vermysdae.vercel.app/) · [Backend API](https://depin-guard-backend-nsvs.onrender.com/health) · [Org 2 Peer](https://depin-guard-org2-mohit-singhs-projects-390800f1.vercel.app/health)
+**Hosted registration is restricted.** Use an existing account or try the local walkthrough with a disposable account.
 
-![Live Stream Preview](docs/screenshots/00-live-stream.gif)
+## Why did the pump trigger an alert?
 
-*Screenshots (captured prior to v1.4.0 UI label updates):* [Login](docs/screenshots/01-login.png) · [Fleet](docs/screenshots/02-fleet-overview.png) · [Waveforms](docs/screenshots/03-production-line.png) · [Alerts](docs/screenshots/04-anomaly-alert.png) · [Audit Log](docs/screenshots/05-ledger-proof.png) · [AI Analysis](docs/screenshots/06-ai-analysis.png) · [Mobile](docs/screenshots/07-mobile.png)
+![Line 2 monitoring shows score alerts for a valve controller, compressor and hydraulic pump. The pump's six channels are within their individual reference ranges.](docs/screenshots/current/04-production-line-monitoring.png)
 
----
+*Line 2 in local Chrome, 28 December 2026. This run used volatile memory with no second peer. All six pump readings passed their individual range checks.*
 
-## Architecture
+The [pump record from that run](docs/screenshots/current/06-history-anomaly-detail.png) shows a score of **0.188139** against a cutoff of **0.163046**. The gap between the latest readings and the model’s reconstruction was large enough to trigger the alert without a range penalty. The displayed severity is a heuristic.
+
+The [local ledger check](docs/screenshots/current/08-blockchain-local-verify.png) covered Genesis and one Org 1 block in memory. It cannot establish that this particular alert was included or that a second peer agreed.
+
+## How it works
 
 ```mermaid
-flowchart LR
-    Data["CSV Replay Data"] --> Ingest["HMAC-Signed Ingestion"]
-    Ingest --> API["FastAPI Backend (Org 1)"]
-    API --> LSTM["PyTorch LSTM Autoencoder"]
-    LSTM --> Mongo["MongoDB Atlas"]
-    LSTM --> Org2["Org 2 Peer (Vercel + Neon PG)"]
-    Mongo --> UI["React + Vite Dashboard"]
+flowchart TD
+    R["CSV replay"] -->|Signed readings| A["FastAPI · Org 1"]
+    U["React and Vite"] <-->|Login and HTTP polling| A
+    A -->|Device window| M["PyTorch LSTM"]
+    M -->|Score and flag| A
+    A <-->|Accounts, readings and alerts| D[("MongoDB")]
+    A -->|Eligible anomaly batches| L["Org 1 ledger writer"]
+    L -->|Signed blocks| D
+    L <-->|Optional endorsement| P["Org 2 peer"]
+    P --> S[("PostgreSQL")]
 ```
 
-For component responsibilities, security boundaries, database triggers, and the repository code map, see [Architecture](docs/architecture.md).
+- **React and Vite** let you filter the fleet, inspect readings in History and verify the ledger. Each tab keeps its own access token, profile and preferences.
+- **FastAPI** validates signed input and builds a 30-reading window per device. The LSTM reconstructs temperature, vibration, energy, average current, average voltage and pressure. The score adds a range penalty to the latest reading’s mean squared reconstruction error.
+- **Org 1** stores readings in MongoDB when connected, signs eligible batches with Ed25519 and links blocks with SHA-256. **Org 2** can countersign and store its copy in PostgreSQL. The verifier reports local integrity and peer agreement separately. The Hyperledger Fabric files are historical references.
 
----
+See the [source map](docs/architecture.md#source-map), [deployment guide](docs/deployment.md) and [Org 2 setup](deployment/org2-audit-peer/README.md). Public [API health](https://depin-guard-backend-nsvs.onrender.com/health) and [peer health](https://depin-guard-org2-mohit-singhs-projects-390800f1.vercel.app/health) endpoints do not verify a ledger.
 
-## Results
+## Run locally
 
-| Check | Scope | Result | Details |
-|---|---|---|---|
-| **6-Channel LSTM Autoencoder** | Held-out 20% split (`3,426` sequences) | `78.72%` acc (`78.55%` majority baseline) · `51.16%` prec · `17.96%` rec · `26.59%` F1 · `603` FN | [AI Evaluation](docs/reports/ai_evaluation.md) |
-| **Automated Tests** | Auth, RBAC, HMAC, replay, bounds, WebSocket, CORS, audit log, AI, runtime checks | `41 passed` | `pytest tests/ -v` |
-| **Frontend Build & Lint** | ESLint + Vite production bundle | Passing (`770` modules) | `npm run lint && npm run build` |
+Use Python 3.11, Node.js (CI uses 20) and npm. Data and trained weights are included. The [two-terminal guide](docs/reproduction.md) has complete PowerShell and POSIX commands.
 
----
+1. Clone the repository and activate a fresh Python environment. From the root run `python -m pip install -r backend/requirements.txt pytest httpx`.
+2. Copy `.env.example` to a new `.env`. Use the [local settings](docs/reproduction.md#terminal-1--configure-the-api) for independent secrets, development signup and an empty gateway. Use an isolated local MongoDB instance or the volatile fallback.
+3. Start the API with `python -m uvicorn main:app --app-dir backend --host 127.0.0.1 --port 8000`.
+4. In another terminal enter `frontend/`. Set `VITE_API_URL` and `VITE_AUTH_URL` to `http://127.0.0.1:8000` in that shell. Run `npm ci`, then `npm run dev -- --host 127.0.0.1 --strictPort`.
+5. Open `http://127.0.0.1:5173/`, choose **Get Started**, register and sign in. Inspect a flag in **History**, then select **Blockchain → Verify Ledger Integrity**.
 
-## Quick Start
+## What the model detected
 
-```bash
-git clone https://github.com/MohitSingh-2335/DePIN-Guard.git
-cd DePIN-Guard
-cp .env.example .env
+The LSTM learned to reconstruct windows of readings labeled normal. Historical validation scored the last reading of **3,426 overlapping windows**. Of 735 positive endpoints, the model found 132 and **missed 603**. It also raised 126 false alarms. That leaves just six more correct decisions than always predicting normal.
 
-pip install -r backend/requirements.txt pytest httpx
-pytest tests/ -v
+| Accuracy | Always-normal accuracy | Precision | Recall | F1 |
+|---:|---:|---:|---:|---:|
+| 78.72% | 78.55% | 51.16% | 17.96% | 26.59% |
 
-cd backend && uvicorn main:app --host 0.0.0.0 --port 8000
-cd frontend && npm install && npm run dev
-```
+The pipeline pairs September sensor readings (30 s intervals) with January PLC records (12 s intervals) **by row position**. The target combines sensor flags and emergency stops from unrelated sources. The low recall limits the detector’s usefulness even on this artificial stream.
 
-For optional model evaluation, install `ai-service/requirements.txt` and run `python ai-service/evaluate_models.py`.
+A separate injection check reached **94% accuracy on 200 constructed examples** (150 normal and 50 perturbed). Neither exercise establishes industrial effectiveness. Alerts are advisory and cannot establish safety, root cause or sabotage. The [evaluation report](docs/reports/ai_evaluation.md) explains the split, equations and confusion matrix.
 
----
+## Offline research
 
-## Documentation
+**DeviceGCN** is a historical pure-PyTorch experiment that treated consecutive rows as graph nodes. It runs offline only.
 
-- [Architecture & Code Map](docs/architecture.md)
-- [Data Card](docs/data-card.md)
-- [AI Evaluation Report](docs/reports/ai_evaluation.md)
-- [Changelog](CHANGELOG.md)
-- Incident Reports: [2026-12-26 Production Ops Closure](docs/incidents/2026-12-26-production-ops-and-least-privilege-verification.md) · [2026-12-23 PR #3 Security & Ledger Hardening](docs/incidents/2026-12-23-pr3-security-and-ledger-hardening.md) · [2026-12-22 Security & Audit Hardening](docs/incidents/2026-12-22-audit-hardening-and-honesty-fixes.md) · [2026-12-17 Neon Compute & Batching](docs/incidents/2026-12-17-neon-compute-and-batch-anchoring.md) · [2026-12-08 Audit Log & Hydration](docs/incidents/2026-12-08-consortium-ledger-and-hydration-fix.md) · [2026-12-04 Security & Threshold](docs/incidents/2026-12-04-security-and-threshold-alignment.md)
+The [published studies](https://github.com/MohitSingh-2335/DePIN-Guard/blob/95510c18863366e26dc2a2640d859553f1b17e8f/ai-service/experiments/README.md) compared statistical baselines with LSTM reconstruction and forecasting on ten-channel sensor data and the separate SKAB pump benchmark. A synthetic virtual factory then modeled six connected components to study when two alarms belong to the same incident.
 
----
+With [timestamp-specific labels](https://github.com/MohitSingh-2335/DePIN-Guard/blob/95510c18863366e26dc2a2640d859553f1b17e8f/ai-service/experiments/results/virtual_factory_attribution_v2_summary.json), the [corrected comparison](https://github.com/MohitSingh-2335/DePIN-Guard/blob/95510c18863366e26dc2a2640d859553f1b17e8f/ai-service/experiments/results/virtual_factory_corrected_correlation_results.json) found that a non-graph neural network achieved higher pair F1 than a rule based on direct connections but produced more false alert episodes per simulated hour. These findings apply to synthetic validation. The [relational GNN and no-edge comparison](https://github.com/MohitSingh-2335/DePIN-Guard/blob/95510c18863366e26dc2a2640d859553f1b17e8f/ai-service/experiments/virtual_factory/GNN_CONTRACT.md) remains an unimplemented design.
 
-## Limitations
+## Verification and limits
 
-- **Data alignment:** The [legacy replay](docs/data-card.md) pairs two simulated CSVs by row position. Sensor timestamps are in September 2026 (30 s, timezone unspecified). PLC `process_time` is in January 2026 (12 s, UTC+07:00). The 33 machine identities are simulated. The [published offline experiments](https://github.com/MohitSingh-2335/DePIN-Guard/blob/f5173b8844d1a4c703e38ab55c7bde63e93f3733/ai-service/experiments/README.md) evaluate datasets separately.
-- **Model recall:** The shared `0.163046` threshold missed 603 of 735 positive validation windows. Recall was `17.96%` across the combined labels, with `78.72%` accuracy against an always-normal baseline of `78.55%`.
-- **Audit Log Design:** Uses two-service Ed25519 signatures and SHA-256 hash chaining rather than a deployed Hyperledger Fabric network; Org 2 runs under least-privilege Neon role `depin_org2_writer` (`SELECT, INSERT` only, `ORG2_SKIP_DDL=true`, `ALLOW_PRODUCTION_RESET=false`) alongside append-only row triggers, and reference Go chaincode remains in `blockchain/` for documentation.
+On 28 December 2026, all [58 Python tests and 20 Node scenarios](docs/reproduction.md#application-checks) passed locally with the AI dependencies installed. The Node suites exercise tab isolation and delayed requests. Compilation, frontend build and lint passed. [GitHub Actions](https://github.com/MohitSingh-2335/DePIN-Guard/actions/workflows/ci.yml) runs the three Node suites after `npm ci`. The backend-only install can skip the scaler parity test.
 
----
+- The verified local walkthrough used volatile storage. Dashboard labels can overstate persistence, peer reachability and replay timing. Empty alert lists can coexist with flags in History. The [gallery notes](docs/screenshots/current/README.md#reading-the-evidence) explain the discrepancies.
+- Replay, model buffers and ledger coordination are process-local. Deploy one API instance with one worker. A peer commit and a local write can diverge and require manual reconciliation.
+- Durable local MongoDB operation and Docker startup remain unverified. Previously reported dependency advisories and frontend layout and labeling improvements remain open.
 
-## Ownership & License
+See the [changelog](CHANGELOG.md) and [historical incident reports](docs/incidents/) for the engineering history.
 
-Built in a 4-person college capstone team (Team Lead & AI Layer), then refactored and hardened solo. Licensed under the [MIT License](LICENSE).
+## Contributors and licensing
 
-Contact: `2335mohitsingh@gmail.com` · [GitHub](https://github.com/MohitSingh-2335) · [LinkedIn](https://www.linkedin.com/in/mohit-singh-172548253/)
+The original capstone team had overlapping roles. **Mohit Singh** led AI/ML, **Priyanshu Sahu** worked on the backend and blockchain, **Prateek Kumar Singh** on authentication and security, and **Vineet Singh** on the frontend and IoT. Mohit continued maintaining the project after the capstone, with AI assistance for engineering, testing and documentation.
+
+The [MIT license](LICENSE) covers project code. The replay uses datasets credited to Munawar Abbas and Ra'uf Fauzan Rambe. Both Kaggle listings specify Apache 2.0. The [data card](docs/data-card.md) links the sources and explains their terms, units and preprocessing.
