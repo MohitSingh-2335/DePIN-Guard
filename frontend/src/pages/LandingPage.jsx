@@ -147,11 +147,11 @@ const LandingPage = () => {
             <span className="lp-hero-gradient">Anomaly Detection &amp; Signed Audit Log</span>
           </h1>
           <p className="lp-hero-desc">
-            DePIN-Guard is a portfolio prototype pairing one PyTorch LSTM autoencoder anomaly detector with an
-            Ed25519 + SHA-256 append-only audit log over replayed synthetic datasets.
+            One PyTorch LSTM autoencoder flags unusual readings for review. A signed audit log records batches of alerts.
+            The hosted dashboard requires an authorized account. Public registration is restricted.
           </p>
           <div className="lp-hero-btns">
-            <button className="lp-btn-cta" onClick={() => navigate('/signup')}>Open Shared Demo</button>
+            <a className="lp-btn-cta" href="https://github.com/MohitSingh-2335/DePIN-Guard/blob/main/docs/screenshots/current/README.md">View Screenshots</a>
             <button className="lp-btn-ghost-hero" onClick={() => navigate('/login')}>Sign in to Dashboard</button>
           </div>
           <div className="lp-stats">
@@ -176,7 +176,7 @@ const LandingPage = () => {
       <section className="lp-section lp-section-dark" id="features">
         <div className="lp-section-inner">
           <div className="lp-section-eyebrow lp-fade">Core Capabilities</div>
-          <h2 className="lp-section-title lp-fade">Everything You Need to Secure IoT</h2>
+          <h2 className="lp-section-title lp-fade">How the Prototype Monitors Simulated Data</h2>
           <div className="lp-features-grid">
             {FEATURES.map((f, i) => (
               <div className="lp-feature-card lp-fade" key={i} style={{ transitionDelay: `${i * 80}ms` }}>
@@ -192,7 +192,7 @@ const LandingPage = () => {
       <section className="lp-section" id="how">
         <div className="lp-section-inner">
           <div className="lp-section-eyebrow lp-fade">The Pipeline</div>
-          <h2 className="lp-section-title lp-fade">From Sensor to Blockchain</h2>
+          <h2 className="lp-section-title lp-fade">From Replay to Signed Audit Log</h2>
           <div className="lp-steps">
             {STEPS.map((s, i) => (
               <div className="lp-step lp-fade" key={i} style={{ transitionDelay: `${i * 80}ms` }}>
@@ -210,7 +210,7 @@ const LandingPage = () => {
       <section className="lp-section lp-section-dark" id="industries">
         <div className="lp-section-inner">
           <div className="lp-section-eyebrow lp-fade">Industries</div>
-          <h2 className="lp-section-title lp-fade">Built for Critical Infrastructure</h2>
+          <h2 className="lp-section-title lp-fade">Example Uses for Simulated Telemetry</h2>
           <div className="lp-industries-grid">
             {INDUSTRIES.map((u, i) => (
               <div className="lp-industry-card lp-fade" key={i} style={{ transitionDelay: `${i * 60}ms` }}>
@@ -225,7 +225,7 @@ const LandingPage = () => {
       <section className="lp-cta-banner lp-fade">
         <div className="lp-cta-banner-inner">
           <h2 className="lp-cta-banner-title">Explore the portfolio prototype</h2>
-          <p className="lp-cta-banner-sub">Shared demo environment with simulated data replay. Public registration may be disabled by the administrator.</p>
+          <p className="lp-cta-banner-sub">Alerts support human review only. The hosted dashboard requires an authorized account. Public registration is restricted.</p>
           <button className="lp-btn-cta" onClick={() => navigate('/login')}>Sign in to Dashboard</button>
         </div>
       </section>

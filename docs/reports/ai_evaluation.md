@@ -124,11 +124,67 @@ Different labels per evaluation unit, preprocessing and overlapping fit ranges p
 
 The [published experiment guide](https://github.com/MohitSingh-2335/DePIN-Guard/blob/95510c18863366e26dc2a2640d859553f1b17e8f/ai-service/experiments/README.md) covers two independent benchmarks. The ten-channel sensor study compares statistical baselines with LSTM reconstruction and forecasting without joining PLC rows. The SKAB pump benchmark keeps whole experimental runs together. Results depend on the split, warm-up and threshold selection. Neither benchmark measures the six-channel application's accuracy.
 
+### When did simple rules compete with LSTMs?
+
+These are **offline validation results** from [the frozen research files](https://github.com/MohitSingh-2335/DePIN-Guard/tree/95510c18863366e26dc2a2640d859553f1b17e8f/ai-service/experiments/) at `95510c1`. Neither study estimates the deployed model's performance. ROC-AUC measures how well scores rank positives above negatives across thresholds. F1 measures the balance of precision and recall **at a particular threshold**. The first F1 column uses a predetermined rule. The second selects the threshold that maximizes point F1 on the same validation data, so it is optimistic. Neither column uses point adjustment. Values are rounded.
+
+#### Ten sensor channels without PLC data
+
+The [sensor split](https://github.com/MohitSingh-2335/DePIN-Guard/blob/95510c18863366e26dc2a2640d859553f1b17e8f/ai-service/experiments/manifests/sensor_data_manifest.json) retains all ten channels without PLC data. The chronological split is 60% training, 20% validation and 20% previously inspected diagnostic data. The revised protocol aligns models at the 61st observation. It scores 3,396 validation timestamps including 613 positives and retains all 25 events. Operating regimes distinguish idle and running equipment.
+
+| Detector | Predetermined cutoff | F1 at that cutoff | Validation-tuned F1 | ROC-AUC |
+|---|---|---:|---:|---:|
+| Range by regime | Any excursion beyond normal training limits | 0.8613 | 0.8632 | 0.8845 |
+| Isolation Forest, causal features, 10 steps | Normal training score p95 | 0.6746 | 0.6769 | 0.8940 |
+| Supervised MLP, 10 steps, chronological early stopping | Probability 0.5 | 0.7688 | 0.7932 | 0.9197 |
+| LSTM autoencoder, regime context, last step | Normal training score p95 | 0.7769 | 0.8556 | 0.9467 |
+| LSTM forecaster, regime context, next step | Normal training score p95 | 0.7685 | 0.8068 | 0.9243 |
+
+The range rule had higher F1 even though the autoencoder ranked anomalies better. The published comparison of the **tuned autoencoder against the fixed range rule** gives an F1 difference of −0.0057 (paired 95% bootstrap interval −0.0406 to +0.0282, 12 blocks, 1,000 draws). This leaves the direction uncertain. Training labels, context and cutoff rules differ across methods.
+
+See [revised baselines](https://github.com/MohitSingh-2335/DePIN-Guard/blob/95510c18863366e26dc2a2640d859553f1b17e8f/ai-service/experiments/results/revised_baseline_results.json) and [LSTM records and intervals](https://github.com/MohitSingh-2335/DePIN-Guard/blob/95510c18863366e26dc2a2640d859553f1b17e8f/ai-service/experiments/results/lstm_results.json), dataset `sensor_data_10ch`. The two LSTMs here use seed 42, 30 steps and 32 hidden units, with latent width 8 for reconstruction. Use `operating_points` and `paired_bootstrap_cis` in the [aligned comparison](https://github.com/MohitSingh-2335/DePIN-Guard/blob/95510c18863366e26dc2a2640d859553f1b17e8f/ai-service/experiments/run_lstm_experiments.py). The earlier [baseline series](https://github.com/MohitSingh-2335/DePIN-Guard/blob/95510c18863366e26dc2a2640d859553f1b17e8f/ai-service/experiments/results/baseline_results.json) used a different warm-up.
+
+#### SKAB pump testbed
+
+The [SKAB split](https://github.com/MohitSingh-2335/DePIN-Guard/blob/95510c18863366e26dc2a2640d859553f1b17e8f/ai-service/experiments/manifests/skab_v0_9_manifest.json) keeps whole runs together. The table uses the 10 validation runs only, with gaps over two seconds breaking sequences. The aligned scoring window leaves 9,905 observations including 3,489 positives. Warm-up excludes 35 of 45 gap-segmented events and truncates one, leaving nine intact and one partial. Event segments need not represent independent physical failures.
+
+| Detector | Predetermined cutoff | F1 at that cutoff | Validation-tuned F1 | ROC-AUC |
+|---|---|---:|---:|---:|
+| Global training range | Zero margin | 0.6358 | 0.6358 | 0.7306 |
+| Isolation Forest, causal features, 10 steps | Normal training score p95 | 0.3347 | 0.5248 | 0.5687 |
+| Supervised MLP, 10 steps, run-grouped early stopping | Probability 0.5 | 0.2786 | 0.5184 | 0.6173 |
+| Prefix autoencoder, original scale | Normal training score p95 | 0.4008 | 0.6620 | 0.8035 |
+| Prefix autoencoder, scale floor 0.10 | Normal training score p95 | 0.3690 | 0.5346 | 0.6308 |
+| Prefix autoencoder, scale floor 0.25 | Normal training score p95 | 0.2494 | 0.5248 | 0.5812 |
+
+[Prefix calibration](https://github.com/MohitSingh-2335/DePIN-Guard/blob/95510c18863366e26dc2a2640d859553f1b17e8f/ai-service/experiments/run_skab_prefix_stability.py) estimates each channel's scale from the first 60 observations of a run. These are observations, not necessarily seconds. The floors impose a minimum scale of 10% or 25% of the training standard deviation. Both floors reduced ranking quality in this comparison. The original autoencoder exceeded the range rule’s F1 only after tuning on validation. At training p95 it missed 2,614 of 3,489 positives. For the 0.10 floor versus the range rule, the tuned F1 difference was −0.1012 (paired 95% interval −0.2572 to +0.0675, 10 runs, 1,000 draws).
+
+Sources are the [prefix study](https://github.com/MohitSingh-2335/DePIN-Guard/blob/95510c18863366e26dc2a2640d859553f1b17e8f/ai-service/experiments/results/skab_prefix_stability_results.json) (`global_train_minmax_oob` and `ae_skab_prefix60` final-step MSE records) and [revised SKAB baselines](https://github.com/MohitSingh-2335/DePIN-Guard/blob/95510c18863366e26dc2a2640d859553f1b17e8f/ai-service/experiments/results/revised_baseline_results.json). No reserved test outcome is reported.
+
+### Why mix rules and neural detectors?
+
+The [factory model](https://github.com/MohitSingh-2335/DePIN-Guard/blob/95510c18863366e26dc2a2640d859553f1b17e8f/ai-service/experiments/virtual_factory/DESIGN.md) generates faults and corresponding no-fault trajectories to label [affected components](https://github.com/MohitSingh-2335/DePIN-Guard/blob/95510c18863366e26dc2a2640d859553f1b17e8f/ai-service/experiments/virtual_factory/LABELING_AND_ATTRIBUTION.md). The table shows point F1 for those labels on 100 synthetic validation runs, 54,000 seconds per component after 60 seconds of warm-up per run. The [matched comparison](https://github.com/MohitSingh-2335/DePIN-Guard/blob/95510c18863366e26dc2a2640d859553f1b17e8f/ai-service/experiments/results/virtual_factory_lstm_results.json) used 25 clean training runs for fitting, five for early stopping and five for calibration. Range rules use zero margin. The two 30-step LSTMs use the 99th percentile of normal calibration scores. These operating points have different false-alert costs.
+
+| Component | Global range | Regime range | Reconstruction | Forecasting | Provisional choice |
+|---|---:|---:|---:|---:|---|
+| Power bus | 0.53213 | 0.53175 | 0.27491 | 0.26080 | Global range |
+| Supply tank | 0.54977 | 0.58479 | 0.25376 | 0.11482 | Regime range |
+| Pump | 0.77829 | 0.79951 | 0.87935 | 0.81149 | Reconstruction |
+| Valve | 0.89233 | 0.88128 | 0.85289 | 0.87766 | Global range |
+| Vessel | 0.69041 | 0.64282 | 0.73937 | 0.76857 | Forecasting |
+| Cooler | 0.53314 | 0.53243 | 0.14873 | 0.69086 | Forecasting |
+
+Rules were competitive on the bus, tank and valve. Sequence models improved point F1 on the other three, sometimes at substantial cost. For example, the vessel forecaster produced 41.47 false episodes per component-hour versus 1.87 for the global range rule before persistence filtering. These validation-informed choices need independent confirmation.
+
+[Five-fold cross-fitting](https://github.com/MohitSingh-2335/DePIN-Guard/blob/95510c18863366e26dc2a2640d859553f1b17e8f/ai-service/experiments/virtual_factory/crossfit_evidence.py) produced [training evidence](https://github.com/MohitSingh-2335/DePIN-Guard/blob/95510c18863366e26dc2a2640d859553f1b17e8f/ai-service/experiments/results/virtual_factory_crossfit_evidence_summary.json) by scoring each held-out group of runs with local detectors fitted on other groups. This limits in-sample bias when training the association model. The pipeline also tracks whether alerts persist for three steps. The next comparison changes the target from one affected component to a shared incident.
+
 ### Do two simulated components share an incident?
 
 A separate [virtual factory simulation](https://github.com/MohitSingh-2335/DePIN-Guard/blob/95510c18863366e26dc2a2640d859553f1b17e8f/ai-service/experiments/virtual_factory/DESIGN.md) models six connected components and 17 sensor channels. A component can recover from one disturbance while another remains affected. Assigning one incident label to a whole run can therefore misclassify a pair at a particular second.
 
-The [timestamp-specific attribution summary](https://github.com/MohitSingh-2335/DePIN-Guard/blob/95510c18863366e26dc2a2640d859553f1b17e8f/ai-service/experiments/results/virtual_factory_attribution_v2_summary.json) compares component responses at the same run and second. The corrected evaluation excludes ambiguous or cancelled pairs from loss and scoring. It retains 809,702 of 810,000 validation pair observations and masks 298. The older run-level comparison is provisional.
+The [timestamp-specific attribution summary](https://github.com/MohitSingh-2335/DePIN-Guard/blob/95510c18863366e26dc2a2640d859553f1b17e8f/ai-service/experiments/results/virtual_factory_attribution_v2_summary.json) compares component responses at the same run and second. The [temporal correction](https://github.com/MohitSingh-2335/DePIN-Guard/blob/95510c18863366e26dc2a2640d859553f1b17e8f/ai-service/experiments/virtual_factory/temporal_attribution.py) moved 129 validation pairs at specific seconds from same to different incidents. The [corrected evaluation](https://github.com/MohitSingh-2335/DePIN-Guard/blob/95510c18863366e26dc2a2640d859553f1b17e8f/ai-service/experiments/virtual_factory/corrected_correlation_eval.py) checks run and timestamp alignment and excludes ambiguous or cancelled pairs from loss and scoring. It retains 809,702 of 810,000 validation pair observations and masks 298. The older run-level comparison is provisional.
+
+Each of 54,000 validation seconds contributes 15 candidate pairs before masking. The rules require both components to have persistent alerts in a trailing 10-second window. The one-hop rule also requires a direct connection. The matched non-graph MLP uses a fixed probability cutoff of 0.5 for component and pair outputs. A factory alert episode is a continuous stretch with at least one component flagged. It counts as false only if no component is affected at any time during that stretch. The rate uses 15 simulated factory-hours. False merges count individual pairs instead.
 
 | Method on synthetic validation | Pair F1 | False merges among 737 different-incident pairs | False alert episodes per simulated factory hour |
 |---|---:|---:|---:|
@@ -136,8 +192,15 @@ The [timestamp-specific attribution summary](https://github.com/MohitSingh-2335/
 | One-hop topology within 10 seconds | 0.35899 | 50 | 1.733 |
 | Matched non-graph multilayer perceptron (MLP v2) | 0.91965 | 8 | 6.400 |
 
-The [corrected results](https://github.com/MohitSingh-2335/DePIN-Guard/blob/95510c18863366e26dc2a2640d859553f1b17e8f/ai-service/experiments/results/virtual_factory_corrected_correlation_results.json) show a trade-off. The MLP made fewer false associations but raised more false alert episodes across the factory. Only six validation runs supplied the 737 different-incident observations. Repeated seconds within a run are dependent. The early-stopping fold also contributed indirectly through the local detector evidence. Pair F1 measures whether two components share an incident at one instant. It cannot establish a physical cause or demonstrate end-to-end incident grouping.
+The [corrected results](https://github.com/MohitSingh-2335/DePIN-Guard/blob/95510c18863366e26dc2a2640d859553f1b17e8f/ai-service/experiments/results/virtual_factory_corrected_correlation_results.json) show a trade-off. The MLP made fewer false associations but raised more false alert episodes across the factory. The paired 95% bootstrap interval for the MLP’s pair F1 gain over one-hop was +0.5348 to +0.5862 (100 validation runs, 1,000 draws). Only six validation runs supplied the 737 different-incident observations. Repeated seconds within a run are dependent. The early-stopping fold also contributed indirectly through the local detector evidence. Pair F1 measures whether two components share an incident at one instant. It cannot establish a physical cause or demonstrate end-to-end incident grouping.
 
 The [relational GNN and no-edge comparison](https://github.com/MohitSingh-2335/DePIN-Guard/blob/95510c18863366e26dc2a2640d859553f1b17e8f/ai-service/experiments/virtual_factory/GNN_CONTRACT.md) is a design proposal. It has no implementation or measured result. It is separate from the historical DeviceGCN above.
 
 The public branch includes source, manifests and summaries. Some datasets, model checkpoints, intermediate evidence and predictions are outside Git. The application needs none of those research files.
+
+### What can I reproduce?
+
+- **Inspect results** using the linked JSON and [checkpoint manifest](https://github.com/MohitSingh-2335/DePIN-Guard/blob/95510c18863366e26dc2a2640d859553f1b17e8f/ai-service/experiments/checkpoints_manifest.json). The inventory grew from 28 to 40 experimental checkpoints after 12 local models. Their metadata and hashes are public. The weights are outside Git. The [eight original model and data artifacts](../reproduction.md#check-the-inputs) are separate and bundled.
+- **Run the application** or [evaluate its saved models](../reproduction.md#saved-model-evaluation) with the documented application dependencies. No research dataset or training is needed.
+- **Regenerating research** involves separate data preparation, simulation and fitting. SKAB files, generated factory data, intermediate evidence and MLP predictions are outside Git. Some research tests require them or train models. Factory scripts also import matplotlib and psutil beyond the listed AI requirements. The full research workflow has no verified fresh-clone procedure.
+- **Historical fits** include 12 local models and 15 cross-fit runs made before the [local](https://github.com/MohitSingh-2335/DePIN-Guard/commit/30437fb88a36b728ba5ae1c9fda14e64991288f9) and [cross-fit](https://github.com/MohitSingh-2335/DePIN-Guard/commit/8db677d5805eb4a8c0142cba522e44241a3684db) seed-order fixes. Setting seeds before model construction helps future runs. It cannot recover the original initial weights.
