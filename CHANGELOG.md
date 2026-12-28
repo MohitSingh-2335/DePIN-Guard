@@ -4,6 +4,30 @@ Notable milestones and fixes for `DePIN-Guard`. Small formatting and chore edits
 
 ---
 
+## PR #6 · Documentation and CI · Unreleased
+
+Prepared on 28 December 2026 from `394a78d`. This entry covers the documentation candidate before merge.
+
+- Reworked the [README](README.md) around a simulated pump alert and the limits of its audit evidence. Updated the [architecture and source map](docs/architecture.md), [data card](docs/data-card.md), [model evaluation](docs/reports/ai_evaluation.md) and [peer guide](deployment/org2-audit-peer/README.md). Appended a correction to the [22 December incident](docs/incidents/2026-12-22-audit-hardening-and-honesty-fixes.md) about the PLC clock.
+- Added [native reproduction](docs/reproduction.md), [hosted deployment](docs/deployment.md) and [ten local captures](docs/screenshots/current/README.md) from `e5bf371`. The walkthrough used RAM. Durable local MongoDB, restart recovery and Docker startup remain unverified. The screenshots demonstrate local ledger integrity only.
+- Linked the [separately published research](https://github.com/MohitSingh-2335/DePIN-Guard/blob/95510c18863366e26dc2a2640d859553f1b17e8f/ai-service/experiments/README.md) at `95510c1`. The corrected synthetic comparison remains outside the application. The proposed relational GNN has no implementation.
+- Added the three existing Node suites after `npm ci` in [GitHub Actions](.github/workflows/ci.yml). Local checks passed 58 Python tests with AI dependencies and 20 Node scenarios, plus compilation, lint and build. The backend-only environment can skip scaler parity. Hosted verification belongs to the PR run.
+
+Application source, dependencies, model and data artifacts and historical media are unchanged. Existing dependency advisories and UI issues, including misleading dashboard badges in volatile mode, remain open.
+
+---
+
+## PR #5 · Application correctness · 2026-12-28
+
+Merged [PR #5](https://github.com/MohitSingh-2335/DePIN-Guard/pull/5) at [`394a78d`](https://github.com/MohitSingh-2335/DePIN-Guard/commit/394a78d83df69a022fa07811dd98ff7967e97e61) from `a1c33da`.
+
+- Bound access tokens, identity, profile and preferences to one tab session. Guarded against delayed responses and stale sign-outs. Restricted public signup by default, enforced account revocation and rejected malformed token versions.
+- Switched browser monitoring to authenticated HTTP polling, restricted diagnostics to development and redacted public health errors. Distinguished missing readings and scores from valid zeroes, and preview cards from persisted data.
+- Aligned alert totals with sensor anomalies. Distinguished pending batches, partial writes and local signatures from live cross-peer verification. Peer and local writes can still diverge.
+- Added permanent Node regression suites. Local verification passed 58 Python tests and 20 Node scenarios. Independent Chrome acceptance covered two signed-in tabs. The [merge CI run](https://github.com/MohitSingh-2335/DePIN-Guard/actions/runs/52234032514) passed. PR #6 adds the Node suites to CI.
+
+---
+
 ## [1.4.2] - 2026-12-26
 
 ### Changed
