@@ -1,4 +1,9 @@
-import { getStoredToken } from './sessionAuth';
+import {
+  captureSessionSnapshot,
+  clearAuthStorage,
+  isSessionCurrent,
+  loadSessionPreferences,
+} from './sessionAuth';
 
 export const getBackendUrl = () => {
   const envUrl = (import.meta.env.VITE_API_URL || '').trim().replace(/\/$/, '');
@@ -17,21 +22,15 @@ export const getBackendUrl = () => {
 const BACKEND_URL = getBackendUrl();
 
 /**
- * Reads user-configured refresh interval from Settings (localStorage 'iot-settings').
+ * Reads user-configured refresh interval from the active tab-scoped session preferences.
  * Returns null if autoRefresh is disabled, or interval in milliseconds (default 6000ms).
  */
 export const getRefreshIntervalMs = (defaultMs = 6000) => {
-  try {
-    const raw = localStorage.getItem('iot-settings');
-    if (!raw) return defaultMs;
-    const parsed = JSON.parse(raw);
-    if (parsed.autoRefresh === false) return null;
-    const sec = Number(parsed.refreshInterval);
-    if (!isNaN(sec) && sec >= 5) {
-      return sec * 1000;
-    }
-  } catch {
-    // Ignore storage parse errors
+  const parsed = loadSessionPreferences();
+  if (parsed.autoRefresh === false) return null;
+  const sec = Number(parsed.refreshInterval);
+  if (!isNaN(sec) && sec >= 5) {
+    return sec * 1000;
   }
   return defaultMs;
 };
@@ -73,11 +72,17 @@ export const authenticatedFetch = async (path, options = {}) => {
   const baseUrl = getBackendUrl();
   const url = path.startsWith('http') ? path : `${baseUrl}${cleanPath}`;
 
-  const token = getStoredToken();
+  const sessionSnap = options.sessionSnapshot || captureSessionSnapshot();
+  if (options.sessionSnapshot && !isSessionCurrent(sessionSnap)) {
+    return null;
+  }
+  const fetchOptions = { ...options };
+  delete fetchOptions.sessionSnapshot;
+  const token = sessionSnap.token;
 
   const headers = {
     'Content-Type': 'application/json',
-    ...options.headers,
+    ...fetchOptions.headers,
   };
 
   if (token && token !== 'null') {
@@ -85,13 +90,17 @@ export const authenticatedFetch = async (path, options = {}) => {
   }
 
   try {
-    const response = await fetch(url, { ...options, headers });
+    const response = await fetch(url, { ...fetchOptions, headers });
+
+    // Ignore stale responses or 401s belonging to an earlier account session
+    if (token && !isSessionCurrent(sessionSnap)) {
+      return null;
+    }
 
     if (response.status === 401) {
-      localStorage.removeItem('token');
-      sessionStorage.removeItem('token');
-      localStorage.removeItem('isAuthenticated');
-      window.location.href = '/login';
+      if (clearAuthStorage(sessionSnap)) {
+        window.location.href = '/login';
+      }
       return null;
     }
 

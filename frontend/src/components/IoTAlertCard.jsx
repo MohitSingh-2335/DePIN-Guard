@@ -7,7 +7,7 @@ const IoTAlertCard = ({
   sector = '',
   line = '',
   alert_level = 'normal',
-  status_short = 'Running normally',
+  status_short = 'Awaiting telemetry data',
   temperature = 0,
   vibration = 0,
   power_usage = 0,
@@ -29,8 +29,8 @@ const IoTAlertCard = ({
       ),
       borderColor: '#10b981',
       badgeClass: 'badge-normal',
-      badgeText: 'NORMAL',
-      instruction: 'Continue normal operation. No action needed.',
+      badgeText: 'WITHIN THRESHOLD',
+      instruction: 'Reading is within the configured anomaly cutoff (not a guarantee of physical safety).',
     },
     warning: {
       icon: (
@@ -40,8 +40,8 @@ const IoTAlertCard = ({
       ),
       borderColor: '#f59e0b',
       badgeClass: 'badge-warning',
-      badgeText: 'PATTERN DRIFT',
-      instruction: 'Temporal sequence correlation drifting. Monitor joint multi-sensor pattern.',
+      badgeText: 'SCORE ALERT',
+      instruction: 'Score exceeded the threshold. Review readings with authorized personnel.',
     },
     critical: {
       icon: (
@@ -51,8 +51,8 @@ const IoTAlertCard = ({
       ),
       borderColor: '#ef4444',
       badgeClass: 'badge-danger',
-      badgeText: 'CRITICAL',
-      instruction: 'IMMEDIATE ACTION REQUIRED. Inspect machine and alert maintenance.',
+      badgeText: 'ANOMALY',
+      instruction: 'Observed readings exceeded the model threshold. Have authorized personnel review; root cause is not inferred automatically.',
     },
   };
 
@@ -82,7 +82,7 @@ const IoTAlertCard = ({
     const ranges = {
       temperature: { min: 20.5, max: 25.0, unit: '°C' },
       vibration: { min: 0.0, max: 3.10, unit: 'mm/s' },
-      power_usage: { min: 0.0, max: 4.90, unit: 'kW' },
+      power_usage: { min: 0.0, max: 4.90, unit: 'kWh' },
       pressure: { min: 30.0, max: 185.0, unit: 'bar' },
       current_avg: { min: 0.0, max: 14.0, unit: 'A' },
       voltage_avg: { min: 210.0, max: 225.0, unit: 'V' },
@@ -132,7 +132,7 @@ const IoTAlertCard = ({
         <p className="iot-instruction">{config.instruction}</p>
         {effectiveLevel !== 'normal' && !hasConcerningReading && (
           <p style={{ fontSize: '0.72rem', color: '#38bdf8', marginTop: '4px' }}>
-            Multi-Sensor Fusion: All 6 channels within individual nominal ranges; pattern flagged by joint LSTM reconstruction loss.
+            All 6 channels are within single-channel reference ranges; score exceeded the threshold via the LSTM reconstruction term.
           </p>
         )}
       </div>
@@ -145,7 +145,9 @@ const IoTAlertCard = ({
             className={`iot-reading-card iot-reading-card--${reading.category}`}
           >
             <div className="iot-reading-indicator">{reading.indicator}</div>
-            <p className="iot-reading-label">{reading.label.replace('_', ' ')}</p>
+            <p className="iot-reading-label">
+              {reading.label === 'power_usage' ? 'energy (kWh)' : reading.label.replace('_', ' ')}
+            </p>
             <p className="iot-reading-value">
               {reading.value}
               <span className="iot-reading-unit">{reading.unit}</span>
@@ -179,13 +181,13 @@ const IoTAlertCard = ({
       {/* Diagnostics & Audit Footer */}
       <div className="iot-card-footer">
         <span className="iot-meta-item">
-          <span style={{ color: '#94a3b8' }}>AI Loss:</span>
+          <span style={{ color: '#94a3b8' }}>Anomaly Score:</span>
           <strong style={{ color: alert_level === 'normal' ? '#38bdf8' : '#ef4444' }}>
-            {loss != null ? Number(loss).toFixed(4) : `< ${Number(threshold).toFixed(3)}`}
+            {loss != null ? Number(loss).toFixed(4) : `Unavailable (cutoff ${Number(threshold).toFixed(3)})`}
           </strong>
           {confidence != null && (
             <span style={{ color: '#94a3b8', marginLeft: '4px' }}>
-              ({Number(confidence).toFixed(1)}%)
+              (heuristic {Number(confidence).toFixed(1)}%)
             </span>
           )}
         </span>

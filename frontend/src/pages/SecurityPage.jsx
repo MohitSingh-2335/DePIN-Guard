@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import Layout from '../components/layout/Layout';
 import { authenticatedFetch } from '../utils/api';
 import "./SecurityPage.css";
@@ -8,23 +8,42 @@ const SecurityPage = () => {
   const [running, setRunning] = useState(false);
   const [rateStats, setRateStats] = useState({ total: 0, blocked: 0 });
   const [lastCheckPassed, setLastCheckPassed] = useState(null);
+  const [attackTestEnabled, setAttackTestEnabled] = useState(false);
+  const [statusLoaded, setStatusLoaded] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    const loadSecurityStatus = async () => {
+      try {
+        const res = await authenticatedFetch('/api/security/status');
+        if (!active || !res || !res.ok) return;
+        const data = await res.json();
+        setAttackTestEnabled(Boolean(data.attack_test_enabled));
+        setStatusLoaded(true);
+      } catch {
+        // Leave self-test disabled when status cannot be confirmed
+      }
+    };
+    loadSecurityStatus();
+    return () => { active = false; };
+  }, []);
 
   const securityControls = [
-    { tag: 'JWT', name: 'JWT Authentication', desc: 'Access tokens with 1-hour expiry', status: 'configured', detail: 'HS256 signed access tokens (type="access") validated by FastAPI' },
-    { tag: 'Hash', name: 'bcrypt Hashing', desc: 'Passwords hashed before persistence', status: 'configured', detail: 'Cost factor 12 - Salted hash in MongoDB' },
+    { tag: 'JWT', name: 'JWT Authentication', desc: 'Access tokens with 1-hour expiry', status: 'configured', detail: 'HS256 signed access tokens (type="access") checked against account version & ID' },
+    { tag: 'Hash', name: 'bcrypt Hashing', desc: 'Passwords hashed before persistence', status: 'configured', detail: 'Cost factor 12 - Salted hash in MongoDB (72 UTF-8 byte max)' },
     { tag: 'HMAC', name: 'HMAC-SHA256 Signatures', desc: 'Canonical telemetry payload integrity check', status: 'configured', detail: 'Constant-time hmac.compare_digest across all 6 channels + timestamp' },
-    { tag: 'Rate', name: 'Rate Limiting', desc: '60/min ingest, 10/min login/signup', status: 'configured', detail: 'SlowAPI moving window - Returns HTTP 429' },
+    { tag: 'Rate', name: 'Rate Limiting', desc: '60/min ingest, 10/min login/signup', status: 'configured', detail: 'SlowAPI in-process window using connection address (proxy forwarding headers not trusted)' },
     { tag: 'Input', name: 'Schema Validation', desc: 'Pydantic v2 rejects malformed JSON', status: 'configured', detail: 'Strict numeric & timestamp parsing (HTTP 422)' },
-    { tag: 'Audit', name: 'Signed Audit Log', desc: 'Anomalies signed across two services', status: 'configured', detail: 'Ed25519 + SHA-256 hash chain (Org 1 MongoDB + Org 2 PostgreSQL)' },
+    { tag: 'Audit', name: 'Signed Audit Log', desc: 'Anomalies signed across two services when peer is enabled', status: 'configured', detail: 'Custom Ed25519 + SHA-256 hash chain (Org 1 MongoDB + optional Org 2 PostgreSQL)' },
   ];
 
   const strideTable = [
     { threat: 'Spoofing', category: 'Identity', control: 'JWT Bearer (access only) + Edge HMAC-SHA256' },
-    { threat: 'Tampering', category: 'Data Integrity', control: 'Ed25519 + SHA-256 dual-signed append-only audit log' },
-    { threat: 'Repudiation', category: 'Non-Repudiation', control: 'Request audit log & signed block timestamps' },
+    { threat: 'Tampering', category: 'Data Integrity', control: 'Custom Ed25519 + SHA-256 hash chain (two services when configured)' },
+    { threat: 'Repudiation', category: 'Audit Logging', control: 'Request log & signed block timestamps (not legal-grade non-repudiation)' },
     { threat: 'Info Disclosure', category: 'Confidentiality', control: 'HTTPS transport, bcrypt & CORS allowlist' },
-    { threat: 'Denial of Service', category: 'Availability', control: 'SlowAPI rate limiters (per-process memory)' },
-    { threat: 'Elevation of Privilege', category: 'Authorization', control: 'Role checks (admin) on reset/export routes' },
+    { threat: 'Denial of Service', category: 'Availability', control: 'SlowAPI rate limiters (in-process connection address only)' },
+    { threat: 'Elevation of Privilege', category: 'Authorization', control: 'Role checks (admin) on reset/export/resolve routes' },
   ];
 
   const runAttackSimulation = async (attackType = 'all') => {
@@ -139,24 +158,30 @@ const SecurityPage = () => {
         <div className="sec-section">
           <div className="attack-header">
             <div>
-              <h2 className="sec-section-title">Live Defense Verification</h2>
-              <p className="attack-subtitle">Runs real checks against HMAC-SHA256, SlowAPI 60/min rate limit &amp; replay window, Pydantic v2, and LSTM Autoencoder</p>
+              <h2 className="sec-section-title">Development Defense Self-Test</h2>
+              <p className="attack-subtitle">
+                {attackTestEnabled
+                  ? 'Local-dev isolated checks against HMAC-SHA256, SlowAPI 60/min window, Pydantic v2, and an isolated copy of the LSTM detector.'
+                  : statusLoaded
+                  ? 'Disabled in public production. Run locally with APP_ENV=dev to exercise isolated defense examples.'
+                  : 'Checking whether self-test controls are enabled on this environment...'}
+              </p>
             </div>
             <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
-              <button className={`run-attack-btn ${running ? 'running' : ''}`} onClick={() => runAttackSimulation('all')} disabled={running}>
-                {running ? "Testing..." : "Run All 4 Attacks"}
+              <button className={`run-attack-btn ${running ? 'running' : ''}`} onClick={() => runAttackSimulation('all')} disabled={running || !attackTestEnabled}>
+                {running ? "Testing..." : "Run All 4 Checks"}
               </button>
-              <button className="lock-btn" style={{ padding: '8px 12px', fontSize: '12px' }} onClick={() => runAttackSimulation('bruteforce')} disabled={running}>
+              <button className="lock-btn" style={{ padding: '8px 12px', fontSize: '12px' }} onClick={() => runAttackSimulation('bruteforce')} disabled={running || !attackTestEnabled}>
                 Bruteforce
               </button>
-              <button className="lock-btn" style={{ padding: '8px 12px', fontSize: '12px' }} onClick={() => runAttackSimulation('flood')} disabled={running}>
+              <button className="lock-btn" style={{ padding: '8px 12px', fontSize: '12px' }} onClick={() => runAttackSimulation('flood')} disabled={running || !attackTestEnabled}>
                 Flood
               </button>
-              <button className="lock-btn" style={{ padding: '8px 12px', fontSize: '12px' }} onClick={() => runAttackSimulation('malformed')} disabled={running}>
+              <button className="lock-btn" style={{ padding: '8px 12px', fontSize: '12px' }} onClick={() => runAttackSimulation('malformed')} disabled={running || !attackTestEnabled}>
                 Malformed
               </button>
-              <button className="lock-btn" style={{ padding: '8px 12px', fontSize: '12px' }} onClick={() => runAttackSimulation('slowite')} disabled={running}>
-                SlowITE Tampering
+              <button className="lock-btn" style={{ padding: '8px 12px', fontSize: '12px' }} onClick={() => runAttackSimulation('slowite')} disabled={running || !attackTestEnabled}>
+                Synthetic Spike
               </button>
             </div>
           </div>
@@ -171,7 +196,13 @@ const SecurityPage = () => {
           )}
 
           <div className="attack-log">
-            {attackLog.length === 0 && !running && <p className="attack-empty">Ready to test live API defense layers against forged payloads, burst floods, malformed inputs, and sensor tampering.</p>}
+            {attackLog.length === 0 && !running && (
+              <p className="attack-empty">
+                {attackTestEnabled
+                  ? 'Ready to run isolated self-test checks against forged payloads, burst limits, malformed inputs, and a synthetic spike.'
+                  : 'Public self-test execution is disabled on this deployment.'}
+              </p>
+            )}
             {attackLog.map((log, i) => (
               <div className="attack-entry" key={i}>
                 <div className="attack-info">

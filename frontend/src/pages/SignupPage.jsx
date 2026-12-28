@@ -28,6 +28,7 @@ const SignupPage = () => {
     else if (!isValidEmail(formData.email)) errors.email = 'Please enter a valid email address.';
     if (!formData.password) errors.password = 'Password is required.';
     else if (formData.password.length < 8) errors.password = 'Password must be at least 8 characters.';
+    else if (new Blob([formData.password]).size > 72) errors.password = 'Password must not exceed 72 UTF-8 bytes.';
     if (!formData.confirmPassword) errors.confirmPassword = 'Please confirm your password.';
     else if (formData.password !== formData.confirmPassword) errors.confirmPassword = 'Passwords do not match.';
     if (!formData.agreeToTerms) errors.agreeToTerms = 'Please agree to the terms.';
@@ -46,7 +47,7 @@ const SignupPage = () => {
       const response = await authFetch('/signup', {
         method: 'POST',
         body: JSON.stringify({
-          email: formData.email.toLowerCase(),
+          email: formData.email.trim().toLowerCase(),
           password: formData.password,
           full_name: formData.fullName.trim(),
           phone: '',
@@ -96,7 +97,8 @@ const SignupPage = () => {
             </div>
             <h1 className="auth-title">Create Your Account</h1>
             <p className="auth-subtitle">
-              Join DePIN-Guard to monitor your <span className="highlight-text">IoT devices</span>.
+              Shared capstone demo for viewing <span className="highlight-text">simulated facility telemetry</span>.
+              Public registration may be disabled by the administrator.
             </p>
           </div>
 
@@ -150,7 +152,7 @@ const SignupPage = () => {
             <div className="form-group">
               <label className="form-label">
                 <input type="checkbox" name="agreeToTerms" checked={formData.agreeToTerms} onChange={handleChange} />
-                <span>I understand this is a college capstone demo environment.</span>
+                <span>I understand this is a shared college capstone demo. All accounts view one simulated facility dataset; do not enter real personal or sensitive data.</span>
               </label>
               {fieldErrors.agreeToTerms && <span className="field-error">{fieldErrors.agreeToTerms}</span>}
             </div>

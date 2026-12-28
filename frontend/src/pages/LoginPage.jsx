@@ -1,22 +1,16 @@
-import { useState, useEffect } from 'react';
+import { useState } from 'react';
 import { useNavigate, Link } from 'react-router-dom';
 import './AuthPages.css';
 import { authFetch } from '../utils/authApi';
-import { storeAuthToken, storeUserProfile } from '../utils/sessionAuth';
+import { createAuthSession } from '../utils/sessionAuth';
 
 const LoginPage = () => {
   const navigate = useNavigate();
-  const [formData, setFormData] = useState({ email: '', password: '', rememberMe: false });
+  const [formData, setFormData] = useState({ email: '', password: '' });
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [fieldErrors, setFieldErrors] = useState({});
-
-  useEffect(() => {
-    const savedEmail = localStorage.getItem('savedEmail') || localStorage.getItem('userEmail') || '';
-    const rememberMe = localStorage.getItem('rememberMe') === 'true';
-    setFormData(prev => ({ ...prev, email: savedEmail, rememberMe }));
-  }, []);
 
   const isValidEmail = (email) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email);
 
@@ -33,6 +27,7 @@ const LoginPage = () => {
     else if (!isValidEmail(formData.email)) errors.email = 'Please enter a valid email address.';
     if (!formData.password) errors.password = 'Password is required.';
     else if (formData.password.length < 8) errors.password = 'Password must be at least 8 characters.';
+    else if (new Blob([formData.password]).size > 72) errors.password = 'Password must not exceed 72 UTF-8 bytes.';
     return errors;
   };
 
@@ -45,6 +40,7 @@ const LoginPage = () => {
     setError('');
 
     try {
+      const normalizedEmail = formData.email.trim().toLowerCase();
       // Auth request goes through Vite proxy (/login -> auth-service)
       const response = await authFetch('/login', {
         method: 'POST',
@@ -52,7 +48,7 @@ const LoginPage = () => {
           'Content-Type': 'application/json',
         },
         body: JSON.stringify({
-          email: formData.email,
+          email: normalizedEmail,
           password: formData.password,
         }),
       });
@@ -63,18 +59,12 @@ const LoginPage = () => {
       }
 
       const data = await response.json();
-      const token = data.access_token;
-
-      storeAuthToken(token, formData.rememberMe);
-      localStorage.setItem('isAuthenticated', 'true');
-      localStorage.setItem('rememberMe', String(formData.rememberMe));
-      localStorage.setItem('savedEmail', formData.email);
-      localStorage.setItem('userEmail', formData.email);
-      
-      // Store user profile from auth service response
-      storeUserProfile({ 
-        email: formData.email, 
-        full_name: data.full_name || formData.email 
+      createAuthSession({
+        token: data.access_token,
+        email: data.user_email || normalizedEmail,
+        full_name: data.full_name || normalizedEmail,
+        phone: data.phone || '',
+        bio: data.bio || '',
       });
 
       navigate('/dashboard');
@@ -152,10 +142,9 @@ const LoginPage = () => {
             </div>
 
             <div className="form-options">
-              <label className="checkbox-label">
-                <input type="checkbox" name="rememberMe" checked={formData.rememberMe} onChange={handleChange} />
-                <span>Remember me</span>
-              </label>
+              <span style={{ fontSize: '0.78rem', color: '#94a3b8' }}>
+                Tab-scoped session only (Remember Me is disabled; login clears when this tab closes).
+              </span>
             </div>
 
             <button type="submit" className="submit-button" disabled={isLoading}>

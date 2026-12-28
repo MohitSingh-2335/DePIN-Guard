@@ -79,16 +79,18 @@ const BlockchainPage = () => {
   };
 
   const getStatusClass = (status) => {
-    const s = status?.toLowerCase() || 'confirmed';
-    if (s === 'confirmed' || s === 'success' || s === 'consortium_verified') return 'status-confirmed';
-    if (s === 'pending' || s === 'pending_org2_endorsement' || s === 'mempool') return 'status-pending';
+    const s = status?.toLowerCase() || 'recorded';
+    if (s === 'dual_signed' || s === 'consortium_verified' || s === 'pending' || s === 'local_only_org1' || s === 'pending_org2_endorsement' || s === 'mempool') return 'status-pending';
+    if (s === 'confirmed' || s === 'success') return 'status-confirmed';
     return 'status-error';
   };
 
   const formatStatusLabel = (status) => {
-    if (!status) return 'Confirmed';
-    if (status === 'consortium_verified') return '2-Org Verified';
-    if (status === 'pending_org2_endorsement') return 'Org 1 Signed';
+    if (!status) return 'Recorded';
+    if (status === 'dual_signed') return 'Dual-Signed (Not Checked)';
+    if (status === 'consortium_verified') return 'Dual-Signed (Legacy Label)';
+    if (status === 'local_only_org1') return 'Org 1 Local Only';
+    if (status === 'pending_org2_endorsement') return 'Org 1 Signed (Legacy Label)';
     return status;
   };
 
@@ -102,7 +104,7 @@ const BlockchainPage = () => {
         <div className="page-header">
           <div>
             <h1 className="page-title">Signed Audit-Log Explorer</h1>
-            <p className="page-subtitle">Two-service Ed25519 + SHA-256 append-only audit log synced across MongoDB (Org 1) and PostgreSQL (Org 2)</p>
+            <p className="page-subtitle">Ed25519 + SHA-256 append-only audit log (run Verify Ledger Integrity to check Org 1 and Org 2 sync state)</p>
           </div>
           <div className="blockchain-header-actions">
             <button
@@ -122,17 +124,25 @@ const BlockchainPage = () => {
         </div>
 
         {verifyResult && (
-          <div className={`verify-banner ${verifyResult.verified ? 'verify-ok' : 'verify-fail'}`}>
+          <div className={`verify-banner ${verifyResult.consortium_verified ? 'verify-ok' : 'verify-fail'}`}>
             <div className="verify-banner-header">
               <strong>
-                {verifyResult.verified ? 'Ledger Integrity Verified' : 'Ledger Verification Alert'} ({verifyResult.status || 'UNKNOWN'})
+                {verifyResult.consortium_verified
+                  ? 'Cross-Peer Consortium Verified'
+                  : verifyResult.status === 'ORG1_ONLY' && verifyResult.local_integrity_verified && !verifyResult.truncated
+                  ? 'Local Chain Only — Org 2 Not Configured'
+                  : 'Verification Incomplete or Failed'} ({verifyResult.status || 'UNKNOWN'})
               </strong>
               <button className="verify-dismiss" onClick={() => setVerifyResult(null)} aria-label="Dismiss verification notice">
                 ×
               </button>
             </div>
             <div className="verify-metrics">
+              <span>Local Integrity: {verifyResult.local_integrity_verified ? 'Pass' : 'Fail'}</span>
               <span>Checked: {verifyResult.checked_blocks ?? 0}</span>
+              {verifyResult.verified_range && (
+                <span>Range: {verifyResult.verified_range.from_index ?? '—'}–{verifyResult.verified_range.to_index ?? '—'}{verifyResult.truncated ? ' (Truncated)' : ''}</span>
+              )}
               <span>2-Org Signed: {verifyResult.dual_signed_blocks ?? 0}</span>
               <span>Org 1 Only: {verifyResult.org1_only_blocks ?? 0}</span>
               <span>Legacy: {verifyResult.legacy_unsigned_blocks ?? 0}</span>

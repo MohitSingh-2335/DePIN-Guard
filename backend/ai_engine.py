@@ -43,6 +43,41 @@ class LSTMAutoencoder(nn.Module):
 
 DEFAULT_ANOMALY_THRESHOLD = 0.163046
 
+NORMAL_STATUS_TEXT = "Observed readings are within the configured anomaly threshold."
+NORMAL_RECOMMENDATION_TEXT = "No anomaly was detected by the current model. Review the recorded measurements as needed."
+ANOMALY_STATUS_TEXT = "Anomaly score exceeds the configured threshold."
+ANOMALY_RECOMMENDATION_TEXT = "Review the recorded measurements with authorized personnel; the model does not determine physical root cause."
+
+
+def normalize_advisory_fields(
+    is_anomaly: bool,
+    loss: float = None,
+    threshold: float = None,
+) -> tuple[str, str, str]:
+    """Return allowlisted neutral status, description, and recommendation from model outcome."""
+    if not is_anomaly:
+        return (NORMAL_STATUS_TEXT, NORMAL_STATUS_TEXT, NORMAL_RECOMMENDATION_TEXT)
+    if loss is not None and threshold is not None:
+        try:
+            loss_f = float(loss)
+            thresh_f = float(threshold)
+        except (TypeError, ValueError):
+            return ("Flagged anomaly record (score unavailable).", "Flagged anomaly record (score unavailable).", ANOMALY_RECOMMENDATION_TEXT)
+        if not math.isfinite(loss_f):
+            return ("Flagged anomaly record (score unavailable).", "Flagged anomaly record (score unavailable).", ANOMALY_RECOMMENDATION_TEXT)
+        if math.isfinite(thresh_f) and thresh_f > 0 and loss_f > thresh_f:
+            desc = f"{ANOMALY_STATUS_TEXT} (score {loss_f:.4f} > threshold {thresh_f:.4f})"
+            return (ANOMALY_STATUS_TEXT, desc, ANOMALY_RECOMMENDATION_TEXT)
+        return ("Flagged anomaly record.", "Flagged anomaly record.", ANOMALY_RECOMMENDATION_TEXT)
+    return ("Flagged anomaly record (score unavailable).", "Flagged anomaly record (score unavailable).", ANOMALY_RECOMMENDATION_TEXT)
+
+
+def sanitize_advisory_text(text: str, is_anomaly: bool = None) -> str:
+    """Fallback neutralizer using allowlisted model phrasing without altering stored records."""
+    if is_anomaly is not None:
+        return ANOMALY_RECOMMENDATION_TEXT if is_anomaly else NORMAL_STATUS_TEXT
+    return NORMAL_STATUS_TEXT if not text else ANOMALY_RECOMMENDATION_TEXT
+
 
 class AnomalyDetector:
     def __init__(
@@ -149,33 +184,33 @@ class AnomalyDetector:
             confidence = round(min(99.4, max(55.0, raw_conf)), 1)
             severity = "critical" if ratio >= 2.0 else ("high" if ratio >= 1.35 else "medium")
 
-            # Dynamic description and recommendation identifying exact channel
+            # Advisory text reports observed channel deviations without claiming physical root cause
             if pressure < 30.0 and pressure > 0.0:
-                description = f"Hydraulic pressure dropped to {pressure:.1f} bar (Emergency Stop state) | LSTM MSE: {loss:.4f} > {self.threshold:.4f}"
-                recommendation = "Emergency stop sequence activated. Clear hydraulic loop and reset pressure valves."
+                description = f"Observed low pressure ({pressure:.1f} bar) | Score: {loss:.4f} > {self.threshold:.4f}"
+                recommendation = "Have authorized personnel review pressure readings and sensor calibration; physical root cause is not determined automatically."
             elif vibration > 3.08:
-                description = f"Vibration level shift ({vibration:.2f} mm/s > 3.08 mm/s max) | LSTM MSE: {loss:.4f} > {self.threshold:.4f}"
-                recommendation = "Excessive mechanical vibration detected. Inspect bearings, mounts, and rotor alignment."
+                description = f"Observed vibration deviation ({vibration:.2f} mm/s > 3.08 mm/s ref) | Score: {loss:.4f} > {self.threshold:.4f}"
+                recommendation = "Have authorized personnel review vibration readings and sensor calibration; physical root cause is not determined automatically."
             elif temperature < 20.9 or temperature > 24.9:
-                description = f"Temperature excursion ({temperature:.1f} °C outside normal 20.9-24.9 °C) | LSTM MSE: {loss:.4f} > {self.threshold:.4f}"
-                recommendation = "Thermal boundary violation. Check cooling fluid circulation and ventilation."
+                description = f"Observed temperature deviation ({temperature:.1f} °C outside 20.9-24.9 °C ref) | Score: {loss:.4f} > {self.threshold:.4f}"
+                recommendation = "Have authorized personnel review temperature readings and sensor calibration; physical root cause is not determined automatically."
             elif power_usage > 4.85:
-                description = f"Power consumption surge ({power_usage:.2f} kWh > 4.85 kWh nominal) | LSTM MSE: {loss:.4f} > {self.threshold:.4f}"
-                recommendation = "Electrical load overload. Verify motor phases and drive inverter."
+                description = f"Observed energy reading deviation ({power_usage:.2f} kWh > 4.85 kWh ref) | Score: {loss:.4f} > {self.threshold:.4f}"
+                recommendation = "Have authorized personnel review energy readings and sensor calibration; physical root cause is not determined automatically."
             else:
                 deviating = []
                 for idx, d_val in enumerate(np.maximum(over_max, under_min)):
                     if d_val > 0.0:
                         deviating.append(self.channel_names[idx])
-                ch_str = ", ".join(deviating) if deviating else "temporal pattern"
-                description = f"Reconstruction anomaly on {device_id} ({ch_str}) | LSTM MSE: {loss:.4f} > {self.threshold:.4f}"
-                recommendation = f"Inspect machine calibration and mechanical sensor load on {ch_str}."
+                ch_str = ", ".join(deviating) if deviating else "temporal sequence"
+                description = f"Reconstruction score above threshold on {device_id} ({ch_str}) | Score: {loss:.4f} > {self.threshold:.4f}"
+                recommendation = f"Have authorized personnel review readings for {ch_str}; physical root cause is not determined automatically."
         else:
             raw_conf = 99.0 - 35.0 * min(1.0, ratio)
             confidence = round(min(99.2, max(62.0, raw_conf)), 1)
             severity = "low"
-            description = f"Nominal baseline operation on {device_id}."
-            recommendation = "Machine operating within safe nominal parameters."
+            description = NORMAL_STATUS_TEXT
+            recommendation = NORMAL_RECOMMENDATION_TEXT
 
         return {
             "device_id": device_id,

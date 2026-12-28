@@ -24,6 +24,7 @@ MONGODB_URI = os.getenv("MONGODB_URI", "mongodb://localhost:27017/depin_guard")
 mongodb_client: Optional[AsyncClient] = None
 db: Optional[AsyncDatabase] = None
 _last_db_error: Optional[str] = None
+users_email_unique_index_ready: bool = False
 
 _runtime_health = {
     "total_requests": 0,
@@ -50,7 +51,7 @@ async def connect_to_mongo():
     global mongodb_client, db, _last_db_error
     if AsyncClient is None:
         db = None
-        _last_db_error = "MongoDB driver not installed"
+        _last_db_error = "driver_unavailable"
         print("MongoDB driver not installed. Running with local in-memory fallback.")
         return
 
@@ -76,8 +77,8 @@ async def connect_to_mongo():
         await create_indexes()
     except Exception as exc:
         db = None
-        _last_db_error = str(exc)
-        print(f"MongoDB not reachable ({exc}). Running with local in-memory fallback.")
+        _last_db_error = "connection_failed"
+        print(f"MongoDB not reachable ({type(exc).__name__}). Running with local in-memory fallback.")
 
 
 def is_mongo_connected() -> bool:
@@ -116,6 +117,16 @@ async def create_indexes():
         await blocks_col.create_index([("index", -1)], unique=True)
     except Exception as exc:
         print(f"Index creation notice: {exc}")
+
+    # Separate try/except so pre-existing duplicate emails warn without blocking startup
+    global users_email_unique_index_ready
+    users_email_unique_index_ready = False
+    try:
+        users_col = db["users"]
+        await users_col.create_index("email", unique=True)
+        users_email_unique_index_ready = True
+    except Exception as exc:
+        print(f"User email unique index notice (check for duplicate accounts manually): {type(exc).__name__}")
 
 
 class SensorDataModel(BaseModel):
@@ -157,7 +168,7 @@ class FraudAlertModel(BaseModel):
     alert_type: str
     severity: str
     message: str
-    recommendation: str = "Inspect physical equipment and verify sensor calibration."
+    recommendation: str = "Have authorized personnel review sensor readings and calibration; root cause is not determined automatically."
     confidence: float = 0.0
     resolved: bool = False
     anchored: bool = True
@@ -169,9 +180,9 @@ class FraudAlertModel(BaseModel):
 
 async def get_canonical_stats(fallback_state: Optional[dict] = None) -> dict:
     """
-    Single Source of Truth for all telemetry, anomaly, fraud, and blockchain counters.
-    Queries MongoDB directly so Dashboard, AI Analysis, History, Fraud Alerts,
-    Blockchain Explorer, and Landing Page always return identical persistent numbers.
+    Single Source of Truth for all telemetry, anomaly, and ledger counters.
+    Sensor anomaly counts and resolutions come strictly from the sensor_data
+    anomaly population; manual user reports are counted separately.
     """
     anom_filter = {"$or": [{"is_anomaly": True}, {"status": "critical"}]}
     if db is not None and mongodb_client is not None:
@@ -181,16 +192,19 @@ async def get_canonical_stats(fallback_state: Optional[dict] = None) -> dict:
             critical_anomalies = await db["sensor_data"].count_documents({
                 "$and": [
                     anom_filter,
-                    {"$or": [{"severity": {"$in": ["critical", "high"]}}, {"confidence": {"$gte": 80.0}}]}
+                    {"severity": {"$in": ["critical", "high"]}},
                 ]
             })
-            resolved_alerts = await db["fraud_alerts"].count_documents({"resolved": True})
-            if resolved_alerts == 0:
-                resolved_alerts = await db["sensor_data"].count_documents({
-                    "$and": [anom_filter, {"resolved": True}]
-                })
+            resolved_alerts = await db["sensor_data"].count_documents({
+                "$and": [anom_filter, {"resolved": True}]
+            })
             resolved_alerts = min(anomalies, resolved_alerts)
             pending_alerts = max(0, anomalies - resolved_alerts)
+            manual_reports_total = await db["fraud_alerts"].count_documents({"source": "user_report"})
+            manual_reports_resolved = await db["fraud_alerts"].count_documents({
+                "source": "user_report",
+                "resolved": True,
+            })
             normal_scans = max(0, total_scans - anomalies)
             raw_blocks = await db["blockchain_blocks"].count_documents({})
             total_blocks = raw_blocks if raw_blocks > 0 else 1
@@ -203,16 +217,19 @@ async def get_canonical_stats(fallback_state: Optional[dict] = None) -> dict:
                 "total_scans": total_scans,
                 "anomalies": anomalies,
                 "normal_scans": normal_scans,
-                "critical_anomalies": critical_anomalies if critical_anomalies > 0 else anomalies,
+                "critical_anomalies": critical_anomalies,
                 "resolved_alerts": resolved_alerts,
                 "pending_alerts": pending_alerts,
+                "manual_reports_total": manual_reports_total,
+                "manual_reports_resolved": manual_reports_resolved,
                 "total_blocks": total_blocks,
                 "transactions": total_transactions,
                 "uptime": get_measured_uptime(),
+                "population": "sensor_data_anomalies",
                 "source": "mongodb",
             }
         except Exception as exc:
-            print(f"[CanonicalStats] MongoDB query notice: {exc}")
+            print(f"[CanonicalStats] MongoDB query notice ({type(exc).__name__})")
 
     dash = (fallback_state or {}).get("dashboard", {})
     chain = (fallback_state or {}).get("blockchain", {})
@@ -228,9 +245,12 @@ async def get_canonical_stats(fallback_state: Optional[dict] = None) -> dict:
         "critical_anomalies": anomalies,
         "resolved_alerts": 0,
         "pending_alerts": anomalies,
+        "manual_reports_total": 0,
+        "manual_reports_resolved": 0,
         "total_blocks": total_blocks,
         "transactions": total_transactions,
         "uptime": get_measured_uptime(),
+        "population": "sensor_data_anomalies",
         "source": "in_memory",
     }
 

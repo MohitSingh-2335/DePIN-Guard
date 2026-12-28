@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
-import { clearAuthStorage } from '../../utils/sessionAuth';
+import { clearAuthStorage, getCurrentUser } from '../../utils/sessionAuth';
 import Footer from './Footer';
 import './Layout.css';
 
@@ -12,7 +12,7 @@ const SEARCH_PAGES = [
   { keywords: ['blockchain', 'block', 'chain', 'ledger'],  path: '/blockchain',   tag: 'CHAIN', label: 'Blockchain'   },
   { keywords: ['ai', 'analysis', 'anomaly', 'model'],      path: '/ai-analysis',  tag: 'AI', label: 'AI Analysis'  },
   { keywords: ['history', 'records', 'data', 'logs'],      path: '/history',      tag: 'HIST', label: 'History'      },
-  { keywords: ['fraud', 'alert', 'report'],                path: '/fraud-alerts', tag: 'ALERTS', label: 'Fraud Alerts' },
+  { keywords: ['fraud', 'anomaly', 'alert', 'report'],      path: '/fraud-alerts', tag: 'ALERTS', label: 'Anomaly Alerts' },
   { keywords: ['security', 'tls', 'cert'],                 path: '/security',     tag: 'SEC', label: 'Security'     },
   { keywords: ['settings', 'profile', 'account'],          path: '/settings',     tag: 'SET', label: 'Settings'     },
 ];
@@ -69,8 +69,9 @@ const Layout = ({ children }) => {
     return () => document.removeEventListener('keydown', handleEsc);
   }, []);
 
-  const userName  = localStorage.getItem('userName') || localStorage.getItem('username') || localStorage.getItem('user') || 'Admin User';
-  const userEmail = localStorage.getItem('userEmail') || localStorage.getItem('email') || 'admin@iot.com';
+  const currentUser = getCurrentUser();
+  const userName  = currentUser?.full_name || 'Signed-in User';
+  const userEmail = currentUser?.email || '';
 
   const handleSearch = (e) => {
     e.preventDefault();
@@ -100,7 +101,6 @@ const Layout = ({ children }) => {
   const handleLogout = () => {
     if (window.confirm('Are you sure you want to logout?')) {
       clearAuthStorage();
-      localStorage.removeItem('security_unlocked');
       navigate('/login');
     }
   };
@@ -144,7 +144,7 @@ const Layout = ({ children }) => {
     },
     {
       path: '/fraud-alerts',
-      label: 'Fraud Alerts',
+      label: 'Anomaly Alerts',
       icon: (
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" width="18" height="18">
           <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z" />

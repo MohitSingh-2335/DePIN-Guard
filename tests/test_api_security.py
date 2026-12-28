@@ -311,6 +311,8 @@ def test_internal_telemetry_pipeline_rejects_unsigned_payload():
 
 def test_websocket_requires_valid_access_token(client):
     import pytest
+    from routes import auth as auth_mod
+    from routes import stream as stream_mod
     from starlette.websockets import WebSocketDisconnect
 
     email = "ws.auth@example.com"
@@ -321,16 +323,73 @@ def test_websocket_requires_valid_access_token(client):
     access_tok = r_login.json()["access_token"]
     refresh_tok = r_login.json()["refresh_token"]
 
+    # Missing token rejected
     with pytest.raises(WebSocketDisconnect):
         with client.websocket_connect("/ws/live"):
             pass
 
+    # Reusable tokens in URL query parameters must be rejected
     with pytest.raises(WebSocketDisconnect):
         with client.websocket_connect(f"/ws/live?token={refresh_tok}"):
             pass
+    with pytest.raises(WebSocketDisconnect):
+        with client.websocket_connect(f"/ws/live?token={access_tok}"):
+            pass
 
-    with client.websocket_connect(f"/ws/live?token={access_tok}") as ws:
+    # Expired access token in header rejected
+    expired_tok = auth_mod.create_access_token(
+        email,
+        expires_delta=timedelta(seconds=-10),
+        token_version=auth_mod.fallback_users[email]["token_version"],
+        account_id=auth_mod.fallback_users[email]["account_id"],
+    )
+    with pytest.raises(WebSocketDisconnect):
+        with client.websocket_connect("/ws/live", headers={"Authorization": f"Bearer {expired_tok}"}):
+            pass
+
+    # Refresh token in header rejected
+    with pytest.raises(WebSocketDisconnect):
+        with client.websocket_connect("/ws/live", headers={"Authorization": f"Bearer {refresh_tok}"}):
+            pass
+
+    # Valid header-authenticated session connects and cleans up promptly on disconnect
+    import time
+
+    with client.websocket_connect("/ws/live", headers={"Authorization": f"Bearer {access_tok}"}) as ws:
         assert ws is not None
+        assert len(stream_mod.active_connections) == 1
+    deadline = time.monotonic() + 1.0
+    while stream_mod.active_connections and time.monotonic() < deadline:
+        time.sleep(0.02)
+    assert len(stream_mod.active_connections) == 0
+
+    # Authenticated polling fallback succeeds with valid token
+    r_poll = client.get("/api/history?limit=1", headers={"Authorization": f"Bearer {access_tok}"})
+    assert r_poll.status_code == 200
+
+    # Password change revokes both WebSocket header auth and HTTP polling fallback
+    r_pw = client.post(
+        "/api/change-password",
+        json={"current_password": password, "new_password": "NewWsPassword123"},
+        headers={"Authorization": f"Bearer {access_tok}"},
+    )
+    assert r_pw.status_code == 200
+    with pytest.raises(WebSocketDisconnect):
+        with client.websocket_connect("/ws/live", headers={"Authorization": f"Bearer {access_tok}"}):
+            pass
+    assert client.get("/api/history?limit=1", headers={"Authorization": f"Bearer {access_tok}"}).status_code == 401
+
+    # Successive account login gets its own independent active token
+    email_b = "ws.second@example.com"
+    client.post("/api/signup", json={"email": email_b, "password": password, "full_name": "WS Second"})
+    tok_b = client.post("/api/login", json={"email": email_b, "password": password}).json()["access_token"]
+    assert client.get("/api/history?limit=1", headers={"Authorization": f"Bearer {tok_b}"}).status_code == 200
+    with client.websocket_connect("/ws/live", headers={"Authorization": f"Bearer {tok_b}"}) as ws_b:
+        assert ws_b is not None
+    deadline = time.monotonic() + 1.0
+    while stream_mod.active_connections and time.monotonic() < deadline:
+        time.sleep(0.02)
+    assert len(stream_mod.active_connections) == 0
 
 
 def test_cors_blocks_arbitrary_vercel_and_render_origins(client):
@@ -414,7 +473,7 @@ def test_telemetry_device_allowlist_freshness_replay_bounds_and_server_metadata(
     assert r_first.status_code == 200
     latest_dev = backend_main.system_state["latest_by_device"]["Device-000"]
     assert latest_dev["machine_name"] != "SPOOFED_MACHINE"
-    assert latest_dev["status_short"] == "Machine operating within safe parameters"
+    assert latest_dev["status_short"] == "Observed readings are within the configured anomaly threshold."
 
     # Replaying identical signed packet within freshness window must return 409
     r_replay = client.post("/api/process_data", json=valid, headers=api_headers)
@@ -504,6 +563,7 @@ class _FakeDb:
 
 def test_fraud_report_user_ownership_and_admin_only_resolve_matrix(client, monkeypatch):
     import database as db_mod
+    from routes import auth as auth_mod
     from routes import fraud as fraud_mod
 
     user_headers = _login_user_headers(client, "reporter.user@example.com")
@@ -520,9 +580,11 @@ def test_fraud_report_user_ownership_and_admin_only_resolve_matrix(client, monke
     assert client.post("/api/fraud-alerts/missing-id/resolve", headers=admin_headers).status_code == 503
 
     fake_db = _FakeDb()
+    u_rec = auth_mod.fallback_users["reporter.user@example.com"]
+    a_rec = auth_mod.fallback_users["resolver.admin@example.com"]
     fake_db["users"].docs.extend([
-        {"_id": "u1", "email": "reporter.user@example.com", "role": "user"},
-        {"_id": "a1", "email": "resolver.admin@example.com", "role": "admin"},
+        {"_id": "u1", "email": "reporter.user@example.com", "role": "user", "account_id": u_rec["account_id"], "token_version": u_rec["token_version"]},
+        {"_id": "a1", "email": "resolver.admin@example.com", "role": "admin", "account_id": a_rec["account_id"], "token_version": a_rec["token_version"]},
     ])
     fake_db["sensor_data"].docs.append({"_id": "sensor-1", "device_id": "Device-002", "is_anomaly": True, "resolved": False})
     monkeypatch.setattr(db_mod, "db", fake_db)
@@ -666,3 +728,564 @@ def test_pr4_aliases_removed_health_readiness_and_prod_db_down_503(client, monke
     assert rd["org2_ready"] is False
 
 
+def test_public_signup_disabled_blocks_all_registration_aliases(client, monkeypatch):
+    import main as backend_main
+
+    if hasattr(backend_main.limiter, "reset"):
+        backend_main.limiter.reset()
+    for mode in ("false", "", None):
+        if mode is None:
+            monkeypatch.delenv("ALLOW_PUBLIC_SIGNUP", raising=False)
+        else:
+            monkeypatch.setenv("ALLOW_PUBLIC_SIGNUP", mode)
+        for idx, route in enumerate(("/signup", "/register", "/api/signup", "/api/register")):
+            resp = client.post(
+                route,
+                json={
+                    "email": f"blocked{idx}@example.com",
+                    "password": "TestPassword123",
+                    "full_name": "Blocked User",
+                },
+            )
+            assert resp.status_code == 403, f"Expected 403 on {route} with ALLOW_PUBLIC_SIGNUP={mode!r}, got {resp.status_code}"
+
+
+def test_signup_normalizes_email_and_handles_concurrent_duplicate_key(client, monkeypatch):
+    import database as db_mod
+    import main as backend_main
+    from pymongo.errors import DuplicateKeyError
+
+    if hasattr(backend_main.limiter, "reset"):
+        backend_main.limiter.reset()
+    monkeypatch.setenv("ALLOW_PUBLIC_SIGNUP", "true")
+
+    r1 = client.post("/api/signup", json={"email": "  Mixed.Case@Example.COM ", "password": "TestPassword123"})
+    assert r1.status_code == 200
+    assert r1.json()["email"] == "mixed.case@example.com"
+
+    r2 = client.post("/register", json={"email": "mixed.case@example.com", "password": "TestPassword123"})
+    assert r2.status_code == 409
+
+    # Simulate race where find_one misses and MongoDB unique index rejects concurrent insert
+    class _RaceUsersCol:
+        async def find_one(self, query):
+            return None
+
+        async def insert_one(self, doc):
+            raise DuplicateKeyError("E11000 duplicate key error")
+
+    class _RaceDb:
+        def __getitem__(self, name):
+            return _RaceUsersCol()
+
+    monkeypatch.setattr(db_mod, "db", _RaceDb())
+    # Outside dev, refuse registration if unique email index is not confirmed
+    monkeypatch.setenv("APP_ENV", "production")
+    monkeypatch.setattr(db_mod, "users_email_unique_index_ready", False)
+    r_noindex = client.post("/api/signup", json={"email": "noindex@example.com", "password": "TestPassword123"})
+    assert r_noindex.status_code == 503
+
+    monkeypatch.setattr(db_mod, "users_email_unique_index_ready", True)
+    r_race = client.post("/api/signup", json={"email": "race@example.com", "password": "TestPassword123"})
+    assert r_race.status_code == 409
+
+
+def test_password_utf8_72_byte_boundary_on_signup_login_and_change(client, monkeypatch):
+    import main as backend_main
+
+    if hasattr(backend_main.limiter, "reset"):
+        backend_main.limiter.reset()
+    monkeypatch.setenv("ALLOW_PUBLIC_SIGNUP", "true")
+
+    # 72 ASCII bytes passes; 73 fails cleanly with 400
+    pw_72 = "a" * 72
+    pw_73 = "a" * 73
+    assert client.post("/api/signup", json={"email": "pw73@example.com", "password": pw_73}).status_code == 400
+    assert client.post("/api/signup", json={"email": "pw72@example.com", "password": pw_72}).status_code == 200
+    assert client.post("/api/login", json={"email": "pw72@example.com", "password": pw_73}).status_code == 400
+    login_ok = client.post("/api/login", json={"email": "pw72@example.com", "password": pw_72})
+    assert login_ok.status_code == 200
+    headers = {"Authorization": f"Bearer {login_ok.json()['access_token']}"}
+    assert client.post("/api/change-password", json={"current_password": pw_72, "new_password": pw_73}, headers=headers).status_code == 400
+
+    # Multibyte UTF-8: '₹' is 3 bytes (24 chars = 72 bytes OK, 25 chars = 75 bytes 400)
+    pw_mb_ok = "₹" * 24
+    pw_mb_bad = "₹" * 25
+    assert client.post("/api/signup", json={"email": "mb.bad@example.com", "password": pw_mb_bad}).status_code == 400
+    assert client.post("/api/signup", json={"email": "mb.ok@example.com", "password": pw_mb_ok}).status_code == 200
+    mb_login = client.post("/api/login", json={"email": "mb.ok@example.com", "password": pw_mb_ok})
+    assert mb_login.status_code == 200
+
+
+def test_password_change_deletion_and_reregistration_revoke_tokens(client, monkeypatch):
+    import main as backend_main
+    from routes import auth as auth_mod
+
+    if hasattr(backend_main.limiter, "reset"):
+        backend_main.limiter.reset()
+    monkeypatch.setenv("ALLOW_PUBLIC_SIGNUP", "true")
+
+    email = "revoke.user@example.com"
+    client.post("/api/signup", json={"email": email, "password": "OldPassword123"})
+    auth_mod.fallback_users[email]["role"] = "admin"
+    tok_old = client.post("/api/login", json={"email": email, "password": "OldPassword123"}).json()["access_token"]
+    old_headers = {"Authorization": f"Bearer {tok_old}"}
+    assert client.get("/api/dashboard", headers=old_headers).status_code == 200
+
+    # Password change revokes old access token across protected routes and admin ingestion
+    r_ch = client.post(
+        "/api/change-password",
+        json={"current_password": "OldPassword123", "new_password": "NewPassword456"},
+        headers=old_headers,
+    )
+    assert r_ch.status_code == 200
+    assert client.get("/api/dashboard", headers=old_headers).status_code == 401
+    assert client.get("/profile", headers=old_headers).status_code == 401
+    sample = {
+        "device_id": "Device-000", "temperature": 22.5, "vibration": 0.25,
+        "power_usage": 2.5, "pressure": 110.0, "timestamp": datetime.now(timezone.utc).isoformat(),
+    }
+    sample["signature"] = _sign(sample)
+    assert client.post("/api/process_data", json=sample, headers=old_headers).status_code == 401
+
+    # Re-login works; account deletion revokes new token; re-registration does NOT revive deleted token
+    tok_new = client.post("/api/login", json={"email": email, "password": "NewPassword456"}).json()["access_token"]
+    new_headers = {"Authorization": f"Bearer {tok_new}"}
+    assert client.delete("/profile", headers=new_headers).status_code == 200
+    assert client.get("/api/dashboard", headers=new_headers).status_code == 401
+
+    assert client.post("/api/signup", json={"email": email, "password": "FreshPassword789"}).status_code == 200
+    assert client.get("/api/dashboard", headers=new_headers).status_code == 401
+    assert client.get("/profile", headers=new_headers).status_code == 401
+
+
+def test_production_auth_fails_closed_when_db_unavailable(client, monkeypatch):
+    import database as db_mod
+    import main as backend_main
+    from routes import auth as auth_mod
+
+    if hasattr(backend_main.limiter, "reset"):
+        backend_main.limiter.reset()
+    monkeypatch.setenv("APP_ENV", "production")
+    monkeypatch.setenv("ALLOW_PUBLIC_SIGNUP", "true")
+    monkeypatch.setattr(db_mod, "db", None)
+    monkeypatch.setattr(db_mod, "mongodb_client", None)
+
+    before_count = len(auth_mod.fallback_users)
+    r_signup = client.post("/api/signup", json={"email": "prod.nodb@example.com", "password": "TestPassword123"})
+    assert r_signup.status_code == 503
+    assert len(auth_mod.fallback_users) == before_count
+    assert "prod.nodb@example.com" not in auth_mod.fallback_users
+
+    r_login = client.post("/api/login", json={"email": "prod.nodb@example.com", "password": "TestPassword123"})
+    assert r_login.status_code == 503
+
+    tok = auth_mod.create_access_token("prod.nodb@example.com")
+    assert client.get("/profile", headers={"Authorization": f"Bearer {tok}"}).status_code == 503
+
+
+def test_create_indexes_requests_unique_user_email_index(monkeypatch):
+    import asyncio
+    import database as db_mod
+
+    created = []
+
+    class _IndexCol:
+        def __init__(self, name):
+            self.name = name
+
+        async def create_index(self, keys, **kwargs):
+            created.append((self.name, keys, kwargs))
+            if self.name == "users":
+                raise RuntimeError("duplicate key test")
+
+    class _IndexDb:
+        def __getitem__(self, name):
+            return _IndexCol(name)
+
+    monkeypatch.setattr(db_mod, "db", _IndexDb())
+    asyncio.run(db_mod.create_indexes())
+    assert ("users", "email", {"unique": True}) in created
+
+
+def test_security_self_test_disabled_in_prod_isolated_in_dev_and_errors_redacted(client, monkeypatch):
+    import database as db_mod
+    import main as backend_main
+    from routes import auth as auth_mod
+
+    user_headers = _login_user_headers(client, "sec.prod.user@example.com")
+    admin_headers = _login_user_headers(client, "sec.prod.admin@example.com", role="admin")
+
+    # Dev self-test must NOT mutate shared anomaly_detector.buffers
+    before_keys = set(backend_main.anomaly_detector.buffers.keys())
+    r_dev = client.post("/api/security/test-attack", json={"attack_type": "slowite"}, headers=user_headers)
+    assert r_dev.status_code == 200
+    assert set(backend_main.anomaly_detector.buffers.keys()) == before_keys
+    assert "Attack-Test-Node" not in backend_main.anomaly_detector.buffers
+
+    # Attach disposable fake DB so production auth validates users instead of RAM fallback
+    fake_db = _FakeDb()
+    u_rec = auth_mod.fallback_users["sec.prod.user@example.com"]
+    a_rec = auth_mod.fallback_users["sec.prod.admin@example.com"]
+    fake_db["users"].docs.extend([
+        dict(u_rec, _id="sec-u1"),
+        dict(a_rec, _id="sec-a1"),
+    ])
+    monkeypatch.setattr(db_mod, "db", fake_db)
+
+    # Production disables /api/security/test-attack for both user and admin
+    monkeypatch.setenv("APP_ENV", "production")
+    monkeypatch.delenv("ALLOW_SECURITY_SELF_TEST", raising=False)
+    st = client.get("/api/security/status", headers=user_headers)
+    assert st.status_code == 200
+    assert st.json()["attack_test_enabled"] is False
+    assert "not trusted" in st.json()["rate_limit_scope"].lower()
+    assert client.post("/api/security/test-attack", json={"attack_type": "all"}, headers=user_headers).status_code == 403
+    assert client.post("/api/security/test-attack", json={"attack_type": "all"}, headers=admin_headers).status_code == 403
+
+    # /ready redacts raw DB connection exceptions
+    monkeypatch.setattr(db_mod, "db", None)
+    monkeypatch.setattr(db_mod, "mongodb_client", None)
+    monkeypatch.setattr(db_mod, "_last_db_error", "mongodb+srv://secretuser:secretpass@cluster0.example.net")
+    r_ready = client.get("/ready")
+    assert r_ready.status_code == 503
+    body_text = r_ready.text
+    assert "secretpass" not in body_text
+    assert "cluster0.example.net" not in body_text
+    assert r_ready.json()["mongodb_error"] == "database unavailable"
+
+
+def test_zero_sensor_readings_preserved_and_canonical_stats_exclude_manual_reports(monkeypatch):
+    import asyncio
+    import database as db_mod
+    import main as backend_main
+
+    # 1. Genuine zero readings preserved; None and absent remain None
+    rows = [
+        {
+            "_id": "z1",
+            "device_id": "Device-000",
+            "temperature": 0.0,
+            "vibration": 0.0,
+            "power_usage": 0.0,
+            "pressure": 0.0,
+            "current_avg": 0.0,
+            "voltage_avg": 0.0,
+            "is_anomaly": False,
+            "timestamp": "2026-12-27T00:00:00+00:00",
+        },
+        {
+            "_id": "m1",
+            "device_id": "Device-001",
+            "temperature": None,
+            "vibration": None,
+            "power_usage": 2.1,
+            "pressure": None,
+            "timestamp": "2026-12-27T00:00:05+00:00",
+        },
+    ]
+    out = backend_main._transform_history_docs(rows)
+    assert out[0]["temp"] == 0.0
+    assert out[0]["vib"] == 0.0
+    assert out[0]["pwr"] == 0.0
+    assert out[0]["pressure"] == 0.0
+    assert out[0]["current_avg"] == 0.0
+    assert out[0]["voltage_avg"] == 0.0
+    assert out[0]["value"] == "0.0°C"
+    assert out[1]["temp"] is None
+    assert out[1]["pressure"] is None
+    assert out[1]["current_avg"] is None
+    assert out[1]["voltage_avg"] is None
+    assert out[1]["value"] == "—"
+
+    # 2. Canonical stats use sensor_data only and authoritative severity only
+    def _match(doc, query):
+        if not query:
+            return True
+        if "$and" in query:
+            return all(_match(doc, sub) for sub in query["$and"])
+        if "$or" in query:
+            return any(_match(doc, sub) for sub in query["$or"])
+        for k, v in query.items():
+            if isinstance(v, dict) and "$in" in v:
+                if doc.get(k) not in v["$in"]:
+                    return False
+            elif doc.get(k) != v:
+                return False
+        return True
+
+    class _AggCur:
+        async def to_list(self, n):
+            return []
+
+    class _StatsCol:
+        def __init__(self, docs):
+            self.docs = docs
+        async def count_documents(self, query):
+            return sum(1 for d in self.docs if _match(d, query))
+        def aggregate(self, pipeline):
+            return _AggCur()
+
+    class _StatsDb:
+        def __init__(self, cols):
+            self.cols = cols
+        def __getitem__(self, name):
+            return self.cols[name]
+
+    sensor_docs = [
+        {"_id": "s1", "is_anomaly": False, "severity": "low", "resolved": False},
+        # Medium anomaly with high heuristic confidence MUST NOT count as critical/high
+        {"_id": "s2", "is_anomaly": True, "severity": "medium", "confidence": 95.0, "resolved": False},
+        # Resolved sensor anomaly counts
+        {"_id": "s3", "is_anomaly": True, "severity": "low", "resolved": True},
+    ]
+    fraud_docs = [
+        # Resolved manual user report MUST NOT affect sensor_data resolved/pending totals
+        {"_id": "u1", "source": "user_report", "resolved": True},
+        {"_id": "u2", "source": "user_report", "resolved": False},
+    ]
+    monkeypatch.setattr(db_mod, "mongodb_client", object())
+    monkeypatch.setattr(
+        db_mod,
+        "db",
+        _StatsDb({
+            "sensor_data": _StatsCol(sensor_docs),
+            "fraud_alerts": _StatsCol(fraud_docs),
+            "blockchain_blocks": _StatsCol([{"index": 0}]),
+        }),
+    )
+    stats = asyncio.run(db_mod.get_canonical_stats())
+    assert stats["total_scans"] == 3
+    assert stats["anomalies"] == 2
+    assert stats["critical_anomalies"] == 0
+    assert stats["resolved_alerts"] == 1
+    assert stats["pending_alerts"] == 1
+    assert stats["manual_reports_total"] == 2
+    assert stats["manual_reports_resolved"] == 1
+
+    # Reopen sensor anomaly -> counts update consistently
+    sensor_docs[2]["resolved"] = False
+    stats_reopened = asyncio.run(db_mod.get_canonical_stats())
+    assert stats_reopened["resolved_alerts"] == 0
+    assert stats_reopened["pending_alerts"] == 2
+
+    # Explicitly malformed token_version returns 401 instead of 500
+    import pytest
+    from fastapi import HTTPException
+    from routes import auth as auth_mod
+
+    auth_mod.fallback_users["badver@example.com"] = {
+        "email": "badver@example.com",
+        "role": "user",
+        "token_version": "not-an-int",
+        "account_id": "aid-bad",
+    }
+    monkeypatch.setattr(db_mod, "db", None)
+    tok = auth_mod.create_access_token("badver@example.com", account_id="aid-bad")
+    with pytest.raises(HTTPException) as exc_bv:
+        asyncio.run(auth_mod.validate_active_access_token(tok))
+    assert exc_bv.value.status_code == 401
+    auth_mod.fallback_users.pop("badver@example.com", None)
+
+
+def test_security_self_test_production_blocks_positive_overrides(client, monkeypatch):
+    import database as db_mod
+    from routes import auth as auth_mod
+
+    user_headers = _login_user_headers(client, "sec.ovr.user@example.com")
+    admin_headers = _login_user_headers(client, "sec.ovr.admin@example.com", role="admin")
+
+    fake_db = _FakeDb()
+    fake_db["users"].docs.extend([
+        dict(auth_mod.fallback_users["sec.ovr.user@example.com"], _id="ovr-u1"),
+        dict(auth_mod.fallback_users["sec.ovr.admin@example.com"], _id="ovr-a1"),
+    ])
+    monkeypatch.setattr(db_mod, "db", fake_db)
+    monkeypatch.setenv("APP_ENV", "production")
+
+    for override in ("true", "1", "yes"):
+        monkeypatch.setenv("ALLOW_SECURITY_SELF_TEST", override)
+        st = client.get("/api/security/status", headers=user_headers)
+        assert st.status_code == 200
+        assert st.json()["attack_test_enabled"] is False, f"Override {override!r} enabled status in production"
+        assert client.post("/api/security/test-attack", json={"attack_type": "all"}, headers=user_headers).status_code == 403
+        assert client.post("/api/security/test-attack", json={"attack_type": "all"}, headers=admin_headers).status_code == 403
+
+    # In dev, explicit false still disables it
+    monkeypatch.setenv("APP_ENV", "dev")
+    monkeypatch.setenv("ALLOW_SECURITY_SELF_TEST", "false")
+    assert client.get("/api/security/status", headers=user_headers).json()["attack_test_enabled"] is False
+    assert client.post("/api/security/test-attack", json={"attack_type": "all"}, headers=user_headers).status_code == 403
+
+
+def test_websocket_disabled_outside_dev_and_active_revalidation_deadline(client, monkeypatch):
+    import time
+    import pytest
+    import database as db_mod
+    from routes import auth as auth_mod
+    from routes import stream as stream_mod
+    from starlette.websockets import WebSocketDisconnect
+
+    email = "ws.deadline@example.com"
+    pw = "TestPassword123"
+    headers_u = _login_user_headers(client, email, password=pw)
+    tok = headers_u["Authorization"].split(" ", 1)[1]
+
+    fake_db = _FakeDb()
+    fake_db["users"].docs.append(dict(auth_mod.fallback_users[email], _id="ws-u1"))
+    monkeypatch.setattr(db_mod, "db", fake_db)
+
+    # Outside dev (production), WebSocket must always reject even with valid Bearer header
+    monkeypatch.setenv("APP_ENV", "production")
+    with pytest.raises(WebSocketDisconnect):
+        with client.websocket_connect("/ws/live", headers={"Authorization": f"Bearer {tok}"}):
+            pass
+    # HTTP polling fallback remains supported in production
+    assert client.get("/api/history?limit=1", headers=headers_u).status_code == 200
+
+    # In dev, active incoming messages MUST NOT starve elapsed-time revocation revalidation
+    monkeypatch.setenv("APP_ENV", "dev")
+    monkeypatch.setattr(stream_mod, "WS_REVALIDATE_SECONDS", 0.2)
+    with client.websocket_connect("/ws/live", headers={"Authorization": f"Bearer {tok}"}) as ws:
+        assert len(stream_mod.active_connections) == 1
+        fake_db["users"].docs[0]["token_version"] = 1
+        deadline = time.monotonic() + 1.5
+        while stream_mod.active_connections and time.monotonic() < deadline:
+            try:
+                ws.send_text("ping")
+            except WebSocketDisconnect:
+                break
+            time.sleep(0.05)
+        assert len(stream_mod.active_connections) == 0, "Active WebSocket stayed open past revalidation deadline after revocation"
+        close_code = None
+        for _ in range(5):
+            try:
+                msg = ws.receive()
+            except WebSocketDisconnect as exc:
+                close_code = exc.code
+                break
+            if msg.get("type") in ("websocket.disconnect", "websocket.close"):
+                close_code = msg.get("code")
+                break
+        assert close_code == 1008
+
+    # Idle dev connection also closes with 1008 on elapsed-time expiry/revocation
+    fake_db["users"].docs[0]["token_version"] = 0
+    with client.websocket_connect("/ws/live", headers={"Authorization": f"Bearer {tok}"}) as ws_idle:
+        assert len(stream_mod.active_connections) == 1
+        fake_db["users"].docs[0]["token_version"] = 2
+        idle_code = None
+        for _ in range(5):
+            try:
+                msg = ws_idle.receive()
+            except WebSocketDisconnect as exc:
+                idle_code = exc.code
+                break
+            if msg.get("type") in ("websocket.disconnect", "websocket.close"):
+                idle_code = msg.get("code")
+                break
+        assert idle_code == 1008
+    end_wait = time.monotonic() + 1.0
+    while stream_mod.active_connections and time.monotonic() < end_wait:
+        time.sleep(0.02)
+    assert len(stream_mod.active_connections) == 0
+
+
+def test_public_health_redacts_peer_exception_and_url(client, monkeypatch):
+    import org2_peer_client as fabric_manager
+
+    def _boom(*a, **kw):
+        raise RuntimeError("connect failed to https://secret-peer.internal:8443/health?token=leak")
+
+    monkeypatch.setenv("FABRIC_GATEWAY_URL", "https://secret-peer.internal:8443")
+    monkeypatch.setattr(fabric_manager.requests, "get", _boom)
+    fabric_manager.fabric_client._status_cache = None
+    fabric_manager.fabric_client.network_status(force_refresh=True)
+
+    r_fail = client.get("/health")
+    assert r_fail.status_code == 200
+    assert "secret-peer.internal" not in r_fail.text
+    assert "token=leak" not in r_fail.text
+    assert "connect failed" not in r_fail.text
+    assert "url" not in r_fail.json()["blockchain_status"]
+
+    class _OkResp:
+        status_code = 200
+
+        def json(self):
+            return {
+                "status": "healthy",
+                "org_msp": "MaintenanceMSP",
+                "storage_backend": "neon_postgresql",
+                "mnt_public_key": "deadbeef" * 8,
+                "total_blocks": 12,
+                "db_queried": False,
+            }
+
+    monkeypatch.setattr(fabric_manager.requests, "get", lambda *a, **kw: _OkResp())
+    fabric_manager.fabric_client.network_status(force_refresh=True)
+    r_ok = client.get("/health")
+    assert r_ok.status_code == 200
+    assert "secret-peer.internal" not in r_ok.text
+    assert "deadbeef" not in r_ok.text
+    bs = r_ok.json()["blockchain_status"]
+    assert bs["ready"] is True
+    assert "url" not in bs
+    assert "mnt_public_key" not in bs
+
+
+def test_strict_token_version_validation_on_login_and_session(client, monkeypatch):
+    import asyncio
+    import pytest
+    import database as db_mod
+    import main as backend_main
+    from fastapi import HTTPException
+    from routes import auth as auth_mod
+
+    monkeypatch.setattr(db_mod, "db", None)
+    email = "vercheck@example.com"
+    pw = "ValidPassword123"
+    base_hash = auth_mod.hash_password(pw)
+
+    try:
+        if hasattr(backend_main.limiter, "reset"):
+            backend_main.limiter.reset()
+
+        # Valid missing key defaults to 0; non-negative ints pass
+        auth_mod.fallback_users[email] = {"email": email, "password_hash": base_hash, "role": "user", "account_id": "aid-v"}
+        assert client.post("/api/login", json={"email": email, "password": pw}).status_code == 200
+        tok_missing = auth_mod.create_access_token(email, token_version=0, account_id="aid-v")
+        assert asyncio.run(auth_mod.validate_active_access_token(tok_missing))["token_version"] == 0
+
+        auth_mod.fallback_users[email]["token_version"] = 2
+        assert client.post("/api/login", json={"email": email, "password": pw}).status_code == 200
+        tok_two = auth_mod.create_access_token(email, token_version=2, account_id="aid-v")
+        assert asyncio.run(auth_mod.validate_active_access_token(tok_two))["token_version"] == 2
+
+        # Invalid types, explicit None, floats, NaN, infinities, booleans, and negatives all return 401
+        bad_values = [None, "0", "bad", True, False, -1, 0.5, float("nan"), float("inf"), float("-inf")]
+        for bad in bad_values:
+            if hasattr(backend_main.limiter, "reset"):
+                backend_main.limiter.reset()
+            auth_mod.fallback_users[email]["token_version"] = bad
+            resp = client.post("/api/login", json={"email": email, "password": pw})
+            assert resp.status_code == 401, f"Login accepted or errored on token_version={bad!r}: {resp.status_code}"
+            with pytest.raises(HTTPException) as exc_info:
+                asyncio.run(auth_mod.validate_active_access_token(tok_missing))
+            assert exc_info.value.status_code == 401, f"Validation accepted or errored on token_version={bad!r}"
+
+        # Invalid JWT payload ver claim also returns 401
+        auth_mod.fallback_users[email]["token_version"] = 0
+        for bad_ver in (None, "0", True, 0.5, -1):
+            bad_tok = auth_mod.jwt.encode(
+                {"sub": email, "type": "access", "ver": bad_ver, "aid": "aid-v", "exp": datetime.now(timezone.utc) + timedelta(minutes=5)},
+                auth_mod.SECRET_KEY,
+                algorithm="HS256",
+            )
+            with pytest.raises(HTTPException) as exc_tok:
+                asyncio.run(auth_mod.validate_active_access_token(bad_tok))
+            assert exc_tok.value.status_code == 401
+    finally:
+        auth_mod.fallback_users.pop(email, None)
+        if hasattr(backend_main.limiter, "reset"):
+            backend_main.limiter.reset()

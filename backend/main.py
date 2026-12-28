@@ -53,12 +53,11 @@ from routes.stream import (
 from routes.fraud import router as fraud_router
 from routes.security import router as security_router
 from routes.auth import (
-    get_user_role,
     limiter,
     require_admin_jwt,
     require_user_jwt,
     router as auth_router,
-    verify_access_token_payload,
+    validate_active_access_token,
 )
 from ledger import (
     GENESIS_HASH,
@@ -131,7 +130,14 @@ if ORG1_KEY_MODE != "env_key":
     print("Notice: Using derived dev ManufacturerMSP Ed25519 key (APP_ENV=dev).")
 
 # Initialize in-memory AI engine
-from ai_engine import AnomalyDetector
+from ai_engine import (
+    ANOMALY_RECOMMENDATION_TEXT,
+    ANOMALY_STATUS_TEXT,
+    AnomalyDetector,
+    NORMAL_RECOMMENDATION_TEXT,
+    NORMAL_STATUS_TEXT,
+    normalize_advisory_fields,
+)
 anomaly_detector = AnomalyDetector()
 _ANOMALY_THRESHOLD = anomaly_detector.threshold
 
@@ -194,6 +200,16 @@ system_state = {
 }
 
 
+def _optional_float(val) -> Optional[float]:
+    if val is None or val == "":
+        return None
+    try:
+        num = float(val)
+    except (TypeError, ValueError):
+        return None
+    return num if math.isfinite(num) else None
+
+
 def _compute_dynamic_confidence(doc: dict, is_anom: bool = True) -> float:
     conf_val = doc.get("confidence")
     if conf_val is not None:
@@ -206,8 +222,14 @@ def _compute_dynamic_confidence(doc: dict, is_anom: bool = True) -> float:
         except (ValueError, TypeError):
             pass
 
-    loss_v = float(doc.get("ai_loss", doc.get("loss", 0.0)) or 0.0)
-    thresh_v = float(doc.get("ai_threshold", doc.get("threshold", _ANOMALY_THRESHOLD)) or _ANOMALY_THRESHOLD)
+    raw_loss = doc["ai_loss"] if "ai_loss" in doc else doc.get("loss")
+    loss_v = _optional_float(raw_loss)
+    if loss_v is None:
+        loss_v = 0.0
+    raw_thresh = doc["ai_threshold"] if "ai_threshold" in doc else doc.get("threshold", _ANOMALY_THRESHOLD)
+    thresh_v = _optional_float(raw_thresh)
+    if thresh_v is None or thresh_v <= 0:
+        thresh_v = _ANOMALY_THRESHOLD
     ratio_v = loss_v / max(thresh_v, 1e-6)
     if is_anom:
         raw_conf = 54.0 + 45.4 * (1.0 - math.exp(-0.75 * max(0.05, ratio_v - 1.0)))
@@ -266,24 +288,30 @@ async def _hydrate_system_state():
                 is_anom = bool(doc.get("is_anomaly") or doc.get("status") == "critical")
                 ts_val = doc.get("timestamp", "")
                 ts_iso = ts_val.isoformat() if hasattr(ts_val, "isoformat") else str(ts_val)
+                safe_status, _, safe_rec = normalize_advisory_fields(
+                    is_anom,
+                    loss=_optional_float(doc.get("ai_loss")),
+                    threshold=_optional_float(doc.get("ai_threshold")) or _ANOMALY_THRESHOLD,
+                )
                 system_state["latest_by_device"][dev_id] = {
                     "id": str(doc.get("_id", dev_id)),
                     "device": dev_id,
                     "machine_name": doc.get("machine_name") or dev_id,
-                    "temp": float(doc.get("temperature", 22.5)),
-                    "vib": float(doc.get("vibration", 0.25)),
-                    "pwr": float(doc.get("power_usage", 2.5)),
-                    "pressure": float(doc.get("pressure") or 100.0),
-                    "current_avg": float(doc.get("current_avg") or 0.12),
-                    "voltage_avg": float(doc.get("voltage_avg") or 217.5),
+                    "temp": _optional_float(doc.get("temperature")),
+                    "vib": _optional_float(doc.get("vibration")),
+                    "pwr": _optional_float(doc.get("power_usage")),
+                    "pressure": _optional_float(doc.get("pressure")),
+                    "current_avg": _optional_float(doc.get("current_avg")),
+                    "voltage_avg": _optional_float(doc.get("voltage_avg")),
                     "status": "critical" if is_anom else "normal",
-                    "status_short": doc.get("status_short") or ("Abnormal reading detected" if is_anom else "Machine operating within safe parameters"),
-                    "recommendations": [doc.get("recommendation") or ("Inspect machine immediately" if is_anom else "Continue standard operation")],
+                    "status_short": safe_status,
+                    "recommendations": [safe_rec],
                     "loss": float(doc.get("ai_loss", 0.0)),
                     "threshold": float(doc.get("ai_threshold", _ANOMALY_THRESHOLD)),
                     "confidence": _compute_dynamic_confidence(doc, is_anom),
                     "severity": doc.get("severity", "critical" if is_anom else "low"),
                     "timestamp": ts_iso,
+                    "data_origin": "persisted",
                 }
 
             print(
@@ -330,13 +358,14 @@ async def _setup_system_state():
                     "current_avg": float(rec.get("current_avg", 0.12)),
                     "voltage_avg": float(rec.get("voltage_avg", 217.5)),
                     "status": "critical" if is_anom else "normal",
-                    "status_short": ai_res.get("description", "Machine operating within safe parameters"),
-                    "recommendations": [ai_res.get("recommendation", "Continue standard operation")],
+                    "status_short": ai_res.get("description", NORMAL_STATUS_TEXT),
+                    "recommendations": [ai_res.get("recommendation", NORMAL_RECOMMENDATION_TEXT)],
                     "loss": float(ai_res.get("loss", 0.05)),
                     "threshold": float(ai_res.get("threshold", _ANOMALY_THRESHOLD)),
                     "confidence": float(ai_res.get("confidence", 85.0)),
                     "severity": ai_res.get("severity", "low"),
                     "timestamp": datetime.now(timezone.utc).isoformat(),
+                    "data_origin": "seeded_preview",
                 }
         except Exception as exc:
             print(f"[SystemState] Fleet seed notice: {exc}")
@@ -425,14 +454,13 @@ async def require_ingest_or_admin(
             token = auth_header.split(" ", 1)[1].strip()
 
     if token:
-        payload = verify_access_token_payload(token)
-        role = await get_user_role(payload["sub"])
-        if role != "admin":
+        identity = await validate_active_access_token(token)
+        if identity["role"] != "admin":
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail="Telemetry ingestion requires trusted ingestion API key or admin role",
             )
-        return {"auth": "jwt", "user": payload["sub"], "role": role}
+        return identity
 
     raise HTTPException(
         status_code=status.HTTP_401_UNAUTHORIZED,
@@ -594,9 +622,23 @@ def health_check():
     org2_configured = bool(fabric_client is not None and fabric_client.is_configured())
     if BLOCKCHAIN_ACTIVE and fabric_client is not None:
         blockchain_status = fabric_client.get_cached_status()
+    public_peer_status = {
+        k: blockchain_status[k]
+        for k in (
+            "ready",
+            "mode",
+            "storage_backend",
+            "remote_blocks",
+            "db_queried",
+            "checks",
+            "reason",
+            "cache_age_seconds",
+        )
+        if k in blockchain_status
+    }
     mongo_ok = is_mongo_connected()
     ready = bool(mongo_ok or _is_dev())
-    degraded = bool((not mongo_ok) or (org2_configured and not blockchain_status.get("ready")))
+    degraded = bool((not mongo_ok) or (org2_configured and not public_peer_status.get("ready")))
     return {
         "status": "degraded" if degraded else "healthy",
         "ready": ready,
@@ -604,8 +646,8 @@ def health_check():
         "mongodb_connected": mongo_ok,
         "org2_configured": org2_configured,
         "blockchain_active": BLOCKCHAIN_ACTIVE,
-        "blockchain_status": blockchain_status,
-        "cache_age_seconds": blockchain_status.get("cache_age_seconds"),
+        "blockchain_status": public_peer_status,
+        "cache_age_seconds": public_peer_status.get("cache_age_seconds"),
     }
 
 
@@ -627,7 +669,7 @@ def readiness_check():
         "degraded": degraded,
         "app_env": "dev" if _is_dev() else "production",
         "mongodb_connected": mongo_ok,
-        "mongodb_error": None if mongo_ok else get_last_db_error(),
+        "mongodb_error": None if mongo_ok else ("database unavailable" if get_last_db_error() else "not connected"),
         "org2_configured": org2_configured,
         "org2_ready": org2_ready,
         "org2_cache_age_seconds": blockchain_status.get("cache_age_seconds"),
@@ -685,22 +727,28 @@ async def get_dashboard():
                 ts = doc.get("timestamp", "")
                 ts_iso = ts.isoformat() if hasattr(ts, "isoformat") else str(ts)
                 is_anom = bool(doc.get("is_anomaly") or doc.get("status") == "critical")
+                safe_status, _, _ = normalize_advisory_fields(
+                    is_anom,
+                    loss=_optional_float(doc.get("ai_loss")),
+                    threshold=_optional_float(doc.get("ai_threshold")) or _ANOMALY_THRESHOLD,
+                )
                 recent_data.append({
                     "id": str(doc.get("_id", idx)),
                     "device": doc.get("device_id", "unknown"),
                     "machine_name": doc.get("machine_name") or doc.get("device_id", "unknown"),
-                    "temp": float(doc.get("temperature", 0)),
-                    "vib": float(doc.get("vibration", 0)),
-                    "pwr": float(doc.get("power_usage", 0)),
-                    "pressure": float(doc.get("pressure") or 0),
-                    "current_avg": float(doc.get("current_avg") or 0.12),
-                    "voltage_avg": float(doc.get("voltage_avg") or 217.5),
+                    "temp": _optional_float(doc.get("temperature")),
+                    "vib": _optional_float(doc.get("vibration")),
+                    "pwr": _optional_float(doc.get("power_usage")),
+                    "pressure": _optional_float(doc.get("pressure")),
+                    "current_avg": _optional_float(doc.get("current_avg")),
+                    "voltage_avg": _optional_float(doc.get("voltage_avg")),
                     "loss": float(doc.get("ai_loss", 0.0)),
                     "threshold": float(doc.get("ai_threshold", _ANOMALY_THRESHOLD)),
                     "confidence": _compute_dynamic_confidence(doc, is_anom),
                     "status": "critical" if is_anom else "normal",
-                    "status_short": doc.get("status_short") or ("Abnormal reading detected" if is_anom else "Machine operating within safe parameters"),
+                    "status_short": safe_status,
                     "timestamp": ts_iso,
+                    "data_origin": "persisted",
                 })
         except Exception as e:
             print(f"[Dashboard] MongoDB read notice: {e}")
@@ -920,8 +968,13 @@ async def get_ai_analysis():
                 ts = a.get("timestamp", "")
                 ts_iso = ts.isoformat() if hasattr(ts, "isoformat") else str(ts)
                 conf_float = _compute_dynamic_confidence(a, True)
-                loss_v = float(a.get("ai_loss", 0.0))
-                thresh_v = float(a.get("ai_threshold", _ANOMALY_THRESHOLD))
+                raw_loss = a["ai_loss"] if "ai_loss" in a else a.get("loss")
+                loss_v = _optional_float(raw_loss)
+                raw_thresh = a["ai_threshold"] if "ai_threshold" in a else a.get("threshold", _ANOMALY_THRESHOLD)
+                thresh_v = _optional_float(raw_thresh)
+                if thresh_v is None or thresh_v <= 0:
+                    thresh_v = _ANOMALY_THRESHOLD
+                _, safe_desc, safe_rec = normalize_advisory_fields(True, loss=loss_v, threshold=thresh_v)
                 results.append({
                     "id": str(a.get("_id", f"ai-{a.get('device_id', 'dev')}-{i}")),
                     "device": a.get("device_id", "Unknown"),
@@ -929,15 +982,11 @@ async def get_ai_analysis():
                     "analysis_type": "6-Channel Temporal Reconstruction",
                     "severity": a.get("severity", "high"),
                     "confidence": conf_float,
-                    "loss": round(loss_v, 6),
+                    "loss": round(loss_v, 6) if loss_v is not None else None,
                     "threshold": round(thresh_v, 6),
                     "timestamp": ts_iso,
-                    "description": a.get("description") or (
-                        f"Sensor excursion on {a.get('device_id')} "
-                        f"(Temp: {a.get('temperature')}°C, Vib: {a.get('vibration')} mm/s, Pwr: {a.get('power_usage')} kW) "
-                        f"| LSTM MSE: {loss_v:.4f} > {thresh_v:.4f}"
-                    ),
-                    "recommendation": a.get("recommendation") or "Check cooling circuit and verify vibration damper.",
+                    "description": safe_desc,
+                    "recommendation": safe_rec,
                     "model_name": "PyTorch 6-Channel Temporal LSTM Autoencoder",
                 })
 
@@ -975,45 +1024,63 @@ def _transform_history_docs(raw_history: list) -> list:
         ts = doc.get("timestamp", "")
         ts_iso = ts.isoformat() if hasattr(ts, "isoformat") else str(ts)
         is_anom = bool(doc.get("is_anomaly") or doc.get("anomaly") or doc.get("status") == "critical")
-        status_val = "critical" if is_anom else "verified"
+        status_val = "critical" if is_anom else "recorded"
 
-        raw_hash = doc.get("hash")
-        if not raw_hash:
-            raw_hash = hashlib.sha256(f"{dev_id}:{ts_iso}:{doc.get('temperature', 0)}:{doc.get('vibration', 0)}".encode()).hexdigest()
+        raw_hash_val = doc.get("hash")
+        raw_hash = str(raw_hash_val).strip() if raw_hash_val is not None and str(raw_hash_val).strip() else None
 
-        loss_val = float(doc.get("ai_loss", doc.get("loss", 0.0)) or 0.0)
-        thresh_val = float(doc.get("ai_threshold", doc.get("threshold", _ANOMALY_THRESHOLD)) or _ANOMALY_THRESHOLD)
+        raw_loss = doc["ai_loss"] if "ai_loss" in doc else doc.get("loss")
+        loss_val = _optional_float(raw_loss)
+        raw_thresh = doc["ai_threshold"] if "ai_threshold" in doc else doc.get("threshold", _ANOMALY_THRESHOLD)
+        thresh_val = _optional_float(raw_thresh)
+        if thresh_val is None or thresh_val <= 0:
+            thresh_val = _ANOMALY_THRESHOLD
         conf_float = _compute_dynamic_confidence(doc, is_anom)
+
+        temp_val = _optional_float(doc.get("temperature"))
+        vib_val = _optional_float(doc.get("vibration"))
+        pwr_val = _optional_float(doc.get("power_usage"))
+        pressure_val = _optional_float(doc.get("pressure"))
+        current_val = _optional_float(doc.get("current_avg"))
+        voltage_val = _optional_float(doc.get("voltage_avg"))
+
+        safe_status, safe_desc, safe_rec = normalize_advisory_fields(
+            is_anom,
+            loss=loss_val,
+            threshold=thresh_val,
+        )
 
         history.append({
             "id": doc_id,
             "device": dev_id,
             "device_id": dev_id,
             "machine_name": doc.get("machine_name") or dev_id,
-            "status_short": doc.get("status_short") or ("Abnormal reading detected" if is_anom else "Operating normally"),
+            "status_short": safe_status,
             "hash": raw_hash,
-            "value": f"{doc.get('temperature', 0)}°C",
+            "has_recorded_hash": bool(raw_hash),
+            "record_status": "anomaly_detected" if is_anom else "recorded",
+            "value": f"{temp_val}°C" if temp_val is not None else "—",
             "timestamp": ts_iso,
             "status": status_val,
-            "temp": float(doc.get("temperature", 0)),
-            "temperature": float(doc.get("temperature", 0)),
-            "vib": float(doc.get("vibration", 0)),
-            "vibration": float(doc.get("vibration", 0)),
-            "pwr": float(doc.get("power_usage", 0)),
-            "power_usage": float(doc.get("power_usage", 0)),
-            "pressure": float(doc.get("pressure") or 0),
-            "current_avg": float(doc.get("current_avg") or 0.12),
-            "voltage_avg": float(doc.get("voltage_avg") or 217.5),
-            "loss": round(loss_val, 6),
+            "temp": temp_val,
+            "temperature": temp_val,
+            "vib": vib_val,
+            "vibration": vib_val,
+            "pwr": pwr_val,
+            "power_usage": pwr_val,
+            "pressure": pressure_val,
+            "current_avg": current_val,
+            "voltage_avg": voltage_val,
+            "loss": round(loss_val, 6) if loss_val is not None else None,
             "threshold": round(thresh_val, 6),
             "confidence": round(conf_float, 1),
             "severity": doc.get("severity", "critical" if is_anom else "low"),
-            "description": doc.get("description", ""),
+            "description": safe_desc,
             "anomaly": 1 if is_anom else 0,
             "is_anomaly": is_anom,
             "ai_source": doc.get("ai_source", "PyTorch 6-Channel LSTM Autoencoder"),
             "ai_error": doc.get("ai_error", ""),
-            "recommendation": doc.get("recommendation", "Operational telemetry verified"),
+            "recommendation": safe_rec,
             "recorded_at": ts_iso,
         })
     return history
@@ -1095,8 +1162,8 @@ async def _execute_telemetry_pipeline(data: SensorData, anchor_ledger: bool = Tr
         voltage_avg=getattr(data, "voltage_avg", 217.5),
     )
     is_anomaly = bool(ai_result.get("is_anomaly", False))
-    recommendation = ai_result.get("recommendation", "Machine operating within safe nominal parameters.")
-    description = ai_result.get("description", "")
+    recommendation = ai_result.get("recommendation", ANOMALY_RECOMMENDATION_TEXT if is_anomaly else NORMAL_RECOMMENDATION_TEXT)
+    description = ai_result.get("description", ANOMALY_STATUS_TEXT if is_anomaly else NORMAL_STATUS_TEXT)
     loss_val = float(ai_result.get("loss", 0.0))
     threshold_val = float(ai_result.get("threshold", _ANOMALY_THRESHOLD))
     confidence_val = float(ai_result.get("confidence", 85.0))
@@ -1106,7 +1173,7 @@ async def _execute_telemetry_pipeline(data: SensorData, anchor_ledger: bool = Tr
     now_dt = datetime.now(timezone.utc)
     now_iso = now_dt.isoformat()
     canonical_machine_name = CANONICAL_MACHINE_NAMES.get(data.device_id, data.device_id)
-    canonical_status_short = description if is_anomaly else "Machine operating within safe parameters"
+    canonical_status_short = description if is_anomaly else NORMAL_STATUS_TEXT
     canonical_tx_payload = {
         "device_id": data.device_id,
         "machine_name": canonical_machine_name,
@@ -1151,6 +1218,13 @@ async def _execute_telemetry_pipeline(data: SensorData, anchor_ledger: bool = Tr
 
     # 3. If anomaly, save alert to fraud_alerts; anchor batched consortium block unless cooldown skipped it
     tx_count = 1
+    alert_saved = None
+    inserted_alert_id = None
+    peer_failed = False
+    flag_update_failed = False
+    block_persisted = False
+    ledger_mode = "org1_hash_chain"
+    block_record = None
     if is_anomaly:
         fraud_alert = FraudAlertModel(
             device_id=data.device_id,
@@ -1178,17 +1252,21 @@ async def _execute_telemetry_pipeline(data: SensorData, anchor_ledger: bool = Tr
             },
             timestamp=now_dt,
         )
-        await save_fraud_alert(fraud_alert)
-        if not anchor_ledger:
-            import database as db_mod
-            if db_mod.db is None:
-                system_state["blockchain"]["pending_hashes"].append(tx_hash)
+        inserted_alert_id = await save_fraud_alert(fraud_alert)
+        if db_mod.db is not None and inserted_alert_id is None:
+            alert_saved = False
+            print(f"[TelemetryPipeline] Alert write failed for sensor={inserted_sensor_id} device={data.device_id}")
+        else:
+            alert_saved = True
+        if not anchor_ledger and db_mod.db is None:
+            system_state["blockchain"]["pending_hashes"].append(tx_hash)
 
     if is_anomaly and anchor_ledger:
         import database as db_mod
         mongo_db = db_mod.db
         async with _get_anchor_lock():
             pending_ids = []
+            unanchored_missing_digest_ids = []
             batch_hashes = []
             if mongo_db is not None:
                 latest_blk = await mongo_db["blockchain_blocks"].find_one({}, {"_id": 0, "index": 1, "hash": 1}, sort=[("index", -1)])
@@ -1202,10 +1280,14 @@ async def _execute_telemetry_pipeline(data: SensorData, anchor_ledger: bool = Tr
                     {"anchored": False}, {"_id": 1, "anomaly_data.hash": 1}
                 ).to_list(length=5000)
                 for pdoc in pending_docs:
-                    pending_ids.append(pdoc["_id"])
-                    p_hash = (pdoc.get("anomaly_data") or {}).get("hash")
-                    if p_hash and p_hash not in batch_hashes:
-                        batch_hashes.append(p_hash)
+                    raw_p_hash = (pdoc.get("anomaly_data") or {}).get("hash")
+                    p_hash = raw_p_hash.strip() if isinstance(raw_p_hash, str) else ""
+                    if p_hash:
+                        pending_ids.append(pdoc["_id"])
+                        if p_hash not in batch_hashes:
+                            batch_hashes.append(p_hash)
+                    else:
+                        unanchored_missing_digest_ids.append(pdoc["_id"])
                 if tx_hash not in batch_hashes:
                     batch_hashes.append(tx_hash)
             else:
@@ -1227,7 +1309,7 @@ async def _execute_telemetry_pipeline(data: SensorData, anchor_ledger: bool = Tr
             mnt_signature = ""
             mnt_public_key = ""
             ledger_mode = "org1_hash_chain"
-            block_status = "pending_org2_endorsement"
+            block_status = "local_only_org1"
             org_msp = "ManufacturerMSP"
             validator_name = "ManufacturerMSP-Org1"
             org2_extra = {}
@@ -1255,12 +1337,15 @@ async def _execute_telemetry_pipeline(data: SensorData, anchor_ledger: bool = Tr
                         mnt_public_key = remote_blk["mnt_public_key"]
                         block_hash = remote_blk["hash"]
                         ledger_mode = "consortium_2org"
-                        block_status = "consortium_verified"
+                        # Store signature scope; verification status requires a live verifier check
+                        block_status = "dual_signed"
                         org_msp = "ManufacturerMSP + MaintenanceMSP"
                         validator_name = "ManufacturerMSP + MaintenanceMSP"
-                    elif tx_result.get("error"):
-                        print(f"Consortium peer notice: {tx_result.get('error')}")
+                    else:
+                        peer_failed = True
+                        print(f"Consortium peer notice: {tx_result.get('error') or tx_result.get('status')}")
                 except Exception as exc:
+                    peer_failed = True
                     print(f"Consortium peer notice: {exc}")
 
             if ledger_mode != "consortium_2org":
@@ -1300,17 +1385,27 @@ async def _execute_telemetry_pipeline(data: SensorData, anchor_ledger: bool = Tr
             if mongo_db is not None:
                 try:
                     await mongo_db["blockchain_blocks"].insert_one(dict(block_record))
-                    if pending_ids:
+                    block_persisted = True
+                except Exception as exc:
+                    print(f"MongoDB block insert error after ledger assembly: {exc}")
+                    detail_msg = (
+                        "Local ledger persistence failed after Org 2 commit; cross-peer reconciliation required"
+                        if ledger_mode == "consortium_2org"
+                        else "Local ledger block persistence failed"
+                    )
+                    raise HTTPException(status_code=500, detail=detail_msg)
+
+                if pending_ids:
+                    try:
                         await mongo_db["fraud_alerts"].update_many(
                             {"_id": {"$in": pending_ids}},
                             {"$set": {"anchored": True, "anchored_block": next_block_idx}},
                         )
-                except Exception as exc:
-                    print(f"MongoDB block insert error after ledger assembly: {exc}")
-                    raise HTTPException(
-                        status_code=500,
-                        detail="Local ledger persistence failed; cross-peer reconciliation required",
-                    )
+                    except Exception as exc:
+                        flag_update_failed = True
+                        print(f"MongoDB alert anchor-flag update error for block #{next_block_idx}: {type(exc).__name__}")
+            else:
+                block_persisted = True
 
             system_state["blockchain"]["all_blocks"].append(block_record)
             system_state["blockchain"]["recent_blocks"].insert(0, block_record)
@@ -1359,6 +1454,7 @@ async def _execute_telemetry_pipeline(data: SensorData, anchor_ledger: bool = Tr
         "confidence": confidence_val,
         "severity": severity_val,
         "timestamp": now_iso,
+        "data_origin": "ingested",
     }
 
     # 6. Broadcast to WebSocket clients with canonical MongoDB counters
@@ -1394,9 +1490,11 @@ async def _execute_telemetry_pipeline(data: SensorData, anchor_ledger: bool = Tr
         "device": data.device_id,
         "machine_name": canonical_machine_name,
         "hash": tx_hash,
+        "has_recorded_hash": bool(tx_hash),
+        "record_status": "anomaly_detected" if is_anomaly else "recorded",
         "value": f"{data.temperature}°C",
         "timestamp": now_iso,
-        "status": "critical" if is_anomaly else "verified",
+        "status": "critical" if is_anomaly else "recorded",
         "temp": data.temperature,
         "vib": data.vibration,
         "pwr": data.power_usage,
@@ -1415,10 +1513,50 @@ async def _execute_telemetry_pipeline(data: SensorData, anchor_ledger: bool = Tr
     if len(system_state["history"]) > 100:
         system_state["history"].pop(0)
 
-    anchored = bool(is_anomaly and anchor_ledger)
+    storage_mode = "durable_mongodb" if db_mod.db is not None else "volatile_memory"
+    sensor_saved = bool(inserted_sensor_id is not None)
+    alert_saved_flag = (alert_saved if is_anomaly else None)
+    missing_digest_count = len(unanchored_missing_digest_ids) if (is_anomaly and anchor_ledger) else 0
+    anchored = bool(is_anomaly and anchor_ledger and block_persisted)
+    consortium_ok = bool(
+        anchored
+        and ledger_mode == "consortium_2org"
+        and not flag_update_failed
+        and alert_saved is not False
+    )
+    if not is_anomaly:
+        audit_status = "not_required"
+        outcome_status = "Processed"
+    elif not anchor_ledger:
+        audit_status = "alert_write_failed" if alert_saved is False else "pending_batch"
+        outcome_status = "Partial" if alert_saved is False else "Processed"
+    elif alert_saved is False:
+        audit_status = "partial_alert_write_failed"
+        outcome_status = "Partial"
+    elif flag_update_failed:
+        audit_status = "partial_flag_update_failed"
+        outcome_status = "Partial"
+    elif ledger_mode == "consortium_2org":
+        audit_status = "consortium_verified"
+        outcome_status = "Processed"
+    elif peer_failed:
+        audit_status = "local_only_peer_failed"
+        outcome_status = "Partial"
+    else:
+        audit_status = "local_only_org1"
+        outcome_status = "Processed"
+
     return {
-        "status": "Processed",
+        "status": outcome_status,
+        "storage_mode": storage_mode,
+        "sensor_saved": sensor_saved if db_mod.db is not None else None,
+        "sensor_id": inserted_sensor_id,
         "anomaly": is_anomaly,
+        "alert_saved": (alert_saved_flag if db_mod.db is not None else None),
+        "alert_id": inserted_alert_id,
+        "audit_status": audit_status,
+        "unanchored_missing_digest_count": missing_digest_count,
+        "missing_digest_review_required": missing_digest_count > 0,
         "loss": loss_val,
         "threshold": threshold_val,
         "confidence": confidence_val,
@@ -1426,7 +1564,10 @@ async def _execute_telemetry_pipeline(data: SensorData, anchor_ledger: bool = Tr
         "anomalies": c_stats["anomalies"],
         "ai_source": ai_source,
         "ledger_anchored": anchored,
+        "consortium_verified": consortium_ok,
+        "local_only": bool(anchored and ledger_mode != "consortium_2org"),
         "tx_hash": tx_hash if anchored else None,
+        "block_hash": block_record["hash"] if (anchored and block_record is not None) else None,
     }
 
 
@@ -1498,8 +1639,8 @@ async def autonomous_feeder_loop():
                     voltage_avg=rec.get("voltage_avg", 217.5),
                     timestamp=datetime.now(timezone.utc).isoformat(),
                     machine_name=meta.get("machine_name", "Industrial Machine"),
-                    status_short=meta.get("status_short", "Machine operating within safe parameters"),
-                    recommendations=meta.get("recommendations", ["Continue standard operation"]),
+                    status_short=NORMAL_STATUS_TEXT,
+                    recommendations=[NORMAL_RECOMMENDATION_TEXT],
                     signature="",
                 )
                 sensor_obj.signature = _sensor_signature(sensor_obj)
@@ -1509,7 +1650,12 @@ async def autonomous_feeder_loop():
                 if result.get("ledger_anchored"):
                     _last_ledger_anchor_ts = _time.monotonic()
                 if result.get("anomaly"):
-                    if result.get("ledger_anchored"):
+                    if result.get("status") == "Partial":
+                        print(
+                            f"[AutonomousFeeder] ANOMALY PARTIAL on {device_id} "
+                            f"(audit_status={result.get('audit_status')}, alert_saved={result.get('alert_saved')})"
+                        )
+                    elif result.get("ledger_anchored"):
                         print(
                             f"[AutonomousFeeder] ANOMALY on {device_id} (conf={result.get('confidence')}%, "
                             f"loss={result.get('loss')}) -> Block: {str(result.get('tx_hash'))[:16]}..."
@@ -1517,7 +1663,7 @@ async def autonomous_feeder_loop():
                     else:
                         print(
                             f"[AutonomousFeeder] ANOMALY on {device_id} (conf={result.get('confidence')}%, "
-                            f"loss={result.get('loss')}) [alert logged; ledger cooldown active]"
+                            f"loss={result.get('loss')}) [alert pending batch; ledger cooldown active]"
                         )
                 if dev_idx % 30 == 0:
                     print(f"[AutonomousFeeder] Pulse | total_scans={result.get('total_scans')} | anomalies={result.get('anomalies')}")
@@ -1543,7 +1689,7 @@ async def process_data(request: Request, data: SensorData):
         import traceback
         error_msg = str(exc) if str(exc) else repr(exc)
         print(f"process_data unhandled error: {error_msg}\n{traceback.format_exc()}")
-        raise HTTPException(status_code=500, detail=f"Error: {error_msg or 'Unknown error'}")
+        raise HTTPException(status_code=500, detail="Internal telemetry processing error")
 
 
 @app.post("/api/data/reset", dependencies=[Depends(require_admin_jwt)])
@@ -1569,15 +1715,17 @@ async def reset_telemetry_data(request: Request):
     if org2_configured:
         preflight = await asyncio.to_thread(fabric_client.check_reset_preflight)
         if preflight.get("status") != "ok" or not preflight.get("reset_enabled"):
+            print(f"[Reset] Org 2 preflight declined: {preflight}")
             raise HTTPException(
                 status_code=409,
-                detail=f"Org 2 peer reset preflight declined ({preflight}); Org 1 left untouched",
+                detail="Org 2 peer reset preflight declined; Org 1 left untouched",
             )
         remote_reset = await asyncio.to_thread(fabric_client.reset_remote, API_KEY)
         if remote_reset.get("status") != "reset":
+            print(f"[Reset] Org 2 reset failed: {remote_reset}")
             raise HTTPException(
                 status_code=502,
-                detail=f"Org 2 peer reset failed ({remote_reset}); Org 1 left untouched",
+                detail="Org 2 peer reset failed; Org 1 left untouched",
             )
 
     import database as db_mod
@@ -1588,9 +1736,10 @@ async def reset_telemetry_data(request: Request):
             await mongo_db["fraud_alerts"].delete_many({})
             await mongo_db["blockchain_blocks"].delete_many({})
         except Exception as exc:
+            print(f"[Reset] Org 1 MongoDB wipe failed ({type(exc).__name__}): {exc}")
             raise HTTPException(
                 status_code=500,
-                detail=f"PARTIAL_RESET: Org 2 reset={'ok' if remote_reset else 'skipped'}, Org 1 MongoDB wipe failed: {exc}",
+                detail=f"PARTIAL_RESET: Org 2 reset={'ok' if remote_reset else 'skipped'}, Org 1 MongoDB wipe failed",
             )
 
     _last_ledger_anchor_ts = 0.0
@@ -1646,7 +1795,8 @@ async def get_storage_status():
             "timestamp": datetime.now(timezone.utc).isoformat(),
         }
     except Exception as e:
-        return {"status": "ERROR", "message": str(e), "error": True}
+        print(f"[StorageStatus] Error ({type(e).__name__}): {e}")
+        return {"status": "ERROR", "message": "Unable to read storage status", "error": True}
 
 
 @app.get("/api/data/export", dependencies=[Depends(require_admin_jwt)])
@@ -1664,7 +1814,8 @@ async def export_data(request: Request):
             "export_size_mb": round(len(json.dumps(export_data_dict)) / (1024 * 1024), 2),
         }
     except Exception as e:
-        return {"status": "ERROR", "message": str(e), "error": True}
+        print(f"[ExportData] Error ({type(e).__name__}): {e}")
+        return {"status": "ERROR", "message": "Unable to export telemetry data", "error": True}
 
 
 @app.get("/api/statistics/summary", dependencies=[Depends(verify_api_key)])
@@ -1690,4 +1841,5 @@ async def get_statistics_summary():
             "timestamp": datetime.now(timezone.utc).isoformat(),
         }
     except Exception as e:
-        return {"status": "ERROR", "message": str(e), "error": True}
+        print(f"[StatsSummary] Error ({type(e).__name__}): {e}")
+        return {"status": "ERROR", "message": "Unable to compute statistics summary", "error": True}

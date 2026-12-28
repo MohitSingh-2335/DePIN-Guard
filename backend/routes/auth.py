@@ -1,4 +1,5 @@
 import os
+import secrets
 from datetime import datetime, timedelta, timezone
 from typing import Optional
 
@@ -10,6 +11,11 @@ from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 from pydantic import BaseModel
 from slowapi import Limiter
 from slowapi.util import get_remote_address
+
+try:
+    from pymongo.errors import DuplicateKeyError
+except ImportError:
+    DuplicateKeyError = None
 
 ROOT_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 load_dotenv(os.path.join(ROOT_DIR, ".env"))
@@ -30,8 +36,56 @@ if not SECRET_KEY:
 
 ACCESS_TOKEN_EXPIRE_MINUTES = 60
 REFRESH_TOKEN_EXPIRE_HOURS = 24
+MAX_BCRYPT_PASSWORD_BYTES = 72
 
 fallback_users = {}
+
+
+def is_public_signup_enabled() -> bool:
+    raw = os.getenv("ALLOW_PUBLIC_SIGNUP")
+    if raw is None or not raw.strip():
+        return False
+    return raw.strip().lower() in ("true", "1", "yes")
+
+
+def _is_dev_mode() -> bool:
+    return os.getenv("APP_ENV", "production").strip().lower() == "dev"
+
+
+def _require_db_or_dev_fallback():
+    mongo_db = db_module.db
+    if mongo_db is None and not _is_dev_mode():
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Account database unavailable",
+        )
+    return mongo_db
+
+
+def _normalize_email(email: str) -> str:
+    return email.strip().lower()
+
+
+def _validate_email_format(email_clean: str) -> None:
+    if not email_clean or "@" not in email_clean or any(ch.isspace() for ch in email_clean):
+        raise HTTPException(status_code=400, detail="Invalid email format")
+    local, _, domain = email_clean.partition("@")
+    if not local or not domain or "@" in domain:
+        raise HTTPException(status_code=400, detail="Invalid email format")
+
+
+def _validate_password_bytes(password: str, min_chars: Optional[int] = 8, label: str = "Password") -> None:
+    if min_chars is not None and len(password) < min_chars:
+        raise HTTPException(status_code=400, detail=f"{label} must be at least {min_chars} characters")
+    if len(password.encode("utf-8")) > MAX_BCRYPT_PASSWORD_BYTES:
+        raise HTTPException(
+            status_code=400,
+            detail=f"{label} must not exceed {MAX_BCRYPT_PASSWORD_BYTES} UTF-8 bytes",
+        )
+
+
+def _is_duplicate_key_error(exc: Exception) -> bool:
+    return DuplicateKeyError is not None and isinstance(exc, DuplicateKeyError)
 
 
 class UserSignup(BaseModel):
@@ -62,28 +116,48 @@ class ProfileUpdate(BaseModel):
 
 
 def hash_password(password: str) -> str:
+    pw_bytes = password.encode("utf-8")
+    if len(pw_bytes) > MAX_BCRYPT_PASSWORD_BYTES:
+        raise ValueError(f"Password must not exceed {MAX_BCRYPT_PASSWORD_BYTES} UTF-8 bytes")
     salt = bcrypt.gensalt(rounds=12)
-    return bcrypt.hashpw(password.encode("utf-8"), salt).decode("utf-8")
+    return bcrypt.hashpw(pw_bytes, salt).decode("utf-8")
 
 
 def verify_password(password: str, password_hash: str) -> bool:
-    if isinstance(password_hash, str):
-        password_hash_bytes = password_hash.encode("utf-8")
-    else:
-        password_hash_bytes = password_hash
-    return bcrypt.checkpw(password.encode("utf-8"), password_hash_bytes)
+    pw_bytes = password.encode("utf-8")
+    if len(pw_bytes) > MAX_BCRYPT_PASSWORD_BYTES:
+        return False
+    password_hash_bytes = password_hash.encode("utf-8") if isinstance(password_hash, str) else password_hash
+    if not password_hash_bytes:
+        return False
+    try:
+        return bcrypt.checkpw(pw_bytes, password_hash_bytes)
+    except ValueError:
+        return False
 
 
-def create_access_token(email: str, expires_delta: Optional[timedelta] = None) -> str:
+def create_access_token(
+    email: str,
+    expires_delta: Optional[timedelta] = None,
+    token_version: int = 0,
+    account_id: Optional[str] = None,
+) -> str:
     delta = expires_delta or timedelta(minutes=ACCESS_TOKEN_EXPIRE_MINUTES)
     expire = datetime.now(timezone.utc) + delta
-    payload = {"sub": email, "type": "access", "exp": expire}
+    payload = {
+        "sub": _normalize_email(email),
+        "type": "access",
+        "ver": int(token_version),
+        "exp": expire,
+    }
+    if account_id is not None:
+        payload["aid"] = str(account_id)
     return jwt.encode(payload, SECRET_KEY, algorithm="HS256")
 
 
 def create_refresh_token(email: str) -> str:
     expire = datetime.now(timezone.utc) + timedelta(hours=REFRESH_TOKEN_EXPIRE_HOURS)
-    payload = {"sub": email, "type": "refresh", "exp": expire}
+    payload = {"sub": _normalize_email(email), "type": "refresh", "exp": expire}
     return jwt.encode(payload, SECRET_KEY, algorithm="HS256")
 
 
@@ -110,10 +184,16 @@ def verify_jwt_token(token: str) -> str:
 
 
 async def get_user_record(email: str) -> Optional[dict]:
-    email_clean = email.lower().strip()
-    mongo_db = db_module.db
+    email_clean = _normalize_email(email)
+    mongo_db = _require_db_or_dev_fallback()
     if mongo_db is not None:
-        return await mongo_db["users"].find_one({"email": email_clean})
+        try:
+            return await mongo_db["users"].find_one({"email": email_clean})
+        except Exception:
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="Account database unavailable",
+            )
     return fallback_users.get(email_clean)
 
 
@@ -122,6 +202,53 @@ async def get_user_role(email: str) -> str:
     if not db_user:
         return ""
     return str(db_user.get("role", "user")).strip().lower()
+
+
+def _parse_token_version(raw_value, missing: bool = False, detail: str = "Invalid account session state") -> int:
+    if missing:
+        return 0
+    if isinstance(raw_value, bool) or not isinstance(raw_value, int) or raw_value < 0:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail=detail)
+    return raw_value
+
+
+async def validate_active_access_token(token: str) -> dict:
+    payload = verify_access_token_payload(token)
+    email_clean = _normalize_email(str(payload["sub"]))
+    db_user = await get_user_record(email_clean)
+    if not db_user:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Account not found or session revoked",
+        )
+
+    current_ver = _parse_token_version(
+        db_user.get("token_version"),
+        missing="token_version" not in db_user,
+        detail="Invalid account session state",
+    )
+    token_ver = _parse_token_version(
+        payload.get("ver"),
+        missing="ver" not in payload,
+        detail="Invalid session version",
+    )
+
+    if token_ver != current_ver:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Session revoked")
+
+    current_aid = db_user.get("account_id")
+    token_aid = payload.get("aid")
+    if token_aid != current_aid:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Session revoked")
+
+    role = str(db_user.get("role", "user")).strip().lower()
+    return {
+        "auth": "jwt",
+        "user": email_clean,
+        "role": role,
+        "token_version": current_ver,
+        "account_id": current_aid,
+    }
 
 
 async def require_user_jwt(
@@ -141,85 +268,101 @@ async def require_user_jwt(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Bearer access token required",
         )
-    payload = verify_access_token_payload(token)
-    return {"auth": "jwt", "user": payload["sub"]}
+    return await validate_active_access_token(token)
 
 
 async def require_admin_jwt(
     identity: dict = Depends(require_user_jwt),
 ) -> dict:
-    role = await get_user_role(identity["user"])
-    if role != "admin":
+    if identity.get("role") != "admin":
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Admin role required",
         )
-    return {**identity, "role": role}
+    return identity
 
 
 @router.post("/signup")
 @router.post("/register")
 @limiter.limit("10/minute")
 async def signup(request: Request, user: UserSignup):
-    if "@" not in user.email:
-        raise HTTPException(status_code=400, detail="Invalid email format")
-    if len(user.password) < 8:
-        raise HTTPException(status_code=400, detail="Password must be at least 8 characters")
+    if not is_public_signup_enabled():
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Public registration is disabled",
+        )
 
-    email_clean = user.email.lower().strip()
-    full_name = user.full_name or email_clean.split("@")[0]
+    email_clean = _normalize_email(user.email)
+    _validate_email_format(email_clean)
+    _validate_password_bytes(user.password, min_chars=8, label="Password")
+
+    full_name = (user.full_name or "").strip() or email_clean.split("@")[0]
     hashed = hash_password(user.password)
+    account_id = secrets.token_hex(12)
+    new_user = {
+        "email": email_clean,
+        "password_hash": hashed,
+        "full_name": full_name,
+        "phone": user.phone,
+        "bio": "",
+        "role": "user",
+        "account_id": account_id,
+        "token_version": 0,
+        "created_at": datetime.now(timezone.utc).isoformat(),
+        "last_login": None,
+        "settings": {},
+    }
 
-    mongo_db = db_module.db
+    mongo_db = _require_db_or_dev_fallback()
     if mongo_db is not None:
-        existing = await mongo_db["users"].find_one({"email": email_clean})
-        if existing:
-            raise HTTPException(status_code=409, detail="Email already registered")
-
-        new_user = {
-            "email": email_clean,
-            "password_hash": hashed,
-            "full_name": full_name,
-            "phone": user.phone,
-            "bio": "",
-            "role": "user",
-            "created_at": datetime.now(timezone.utc).isoformat(),
-            "last_login": None,
-            "settings": {}
-        }
-        res = await mongo_db["users"].insert_one(new_user)
-        user_id = str(res.inserted_id)
+        if not _is_dev_mode() and not getattr(db_module, "users_email_unique_index_ready", False):
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="Public registration unavailable until unique email index is verified",
+            )
+        try:
+            existing = await mongo_db["users"].find_one({"email": email_clean})
+            if existing:
+                raise HTTPException(status_code=409, detail="Email already registered")
+            res = await mongo_db["users"].insert_one(new_user)
+            user_id = str(res.inserted_id)
+        except HTTPException:
+            raise
+        except Exception as exc:
+            if _is_duplicate_key_error(exc):
+                raise HTTPException(status_code=409, detail="Email already registered")
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="Account database unavailable",
+            )
     else:
         if email_clean in fallback_users:
             raise HTTPException(status_code=409, detail="Email already registered")
-        fallback_users[email_clean] = {
-            "email": email_clean,
-            "password_hash": hashed,
-            "full_name": full_name,
-            "phone": user.phone,
-            "bio": "",
-            "role": "user",
-            "created_at": datetime.now(timezone.utc).isoformat(),
-            "last_login": None,
-            "settings": {}
-        }
+        fallback_users[email_clean] = new_user
         user_id = email_clean
 
     return {
         "message": f"Account created successfully for {full_name}",
         "email": email_clean,
-        "user_id": user_id
+        "user_id": user_id,
     }
 
 
 @router.post("/login")
 @limiter.limit("10/minute")
 async def login(request: Request, user: UserLogin):
-    email_clean = user.email.lower().strip()
+    email_clean = _normalize_email(user.email)
+    _validate_password_bytes(user.password, min_chars=None, label="Password")
 
-    mongo_db = db_module.db
+    mongo_db = _require_db_or_dev_fallback()
     if mongo_db is not None:
-        db_user = await mongo_db["users"].find_one({"email": email_clean})
+        try:
+            db_user = await mongo_db["users"].find_one({"email": email_clean})
+        except Exception:
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="Account database unavailable",
+            )
     else:
         db_user = fallback_users.get(email_clean)
 
@@ -234,11 +377,27 @@ async def login(request: Request, user: UserLogin):
 
     now_iso = datetime.now(timezone.utc).isoformat()
     if mongo_db is not None:
-        await mongo_db["users"].update_one({"_id": db_user["_id"]}, {"$set": {"last_login": now_iso}})
+        try:
+            await mongo_db["users"].update_one({"_id": db_user["_id"]}, {"$set": {"last_login": now_iso}})
+        except Exception:
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="Account database unavailable",
+            )
     else:
         db_user["last_login"] = now_iso
 
-    access_token = create_access_token(email_clean)
+    token_version = _parse_token_version(
+        db_user.get("token_version"),
+        missing="token_version" not in db_user,
+        detail="Invalid account session state",
+    )
+    account_id = db_user.get("account_id")
+    access_token = create_access_token(
+        email_clean,
+        token_version=token_version,
+        account_id=account_id,
+    )
     refresh_token = create_refresh_token(email_clean)
 
     return {
@@ -253,12 +412,17 @@ async def login(request: Request, user: UserLogin):
 
 
 @router.get("/profile")
-async def get_profile(credentials: HTTPAuthorizationCredentials = Depends(bearer_scheme)):
-    email = verify_jwt_token(credentials.credentials)
-
-    mongo_db = db_module.db
+async def get_profile(identity: dict = Depends(require_user_jwt)):
+    email = identity["user"]
+    mongo_db = _require_db_or_dev_fallback()
     if mongo_db is not None:
-        db_user = await mongo_db["users"].find_one({"email": email})
+        try:
+            db_user = await mongo_db["users"].find_one({"email": email})
+        except Exception:
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="Account database unavailable",
+            )
     else:
         db_user = fallback_users.get(email)
 
@@ -274,18 +438,23 @@ async def get_profile(credentials: HTTPAuthorizationCredentials = Depends(bearer
             "created_at": db_user.get("created_at"),
             "last_login": db_user.get("last_login"),
             "role": db_user.get("role", "user"),
-            "settings": db_user.get("settings", {})
+            "settings": db_user.get("settings", {}),
         }
     }
 
 
 @router.post("/profile")
-async def update_profile(update_data: ProfileUpdate, credentials: HTTPAuthorizationCredentials = Depends(bearer_scheme)):
-    email = verify_jwt_token(credentials.credentials)
-
-    mongo_db = db_module.db
+async def update_profile(update_data: ProfileUpdate, identity: dict = Depends(require_user_jwt)):
+    email = identity["user"]
+    mongo_db = _require_db_or_dev_fallback()
     if mongo_db is not None:
-        db_user = await mongo_db["users"].find_one({"email": email})
+        try:
+            db_user = await mongo_db["users"].find_one({"email": email})
+        except Exception:
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="Account database unavailable",
+            )
     else:
         db_user = fallback_users.get(email)
 
@@ -310,16 +479,20 @@ async def update_profile(update_data: ProfileUpdate, credentials: HTTPAuthorizat
             settings_updates[field] = val
 
     if settings_updates:
-        current_settings = db_user.get("settings", {})
+        current_settings = dict(db_user.get("settings", {}))
         current_settings.update(settings_updates)
         updates["settings"] = current_settings
 
     if updates:
         if mongo_db is not None:
-            await mongo_db["users"].update_one({"_id": db_user["_id"]}, {"$set": updates})
-            db_user.update(updates)
-        else:
-            db_user.update(updates)
+            try:
+                await mongo_db["users"].update_one({"_id": db_user["_id"]}, {"$set": updates})
+            except Exception:
+                raise HTTPException(
+                    status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                    detail="Account database unavailable",
+                )
+        db_user.update(updates)
 
     return {
         "message": "Profile updated successfully",
@@ -329,7 +502,7 @@ async def update_profile(update_data: ProfileUpdate, credentials: HTTPAuthorizat
             "phone": db_user.get("phone"),
             "bio": db_user.get("bio", ""),
             "settings": db_user.get("settings", {}),
-        }
+        },
     }
 
 
@@ -340,14 +513,24 @@ class ChangePassword(BaseModel):
 
 @router.post("/change-password")
 @limiter.limit("10/minute")
-async def change_password(request: Request, data: ChangePassword, credentials: HTTPAuthorizationCredentials = Depends(bearer_scheme)):
-    email = verify_jwt_token(credentials.credentials)
-    if len(data.new_password) < 8:
-        raise HTTPException(status_code=400, detail="New password must be at least 8 characters")
+async def change_password(
+    request: Request,
+    data: ChangePassword,
+    identity: dict = Depends(require_user_jwt),
+):
+    email = identity["user"]
+    _validate_password_bytes(data.current_password, min_chars=None, label="Current password")
+    _validate_password_bytes(data.new_password, min_chars=8, label="New password")
 
-    mongo_db = db_module.db
+    mongo_db = _require_db_or_dev_fallback()
     if mongo_db is not None:
-        db_user = await mongo_db["users"].find_one({"email": email})
+        try:
+            db_user = await mongo_db["users"].find_one({"email": email})
+        except Exception:
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="Account database unavailable",
+            )
     else:
         db_user = fallback_users.get(email)
 
@@ -362,19 +545,41 @@ async def change_password(request: Request, data: ChangePassword, credentials: H
 
     new_hash = hash_password(data.new_password)
     if mongo_db is not None:
-        await mongo_db["users"].update_one({"_id": db_user["_id"]}, {"$set": {"password_hash": new_hash}})
+        try:
+            await mongo_db["users"].update_one(
+                {"_id": db_user["_id"]},
+                {"$set": {"password_hash": new_hash}, "$inc": {"token_version": 1}},
+            )
+        except Exception:
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="Account database unavailable",
+            )
     else:
         db_user["password_hash"] = new_hash
+        db_user["token_version"] = int(db_user.get("token_version", 0)) + 1
 
-    return {"status": "success", "message": "Password updated successfully"}
+    return {"status": "success", "message": "Password updated successfully. Please sign in again."}
 
 
 @router.delete("/profile")
-async def delete_profile(credentials: HTTPAuthorizationCredentials = Depends(bearer_scheme)):
-    email = verify_jwt_token(credentials.credentials)
-    mongo_db = db_module.db
+async def delete_profile(identity: dict = Depends(require_user_jwt)):
+    email = identity["user"]
+    mongo_db = _require_db_or_dev_fallback()
     if mongo_db is not None:
-        await mongo_db["users"].delete_one({"email": email})
+        try:
+            res = await mongo_db["users"].delete_one({"email": email})
+            if getattr(res, "deleted_count", 1) == 0:
+                raise HTTPException(status_code=404, detail="User not found")
+        except HTTPException:
+            raise
+        except Exception:
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="Account database unavailable",
+            )
     else:
+        if email not in fallback_users:
+            raise HTTPException(status_code=404, detail="User not found")
         fallback_users.pop(email, None)
     return {"status": "success", "message": "Account deleted permanently"}
