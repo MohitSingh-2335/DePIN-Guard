@@ -33,9 +33,20 @@ jobs:
       with:
         node-version: '20'
 
+    - name: Install frontend dependencies
+      working-directory: ./frontend
+      run: npm ci
+
+    - name: Test session isolation and request races
+      working-directory: ./frontend
+      shell: bash
+      run: |
+        node tests/test_session_isolation.mjs
+        node tests/test_async_fetch_races.mjs
+        node tests/test_two_tab_isolation.mjs
+
     - name: Build and Lint Frontend
       working-directory: ./frontend
       run: |
-        npm ci
         npm run build
         npm run lint
