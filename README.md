@@ -73,8 +73,8 @@ For optional model evaluation, install `ai-service/requirements.txt` and run `py
 
 ## Limitations
 
-- **Data Alignment:** Sensor telemetry and PLC data come from separate CSVs joined by row position because the PLC dataset has no timestamp column.
-- **Model Recall:** With a single shared threshold (`0.163046`) across 33 simulated nodes, held-out accuracy (`78.72%`) is only slightly above the always-normal baseline (`78.55%`) and drift recall is `17.96%`.
+- **Data alignment:** The [legacy replay](docs/data-card.md) pairs separate CSVs by row position. Sensor timestamps are in September 2026 (30 s, timezone unspecified). PLC `process_time` is in January 2026 (12 s, UTC+07:00). The 33 machine identities are simulated.
+- **Model recall:** The shared `0.163046` threshold missed 603 of 735 positive validation windows. Recall was `17.96%` across the combined labels, with `78.72%` accuracy against an always-normal baseline of `78.55%`.
 - **Audit Log Design:** Uses two-service Ed25519 signatures and SHA-256 hash chaining rather than a deployed Hyperledger Fabric network; Org 2 runs under least-privilege Neon role `depin_org2_writer` (`SELECT, INSERT` only, `ORG2_SKIP_DDL=true`, `ALLOW_PRODUCTION_RESET=false`) alongside append-only row triggers, and reference Go chaincode remains in `blockchain/` for documentation.
 
 ---
