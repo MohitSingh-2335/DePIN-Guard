@@ -61,4 +61,4 @@ The chronological training prefix has 13,824 rows. Only its 10,541 normal rows f
 
 IDs `Device-000` through `Device-032` and machine names are simulated. Senders stamp readings with current UTC time. A 5 s active send interval means roughly 165 s between visits to one ID in a 33-device cycle, before processing delays or idle periods. The model scores that device's recent arrivals. The training stream used consecutive joined rows. Neither a playback interval nor a browser refresh recreates source time.
 
-For a separate ten-channel diagnostic study and pump benchmark, see the [published offline experiment guide](https://github.com/MohitSingh-2335/DePIN-Guard/blob/f5173b8844d1a4c703e38ab55c7bde63e93f3733/ai-service/experiments/README.md). The application runs entirely from its bundled inputs.
+For a separate ten-channel diagnostic study and pump benchmark, see the [published offline experiment guide](https://github.com/MohitSingh-2335/DePIN-Guard/blob/95510c18863366e26dc2a2640d859553f1b17e8f/ai-service/experiments/README.md). The application runs entirely from its bundled inputs.
