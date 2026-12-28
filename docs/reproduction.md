@@ -139,6 +139,19 @@ With empty origins on loopback, relative requests can use [Vite proxies](../fron
 
 On 28 December 2026 a clean Windows checkout at `394a78d` ran with the 1 s interval and **volatile development mode**. A headless Chrome walkthrough reached signup, login, Dashboard, History detail, AI Analysis, Alerts, Blockchain verification and logout. All observed application API destinations were `http://127.0.0.1:8000`. One History detail showed 0.182363 above 0.163046. A later API snapshot had 15 scans, four flags, one active model, zero recent AI rows and zero alert rows. Verification checked Genesis and one Org 1 block with local integrity true and no truncation.
 
+A second **volatile development mode** capture on 28 December 2026 at `e5bf371` (`394a78d` application tree, 1 s local feeder, clean headless Chrome profile, disposable `Demo Operator` account) produced ten screenshots cataloged in [the current screenshot manifest](screenshots/current/README.md):
+
+| Step | Local volatile screenshot | Observed detail |
+|---|---|---|
+| Landing & sign-in | [01-landing.png](screenshots/current/01-landing.png), [02-login.png](screenshots/current/02-login.png) | Public stats (`33` labels, `33` flagged, `100.0%` non-5xx) and disabled Remember Me tab-session disclosure. |
+| Dashboard & fleet | [03-dashboard-overview.png](screenshots/current/03-dashboard-overview.png), [04-production-line-monitoring.png](screenshots/current/04-production-line-monitoring.png), [10-mobile-dashboard.png](screenshots/current/10-mobile-dashboard.png) | HTTP polling badge, mixed-fleet temperature chart, Line 2 6-channel cards in `kWh`, and responsive mobile layout. Label caveat: top pill reads `2-Org Signed` / `5.0s` / `PERSISTED/LIVE` even in unconfigured 1 s RAM mode. |
+| History & detail | [05-history.png](screenshots/current/05-history.png), [06-history-anomaly-detail.png](screenshots/current/06-history-anomaly-detail.png) | `171` scans, `36` flagged anomalies, SHA-256 digests, and `Device-032` modal (`0.188139` vs `0.163046`, heuristic `58.9%`). |
+| AI Analysis | [07-ai-analysis.png](screenshots/current/07-ai-analysis.png) | `1` live runtime LSTM, historical `78.72%` accuracy, and `OFFLINE RESEARCH ONLY` `DeviceGCN` card. Middle `recent_results` panel stays empty in RAM despite `54` flagged anomalies above. |
+| Local ledger | [08-blockchain-local-verify.png](screenshots/current/08-blockchain-local-verify.png) | `ORG1_ONLY`, `Local Integrity: Pass`, range `0–1`, `UNCONFIGURED` cross-check (local integrity only, not cross-peer sync). |
+| Security controls | [09-security-status.png](screenshots/current/09-security-status.png) | Six configured controls and STRIDE table under local `APP_ENV=dev` (no self-test executed). |
+
+The empty volatile `/fraud-alerts` view (`0` rows and `"System Secure"` despite `36` History flags) is omitted from the current gallery. See [the screenshot manifest](screenshots/current/README.md) for the persisted/hosted captures still needed.
+
 These counts depend on timing. No local MongoDB was listening, so persistence, restart recovery and populated database-backed panels remain unverified in this run. For persisted evidence use an isolated instance, repeat the walkthrough, restart the API with the same local configuration, sign in again and compare stored rows and block hashes. Record the revision, mode, date, expected and observed behavior. Redact identities, tokens, private connection details and browser storage.
 
 ## Shutdown
