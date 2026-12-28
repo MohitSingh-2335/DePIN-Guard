@@ -7,12 +7,12 @@ DePIN-Guard is a shared simulation. Accounts have separate profiles and browser 
 ## System architecture
 
 ```mermaid
-flowchart LR
+flowchart TD
   CSV["Two bundled CSVs"] --> Loader["Replay loader"]
   Loader --> Feeder["In-process feeder"]
   Loader --> CLI["Optional CLI sender"]
   CLI -->|Signed HTTP| API["Org 1 FastAPI"]
-  UI["React and Vite"] -->|Account requests and HTTP polling| API
+  UI["React and Vite"] -->|Accounts and polling| API
   API --> Pipeline["Telemetry pipeline"]
   Feeder --> Pipeline
   Files["Weights, scaler and cutoff"] --> Model["CPU LSTM"]
@@ -35,13 +35,13 @@ The feeder, detector, account routes and Org 1 writer share **one Python process
 
 ```mermaid
 flowchart TD
-  HTTP["POST process_data or process-data"] --> Gate{"Ingestion key or admin JWT?"}
+  HTTP["POST process_data or process-data"] --> Gate{"Key or admin?"}
   Gate -->|No| Reject["Reject request"]
   Gate -->|Yes| Payload["SensorData"]
   Loop["Built-in signed replay"] --> Payload
-  Payload --> Check{"Finite values, signature, time, ID and replay checks"}
+  Payload --> Check{"Valid signed reading?"}
   Check -->|Fail| Reject
-  Check -->|Pass| Store{"Database available or development mode?"}
+  Check -->|Pass| Store{"MongoDB or dev?"}
   Store -->|No| Unavailable["503"]
   Store -->|Yes| Scale["Scale six channels without clipping"]
   Scale --> Window["Append to device buffer and left-pad to 30"]
@@ -61,20 +61,20 @@ flowchart TD
 
 ```mermaid
 sequenceDiagram
-  participant U as Login page
-  participant A as Account API
-  participant S as Tab sessionStorage
-  participant P as Guard, Layout and Settings
-  participant F as Fetch wrappers
+  participant U as Login
+  participant A as API
+  participant S as Tab session
+  participant P as UI
+  participant F as Fetch
   U->>A: Submit credentials
-  A-->>U: Access token, refresh token and profile fields
-  U->>S: Create one session with a fresh ID
-  P->>S: Read token, profile and preferences on mount
-  P->>F: Request with session context
+  A-->>U: Tokens and identity
+  U->>S: Create tab session
+  P->>S: Read on mount
+  P->>F: Pass snapshot
   F->>A: Bearer access token
-  A->>A: Check identity, version and current role
+  A->>A: Check account
   A-->>F: Response
-  F->>S: Compare session ID and token
+  F->>S: Check ID and token
   alt Session replaced
     F-->>P: Ignore stale response
   else Current protected request returns 401
@@ -82,13 +82,13 @@ sequenceDiagram
     F-->>P: Redirect to login
   else Current response
     F-->>P: Return result
-    P->>S: Save profile or preferences for same session
+    P->>S: Save if current
   end
 ```
 
 - [Signup](../frontend/src/pages/SignupPage.jsx) calls `/signup` and navigates to [Login](../frontend/src/pages/LoginPage.jsx). Login uses `authFetch('/login')` and `createAuthSession`. [sessionAuth.js](../frontend/src/utils/sessionAuth.js) keeps the ID, access token, normalized identity, profile and preferences together under `depin_auth_session` in `sessionStorage`. Remember Me is disabled. Theme may be shared across tabs.
 - [App.jsx](../frontend/src/App.jsx) uses `PublicRoute`, `ProtectedRoute` and `SecurityProtectedRoute` to check token usability for navigation. [Layout](../frontend/src/components/layout/Layout.jsx) reads the current tab's user and clears that tab on logout. [Settings](../frontend/src/pages/SettingsPage.jsx) captures a session snapshot, loads `/profile`, rechecks ownership after asynchronous work and saves profile fields and local preferences against that snapshot. An independent login in another tab does not change the source read on remount.
-- [api.js](../frontend/src/utils/api.js) supplies `authenticatedFetch` for protected reads. It discards stale responses and clears the matching session on a current 401. [authApi.js](../frontend/src/utils/authApi.js) supplies `authFetch` for account calls. When given a snapshot, it rejects stale outgoing requests and drops stale responses. Account pages handle their own response status. A browser logout clears local state. It does not revoke a copied bearer token on the server.
+- [api.js](../frontend/src/utils/api.js) supplies `authenticatedFetch` for protected reads. It discards stale responses and clears the matching session on a current 401. [authApi.js](../frontend/src/utils/authApi.js) supplies `authFetch` for account calls. When given a snapshot, it rejects stale outgoing requests and drops stale responses. Account pages handle their own response status. Settings also sends supported profile and preference fields to the account API. Some display preferences stay local. A browser logout clears local state. It does not revoke a copied bearer token on the server.
 - [auth.py](../backend/routes/auth.py) normalizes email, hashes passwords with bcrypt (72-byte input ceiling), and issues HS256 access (60 min) and refresh (24 h) tokens. The browser has no automatic renewal flow. `validate_active_access_token` requires an access token, loads the account, compares `aid` and `ver` and uses the stored role. A missing legacy version defaults to zero. Booleans, negative values and non-integers fail with 401. Password changes advance the version. Deletion and account recreation invalidate the old identity.
 
 ### HTTP access boundaries
@@ -107,7 +107,7 @@ Account routes are mounted both at root and under `/api`. A frontend guard contr
 
 ### What refreshes
 
-The [landing page](../frontend/src/pages/LandingPage.jsx) reads public stats. [Dashboard](../frontend/src/pages/DashboardPage.jsx), [History](../frontend/src/pages/HistoryPage.jsx), [AI Analysis](../frontend/src/pages/AIAnalysisPage.jsx), [Anomaly Alerts](../frontend/src/pages/FraudReport.jsx) and [Blockchain](../frontend/src/pages/BlockchainPage.jsx) fetch page data over HTTP. `getRefreshIntervalMs` defaults to 6 s, accepts preferences of at least 5 s and returns null when auto-refresh is off. History fetches 200 rows per server window and displays 12 per page. Both history APIs cap a request at 250. Filtering the loaded window cannot search every stored row.
+The [landing page](../frontend/src/pages/LandingPage.jsx) reads public stats. [Dashboard](../frontend/src/pages/DashboardPage.jsx), [History](../frontend/src/pages/HistoryPage.jsx), [AI Analysis](../frontend/src/pages/AIAnalysisPage.jsx), [Anomaly Alerts](../frontend/src/pages/FraudReport.jsx) and [Blockchain](../frontend/src/pages/BlockchainPage.jsx) fetch page data over HTTP. `getRefreshIntervalMs` defaults to 6 s, accepts preferences of at least 5 s and returns null when auto-refresh is off. History fetches 200 rows per server window, refreshes only the first window automatically and displays 12 per page. Both history APIs cap a request at 250. Filtering the loaded window cannot search every stored row.
 
 [LiveChart](../frontend/src/components/LiveChart.jsx) independently checks every 6 s and asks for `/api/history?limit=1` after more than 5.5 s without an update. [stream.py](../backend/routes/stream.py) closes `/ws/live` with code 1008 outside development, rejects query tokens and requires a bearer header in development. Accepted connections are revalidated every five seconds. Browser operation uses polling.
 
@@ -131,12 +131,12 @@ flowchart TD
   Row["Sensor reading saved or accepted in RAM"] --> Flag{"Flagged?"}
   Flag -->|No| Done["No ledger work"]
   Flag -->|Yes| Alert["Attempt alert write"]
-  Alert --> Eligible{"HTTP or feeder cooldown elapsed?"}
+  Alert --> Eligible{"Eligible now?"}
   Eligible -->|No| Pending["Pending until an eligible anomaly"]
   Eligible -->|Yes| Batch["Gather distinct pending hashes and current hash"]
   Pending -.-> Batch
   Batch --> Sign["Org 1 signs proposal"]
-  Sign --> Remote{"Peer configured and valid commit returned?"}
+  Sign --> Remote{"Valid peer commit?"}
   Remote -->|Yes| Dual["Org 2 committed first"]
   Remote -->|No| Local["Org 1 signature only"]
   Local --> Block["Save Org 1 block"]
