@@ -17,6 +17,8 @@ Application source, dependencies, model and data artifacts and historical media 
 
 ---
 
+**Merge update · 28 December 2026.** [PR #6](https://github.com/MohitSingh-2335/DePIN-Guard/pull/6) merged into `main` at [88cf38a](https://github.com/MohitSingh-2335/DePIN-Guard/commit/88cf38a7b28f014cc9da2b5ae501cc37afacd6e0). The [main CI run](https://github.com/MohitSingh-2335/DePIN-Guard/actions/runs/52311603161) passed. Python recorded 57 passes and one optional scaler-parity skip. All 20 Node scenarios passed (5 session isolation, 5 request races, 10 two-tab isolation), along with compilation, frontend build and lint.
+
 ## PR #5 · Application correctness · 2026-12-28
 
 Merged [PR #5](https://github.com/MohitSingh-2335/DePIN-Guard/pull/5) at [`394a78d`](https://github.com/MohitSingh-2335/DePIN-Guard/commit/394a78d83df69a022fa07811dd98ff7967e97e61) from `a1c33da`.
