@@ -2,9 +2,14 @@
 
 DePIN-Guard is an industrial IoT simulation for investigating unusual readings and checking the integrity of the audit log. Users share a fleet of **33 simulated machines**. One PyTorch LSTM autoencoder scores replayed data at runtime, and a custom ledger records signed batches of anomalies.
 
+This began as a [four-person B.Tech capstone](#contributors-and-licensing). Mohit Singh led AI/ML and continued the work with AI assistance across engineering, testing, documentation and [offline research](#offline-research).
+
 [Hosted application](https://frontend-zeta-seven-1vermysdae.vercel.app/) · [Run locally](#run-locally) · [Screenshots](docs/screenshots/current/README.md) · [Architecture](docs/architecture.md) · [Repository](https://github.com/MohitSingh-2335/DePIN-Guard)
 
-**Hosted registration is restricted.** Use an existing account or try the local walkthrough with a disposable account.
+**Hosted dashboard access requires an authorized account. Public registration is restricted.** Explore the screenshots above or try the local walkthrough with a disposable account.
+
+- **Models and data** · [How the inputs were joined](docs/data-card.md) · [What the model missed](#what-the-model-detected) · [Rules versus LSTMs](docs/reports/ai_evaluation.md#when-did-simple-rules-compete-with-lstms)
+- **Engineering** · [Tab isolation and stale responses](docs/architecture.md#accounts-and-browser-sessions) · [Ledger verification](docs/architecture.md#local-and-cross-peer-verification) · [Regression checks](#verification-and-limits)
 
 ## Why did the pump trigger an alert?
 
@@ -63,13 +68,16 @@ A separate injection check reached **94% accuracy on 200 constructed examples** 
 
 **DeviceGCN** is a historical pure-PyTorch experiment that treated consecutive rows as graph nodes. It runs offline only.
 
-The [published studies](https://github.com/MohitSingh-2335/DePIN-Guard/blob/95510c18863366e26dc2a2640d859553f1b17e8f/ai-service/experiments/README.md) compared statistical baselines with LSTM reconstruction and forecasting on ten-channel sensor data and the separate SKAB pump benchmark. A synthetic virtual factory then modeled six connected components to study when two alarms belong to the same incident.
+- **Sensor data and SKAB.** A simple range rule held its own against reconstruction on ten-channel validation. On the SKAB pump testbed, better ranking did not guarantee better alerts at a training-derived cutoff. [Compare thresholds, errors and coverage](docs/reports/ai_evaluation.md#when-did-simple-rules-compete-with-lstms).
+- **Virtual factory.** The [component comparison](docs/reports/ai_evaluation.md#why-mix-rules-and-neural-detectors) explains why rules were retained for three components. [Correcting the incident labels](docs/reports/ai_evaluation.md#do-two-simulated-components-share-an-incident) changed which alarms counted as related.
+
+The [published studies](https://github.com/MohitSingh-2335/DePIN-Guard/blob/95510c18863366e26dc2a2640d859553f1b17e8f/ai-service/experiments/README.md) are separate from the application. [Inspect the frozen result files](https://github.com/MohitSingh-2335/DePIN-Guard/tree/95510c18863366e26dc2a2640d859553f1b17e8f/ai-service/experiments/results) or [check what reproduction requires](docs/reports/ai_evaluation.md#what-can-i-reproduce).
 
 With [timestamp-specific labels](https://github.com/MohitSingh-2335/DePIN-Guard/blob/95510c18863366e26dc2a2640d859553f1b17e8f/ai-service/experiments/results/virtual_factory_attribution_v2_summary.json), the [corrected comparison](https://github.com/MohitSingh-2335/DePIN-Guard/blob/95510c18863366e26dc2a2640d859553f1b17e8f/ai-service/experiments/results/virtual_factory_corrected_correlation_results.json) found that a non-graph neural network achieved higher pair F1 than a rule based on direct connections but produced more false alert episodes per simulated hour. These findings apply to synthetic validation. The [relational GNN and no-edge comparison](https://github.com/MohitSingh-2335/DePIN-Guard/blob/95510c18863366e26dc2a2640d859553f1b17e8f/ai-service/experiments/virtual_factory/GNN_CONTRACT.md) remains an unimplemented design.
 
 ## Verification and limits
 
-On 28 December 2026, all [58 Python tests and 20 Node scenarios](docs/reproduction.md#application-checks) passed locally with the AI dependencies installed. The Node suites exercise tab isolation and delayed requests. Compilation, frontend build and lint passed. [GitHub Actions](https://github.com/MohitSingh-2335/DePIN-Guard/actions/workflows/ci.yml) runs the three Node suites after `npm ci`. The backend-only install can skip the scaler parity test.
+On 28 December 2026, all [58 Python tests and 20 Node scenarios](docs/reproduction.md#application-checks) passed locally with the AI dependencies installed. The [two-tab regression](frontend/tests/test_two_tab_isolation.mjs#L100-L155) simulates reopening Settings after another account signs in. It checks that the first tab retains its identity and that a late response cannot replace a newer session. Compilation, frontend build and lint passed. [GitHub Actions](https://github.com/MohitSingh-2335/DePIN-Guard/actions/workflows/ci.yml) runs the three Node suites after `npm ci`. The backend-only install can skip the scaler parity test.
 
 - The verified local walkthrough used volatile storage. Dashboard labels can overstate persistence, peer reachability and replay timing. Empty alert lists can coexist with flags in History. The [gallery notes](docs/screenshots/current/README.md#reading-the-evidence) explain the discrepancies.
 - Replay, model buffers and ledger coordination are process-local. Deploy one API instance with one worker. A peer commit and a local write can diverge and require manual reconciliation.
@@ -80,5 +88,7 @@ See the [changelog](CHANGELOG.md) and [historical incident reports](docs/inciden
 ## Contributors and licensing
 
 The original capstone team had overlapping roles. **Mohit Singh** led AI/ML, **Priyanshu Sahu** worked on the backend and blockchain, **Prateek Kumar Singh** on authentication and security, and **Vineet Singh** on the frontend and IoT. Mohit continued maintaining the project after the capstone, with AI assistance for engineering, testing and documentation.
+
+Follow the work through [API and ledger hardening](https://github.com/MohitSingh-2335/DePIN-Guard/pull/3), [runtime simplification](https://github.com/MohitSingh-2335/DePIN-Guard/pull/4), [account and data corrections](https://github.com/MohitSingh-2335/DePIN-Guard/pull/5) and [documentation and CI](https://github.com/MohitSingh-2335/DePIN-Guard/pull/6). The separate research history includes [timestamp-specific attribution](https://github.com/MohitSingh-2335/DePIN-Guard/commit/b676502c85068f3a728b3502ce747151e0415b40) and [regression tests for the correction](https://github.com/MohitSingh-2335/DePIN-Guard/commit/7f6779db81eef3d0deef05030a895b5c94a88611).
 
 The [MIT license](LICENSE) covers project code. The replay uses datasets credited to Munawar Abbas and Ra'uf Fauzan Rambe. Both Kaggle listings specify Apache 2.0. The [data card](docs/data-card.md) links the sources and explains their terms, units and preprocessing.
