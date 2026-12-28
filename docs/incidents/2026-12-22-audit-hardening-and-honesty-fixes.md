@@ -41,3 +41,7 @@ Iterative college capstone additions mixed dev fallbacks with production startup
   - Neon PostgreSQL: `PG_RULES: []`, `PG_TRIGGERS: ['trg_prevent_ledger_delete', 'trg_prevent_ledger_update']`.
   - Frontend root: `200`.
 - **Known Limitations:** Live authenticated browser negative tests (e.g., ordinary user `403` on reset/export, refresh token `401`) remain quick manual checks; PostgreSQL row triggers do not block `TRUNCATE`; `DeviceGCN` remains in the 5-minute backend scheduler until a separate cleanup PR; `docs/screenshots/` still shows pre-`v1.4.0` UI labels until recaptured.
+
+## Post-publication correction identified on 2026-12-26
+
+The observation in the third problem entry above confused the absence of a field named `timestamp` with the absence of time information. The PLC file has an ISO 8601 `process_time` column covering January 2026 at 12-second intervals in UTC+07:00. The sensor timestamps cover September 2026 at 30-second intervals with no timezone specified. Their positional pairing is a simulation convention. See the [data card](../data-card.md) for the source names, units and limits of that comparison. The original observation and historical measurements are preserved above.
