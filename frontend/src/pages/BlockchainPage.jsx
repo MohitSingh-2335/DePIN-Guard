@@ -90,10 +90,8 @@ const BlockchainPage = () => {
 
   const formatStatusLabel = (status) => {
     if (!status) return 'Recorded';
-    if (status === 'dual_signed') return 'Dual-Signed (Not Checked)';
-    if (status === 'consortium_verified') return 'Dual-Signed (Legacy Label)';
-    if (status === 'local_only_org1') return 'Org 1 Local Only';
-    if (status === 'pending_org2_endorsement') return 'Org 1 Signed (Legacy Label)';
+    if (status === 'dual_signed' || status === 'consortium_verified') return 'Dual-Signed (2-Org)';
+    if (status === 'local_only_org1' || status === 'pending_org2_endorsement') return 'Org 1 Local Only';
     return status;
   };
 
@@ -203,6 +201,9 @@ const BlockchainPage = () => {
             <p className="empty-state">No blocks found on the network.</p>
           ) : (
             <>
+              <div style={{ color: '#94a3b8', fontSize: '0.82rem', marginBottom: '12px' }}>
+                Showing latest {blocks.length} of {stats.totalBlocks.toLocaleString()} blocks
+              </div>
               <div className="blocks-list">
                 {pagedBlocks.map((block, idx) => (
                   <div key={block.hash || block.id || idx} className="block-card">
