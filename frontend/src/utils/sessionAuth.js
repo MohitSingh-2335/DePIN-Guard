@@ -57,6 +57,7 @@ const readTabSession = () => {
       full_name: parsed.full_name ? String(parsed.full_name) : '',
       phone: parsed.phone ? String(parsed.phone) : '',
       bio: parsed.bio ? String(parsed.bio) : '',
+      role: String(parsed.role || 'user').trim().toLowerCase() || 'user',
       preferences: (parsed.preferences && typeof parsed.preferences === 'object') ? parsed.preferences : {},
     };
   } catch {
@@ -98,7 +99,7 @@ export const isSessionCurrent = (snapshot) => {
   return s.sessionId === snapshot.sessionId && s.token === snapshot.token;
 };
 
-export const createAuthSession = ({ token, email = '', full_name = '', phone = '', bio = '' } = {}) => {
+export const createAuthSession = ({ token, email = '', full_name = '', phone = '', bio = '', role = 'user' } = {}) => {
   if (!token) return null;
   purgeLegacyAuthKeys();
   const normalizedEmail = String(email || '').trim().toLowerCase();
@@ -109,6 +110,7 @@ export const createAuthSession = ({ token, email = '', full_name = '', phone = '
     full_name: full_name ? String(full_name) : '',
     phone: phone ? String(phone) : '',
     bio: bio ? String(bio) : '',
+    role: String(role || 'user').trim().toLowerCase() || 'user',
     preferences: {},
   };
   writeTabSession(session);
@@ -118,6 +120,8 @@ export const createAuthSession = ({ token, email = '', full_name = '', phone = '
     email: session.email,
   };
 };
+
+export const isDemoSession = () => readTabSession()?.role === 'demo';
 
 export const storeAuthToken = (token) => {
   createAuthSession({ token });
