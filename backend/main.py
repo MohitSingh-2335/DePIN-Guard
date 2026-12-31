@@ -53,6 +53,7 @@ from routes.stream import (
 from routes.fraud import router as fraud_router
 from routes.security import router as security_router
 from routes.auth import (
+    is_demo_bearer_token,
     limiter,
     require_admin_jwt,
     require_user_jwt,
@@ -383,13 +384,45 @@ except ImportError as e:
     BLOCKCHAIN_ACTIVE = False
     print(f"Blockchain mode: Org1 SHA-256 Hash-Chain Ledger ({e})")
 
+_org2_probe_task: Optional[asyncio.Task] = None
+_org2_probe_last_attempt: float = 0.0
+ORG2_PROBE_COOLDOWN_SECONDS = float(os.getenv("FABRIC_PROBE_COOLDOWN_SECONDS", "30.0"))
+
+
+async def _run_org2_initial_probe() -> None:
+    try:
+        # Always keep force_refresh=False so Org 2 serves /health without waking Neon DB.
+        await asyncio.to_thread(fabric_client.network_status, False)
+    except asyncio.CancelledError:
+        raise
+    except Exception as exc:
+        print(f"[ConsortiumClient] Background probe notice ({type(exc).__name__})")
+
+
+def _schedule_org2_probe_if_needed() -> None:
+    global _org2_probe_task, _org2_probe_last_attempt
+    if not (BLOCKCHAIN_ACTIVE and fabric_client is not None and fabric_client.is_configured()):
+        return
+    if fabric_client.has_cached_status():
+        return
+    if _org2_probe_task is not None and not _org2_probe_task.done():
+        return
+    now = _time.monotonic()
+    if _org2_probe_last_attempt > 0.0 and (now - _org2_probe_last_attempt) < ORG2_PROBE_COOLDOWN_SECONDS:
+        return
+    _org2_probe_last_attempt = now
+    _org2_probe_task = asyncio.create_task(_run_org2_initial_probe())
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    global _org2_probe_task, _org2_probe_last_attempt
     await connect_to_mongo()
     print("MongoDB connection check complete.")
     await _setup_system_state()
 
     feeder_task = asyncio.create_task(autonomous_feeder_loop())
+    _schedule_org2_probe_if_needed()
 
     yield
 
@@ -398,6 +431,15 @@ async def lifespan(app: FastAPI):
         await feeder_task
     except asyncio.CancelledError:
         pass
+
+    if _org2_probe_task is not None and not _org2_probe_task.done():
+        _org2_probe_task.cancel()
+        try:
+            await _org2_probe_task
+        except asyncio.CancelledError:
+            pass
+    _org2_probe_task = None
+    _org2_probe_last_attempt = 0.0
 
     await close_mongo_connection()
     print("[Backend] Stopped cleanly")
@@ -512,8 +554,9 @@ if not http_logger.handlers:
 async def audit_logger(request: Request, call_next):
     start = _time.time()
     response = await call_next(request)
-    if request.url.path not in ("/", "/health", "/ready", "/api/health", "/favicon.ico"):
-        mark_viewer_activity()
+    if request.url.path not in ("/", "/health", "/ready", "/api/health", "/favicon.ico", "/demo-login", "/api/demo-login"):
+        if not is_demo_bearer_token(request.headers.get("Authorization", "")):
+            mark_viewer_activity()
     record_request_health(response.status_code)
     duration = (_time.time() - start) * 1000
     http_logger.info(
@@ -616,11 +659,13 @@ def read_root():
 
 
 @app.get("/health")
-def health_check():
+async def health_check():
     """Neon-safe health summary using cached Org 2 status (never triggers live Neon pings)."""
     blockchain_status = {"ready": False, "reason": "peer client unavailable", "cache_age_seconds": None}
     org2_configured = bool(fabric_client is not None and fabric_client.is_configured())
     if BLOCKCHAIN_ACTIVE and fabric_client is not None:
+        if org2_configured and not fabric_client.has_cached_status():
+            _schedule_org2_probe_if_needed()
         blockchain_status = fabric_client.get_cached_status()
     public_peer_status = {
         k: blockchain_status[k]
@@ -652,14 +697,15 @@ def health_check():
 
 
 @app.get("/ready")
-def readiness_check():
+async def readiness_check():
     """Machine-readable readiness probe; returns 503 when production MongoDB is disconnected."""
     org2_configured = bool(fabric_client is not None and fabric_client.is_configured())
-    blockchain_status = (
-        fabric_client.get_cached_status()
-        if (BLOCKCHAIN_ACTIVE and fabric_client is not None)
-        else {"ready": False, "reason": "peer client unavailable", "cache_age_seconds": None}
-    )
+    if BLOCKCHAIN_ACTIVE and fabric_client is not None:
+        if org2_configured and not fabric_client.has_cached_status():
+            _schedule_org2_probe_if_needed()
+        blockchain_status = fabric_client.get_cached_status()
+    else:
+        blockchain_status = {"ready": False, "reason": "peer client unavailable", "cache_age_seconds": None}
     mongo_ok = is_mongo_connected()
     org2_ready = bool(blockchain_status.get("ready")) if org2_configured else None
     ready = bool(mongo_ok or _is_dev())
