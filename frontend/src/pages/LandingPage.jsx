@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { BACKEND_URL } from '../utils/api';
+import { createAuthSession } from '../utils/sessionAuth';
 import './LandingPage.css';
 
 const FEATURES = [
@@ -31,6 +32,8 @@ const LandingPage = () => {
   const [stats, setStats]               = useState({ devices: 0, threats: 0, uptime: null });
   const [statsError, setStatsError]     = useState(false);
   const [loading, setLoading]           = useState(true);
+  const [demoLoading, setDemoLoading]   = useState(false);
+  const [demoError, setDemoError]       = useState('');
   const [menuOpen, setMenuOpen]         = useState(false);
 
   useEffect(() => {
@@ -89,6 +92,30 @@ const LandingPage = () => {
     document.getElementById(id)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
   };
 
+  const handleDemoLogin = async () => {
+    setDemoLoading(true);
+    setDemoError('');
+    try {
+      const res = await fetch(`${BACKEND_URL}/api/demo-login`, { method: 'POST' });
+      if (!res.ok) {
+        const errData = await res.json().catch(() => ({}));
+        throw new Error(errData.detail || 'Read-only demo is currently unavailable.');
+      }
+      const data = await res.json();
+      createAuthSession({
+        token: data.access_token,
+        email: data.user_email,
+        full_name: data.full_name || 'Demo Reviewer',
+        role: data.role || 'demo',
+      });
+      navigate('/dashboard');
+    } catch (err) {
+      setDemoError(err.message || 'Could not start demo session.');
+    } finally {
+      setDemoLoading(false);
+    }
+  };
+
   const docsBaseUrl = BACKEND_URL || 'https://depin-guard-backend-nsvs.onrender.com';
 
   return (
@@ -117,7 +144,9 @@ const LandingPage = () => {
           </div>
           <div className="lp-nav-actions">
             <button className="lp-btn-ghost" onClick={() => navigate('/login')}>Login</button>
-            <button className="lp-btn-primary" onClick={() => navigate('/signup')}>Get Started</button>
+            <button className="lp-btn-primary" onClick={handleDemoLogin} disabled={demoLoading}>
+              {demoLoading ? 'Waking up server...' : 'View Read-Only Demo'}
+            </button>
           </div>
           <button className="lp-hamburger" onClick={() => setMenuOpen(!menuOpen)}>
             <span className={menuOpen ? 'open' : ''}/><span className={menuOpen ? 'open' : ''}/><span className={menuOpen ? 'open' : ''}/>
@@ -131,7 +160,9 @@ const LandingPage = () => {
             <button className="lp-mobile-link" onClick={() => handleNavClick('contact')}>Contact</button>
             <div className="lp-mobile-actions">
               <button className="lp-btn-ghost" onClick={() => navigate('/login')}>Login</button>
-              <button className="lp-btn-primary" onClick={() => navigate('/signup')}>Get Started</button>
+              <button className="lp-btn-primary" onClick={handleDemoLogin} disabled={demoLoading}>
+                {demoLoading ? 'Waking up server...' : 'View Read-Only Demo'}
+              </button>
             </div>
           </div>
         )}
@@ -148,12 +179,16 @@ const LandingPage = () => {
           </h1>
           <p className="lp-hero-desc">
             One PyTorch LSTM autoencoder flags unusual readings for review. A signed audit log records batches of alerts.
-            The hosted dashboard requires an authorized account. Public registration is restricted.
+            Use the 1-click read-only demo below, or sign in with an authorized account. Public registration is closed.
           </p>
           <div className="lp-hero-btns">
-            <a className="lp-btn-cta" href="https://github.com/MohitSingh-2335/DePIN-Guard/blob/main/docs/screenshots/current/README.md">View Screenshots</a>
+            <button className="lp-btn-cta" onClick={handleDemoLogin} disabled={demoLoading}>
+              {demoLoading ? 'Waking up server...' : 'View Read-Only Demo'}
+            </button>
+            <a className="lp-btn-ghost-hero" href="https://github.com/MohitSingh-2335/DePIN-Guard/blob/main/docs/screenshots/current/README.md">View Screenshots</a>
             <button className="lp-btn-ghost-hero" onClick={() => navigate('/login')}>Sign in to Dashboard</button>
           </div>
+          {demoError && <p role="alert" style={{ color: '#fca5a5', marginTop: '0.75rem', fontSize: '0.9rem' }}>{demoError}</p>}
           <div className="lp-stats">
             <div className="lp-stat">
               <div className="lp-stat-num">{loading && stats.devices === 0 ? '...' : `${stats.devices.toLocaleString()}`}</div>
