@@ -8,6 +8,7 @@ const LoginPage = () => {
   const navigate = useNavigate();
   const [formData, setFormData] = useState({ email: '', password: '' });
   const [isLoading, setIsLoading] = useState(false);
+  const [demoLoading, setDemoLoading] = useState(false);
   const [error, setError] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [fieldErrors, setFieldErrors] = useState({});
@@ -65,6 +66,7 @@ const LoginPage = () => {
         full_name: data.full_name || normalizedEmail,
         phone: data.phone || '',
         bio: data.bio || '',
+        role: data.role || 'user',
       });
 
       navigate('/dashboard');
@@ -73,6 +75,30 @@ const LoginPage = () => {
       setError(err.message || 'Login failed. Please try again.');
     } finally {
       setIsLoading(false);
+    }
+  };
+
+  const handleDemoLogin = async () => {
+    setDemoLoading(true);
+    setError('');
+    try {
+      const response = await authFetch('/demo-login', { method: 'POST' });
+      if (!response.ok) {
+        const errData = await response.json().catch(() => ({}));
+        throw new Error(errData.detail || 'Read-only demo is currently unavailable.');
+      }
+      const data = await response.json();
+      createAuthSession({
+        token: data.access_token,
+        email: data.user_email,
+        full_name: data.full_name || 'Demo Reviewer',
+        role: data.role || 'demo',
+      });
+      navigate('/dashboard');
+    } catch (err) {
+      setError(err.message || 'Could not start demo session.');
+    } finally {
+      setDemoLoading(false);
     }
   };
 
@@ -147,15 +173,21 @@ const LoginPage = () => {
               </span>
             </div>
 
-            <button type="submit" className="submit-button" disabled={isLoading}>
+            <button type="submit" className="submit-button" disabled={isLoading || demoLoading}>
               {isLoading ? 'Signing in...' : 'Login to Dashboard'}
+            </button>
+            <button
+              type="button"
+              className="submit-button"
+              onClick={handleDemoLogin}
+              disabled={isLoading || demoLoading}
+              style={{ marginTop: '0.6rem', background: 'rgba(14, 165, 233, 0.16)', border: '1px solid rgba(56, 189, 248, 0.4)', color: '#e0f2fe' }}
+            >
+              {demoLoading ? 'Waking up server...' : 'View Read-Only Demo'}
             </button>
           </form>
 
           <div className="auth-footer">
-            <p className="footer-text">
-              Don't have an account? <Link to="/signup" className="footer-link">Sign up free</Link>
-            </p>
             <p className="footer-text" style={{ marginTop: '0.5rem' }}>
               <Link to="/" className="footer-link">← Back to Home</Link>
             </p>
