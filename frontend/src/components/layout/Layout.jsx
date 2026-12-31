@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
-import { clearAuthStorage, getCurrentUser } from '../../utils/sessionAuth';
+import { clearAuthStorage, getCurrentUser, isDemoSession } from '../../utils/sessionAuth';
 import Footer from './Footer';
 import './Layout.css';
 
@@ -70,15 +70,19 @@ const Layout = ({ children }) => {
   }, []);
 
   const currentUser = getCurrentUser();
+  const isDemo    = isDemoSession();
   const userName  = currentUser?.full_name || 'Signed-in User';
   const userEmail = currentUser?.email || '';
+  const visibleSearchPages = isDemo
+    ? SEARCH_PAGES.filter(page => page.path !== '/security' && page.path !== '/settings')
+    : SEARCH_PAGES;
 
   const handleSearch = (e) => {
     e.preventDefault();
     const q = searchQuery.toLowerCase().trim();
     if (!q) return;
 
-    const match = SEARCH_PAGES.find(page =>
+    const match = visibleSearchPages.find(page =>
       page.keywords.some(kw => q.includes(kw))
     );
 
@@ -190,7 +194,7 @@ const Layout = ({ children }) => {
             </form>
 
             <div className="search-quick-links">
-              {SEARCH_PAGES.map(page => (
+              {visibleSearchPages.map(page => (
                 <button
                   key={page.path}
                   className="search-quick-btn"
@@ -234,9 +238,11 @@ const Layout = ({ children }) => {
             </button>
             {profileOpen && (
               <div className="profile-dropdown">
-                <button className="profile-menu-item" onClick={() => { navigate('/settings'); setProfileOpen(false); }}>
-                  Profile
-                </button>
+                {!isDemo && (
+                  <button className="profile-menu-item" onClick={() => { navigate('/settings'); setProfileOpen(false); }}>
+                    Profile
+                  </button>
+                )}
                 <button className="profile-menu-item logout-item" onClick={handleLogout}>
                   Logout
                 </button>
@@ -250,7 +256,9 @@ const Layout = ({ children }) => {
 
       <aside className={`sidebar ${sidebarOpen ? 'sidebar-open' : ''}`}>
         <nav className="sidebar-nav">
-          {navItems.map((item) => (
+          {navItems
+            .filter((item) => !isDemo || (item.path !== '/security' && item.path !== '/settings'))
+            .map((item) => (
             <Link
               key={item.path}
               to={item.path}
@@ -278,6 +286,22 @@ const Layout = ({ children }) => {
       </aside>
 
       <main className="main-content">
+        {isDemo && (
+          <div
+            role="status"
+            style={{
+              background: 'rgba(14, 165, 233, 0.12)',
+              border: '1px solid rgba(56, 189, 248, 0.35)',
+              color: '#bae6fd',
+              padding: '8px 14px',
+              borderRadius: '8px',
+              marginBottom: '12px',
+              fontSize: '0.85rem',
+            }}
+          >
+            Read-Only Demo Mode: viewing simulated telemetry without modifying accounts, ledger state, or security settings.
+          </div>
+        )}
         {children}
         <Footer />
       </main>
