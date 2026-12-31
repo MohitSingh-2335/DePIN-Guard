@@ -82,6 +82,7 @@ export default function LiveChart({ onConnect, onData, initialData = [] }) {
   const lastSeenKeyRef = useRef('');
   const retryTimeoutRef = useRef(null);
   const pollIntervalRef = useRef(null);
+  const hasSeededRef = useRef(false);
   const isComponentMounted = useRef(true);
 
   // Store parent callbacks in refs so WebSocket and poll effects never reconnect on parent re-renders
@@ -134,9 +135,10 @@ export default function LiveChart({ onConnect, onData, initialData = [] }) {
     onDataRef.current?.(normalized);
   }, []);
 
-  // Seed once with initial MongoDB history from Dashboard
+  // Seed once with initial MongoDB history from Dashboard, merging any early polled frame
   useEffect(() => {
-    if (data.length === 0 && initialData && initialData.length > 0) {
+    if (!hasSeededRef.current && initialData && initialData.length > 0) {
+      hasSeededRef.current = true;
       const seeded = [...initialData]
         .slice(0, MAX_POINTS)
         .reverse()
@@ -155,11 +157,30 @@ export default function LiveChart({ onConnect, onData, initialData = [] }) {
           confidence: r.confidence,
           is_anomaly: r.status === 'critical' || r.anomaly === 1,
           status: r.status || 'normal',
+          status_short: r.status_short,
+          timestamp: r.timestamp || '',
           time_label: r.timestamp ? formatUtcTimestamp(r.timestamp, false) : r.time || 'Synced',
         }));
-      setData(seeded);
+
+      const itemKey = (item) => String(item.id || `${item.device_id}:${item.timestamp}:${item.temperature}`);
+      setData((prev) => {
+        const merged = [];
+        const seen = new Set();
+        for (const item of [...seeded, ...prev]) {
+          const key = itemKey(item);
+          if (!seen.has(key)) {
+            seen.add(key);
+            merged.push(item);
+          }
+        }
+        const trimmed = merged.slice(-MAX_POINTS);
+        if (trimmed.length > 0 && !lastSeenKeyRef.current) {
+          lastSeenKeyRef.current = itemKey(trimmed[trimmed.length - 1]);
+        }
+        return trimmed;
+      });
     }
-  }, [initialData, data.length]);
+  }, [initialData]);
 
   // Clear any legacy cached cross-session frame storage from older builds
   useEffect(() => {
@@ -250,6 +271,7 @@ export default function LiveChart({ onConnect, onData, initialData = [] }) {
       if (retryTimeoutRef.current) clearTimeout(retryTimeoutRef.current);
       if (pollIntervalRef.current) clearInterval(pollIntervalRef.current);
       if (wsRef.current) wsRef.current.close();
+      hasSeededRef.current = false;
       setData([]);
     };
   }, [ingestTelemetry]);
