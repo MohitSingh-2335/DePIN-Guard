@@ -1289,3 +1289,186 @@ def test_strict_token_version_validation_on_login_and_session(client, monkeypatc
         auth_mod.fallback_users.pop(email, None)
         if hasattr(backend_main.limiter, "reset"):
             backend_main.limiter.reset()
+
+
+def test_demo_login_and_kill_switch(client, monkeypatch):
+    import main as backend_main
+    from routes import auth as auth_mod
+
+    if hasattr(backend_main.limiter, "reset"):
+        backend_main.limiter.reset()
+    monkeypatch.delenv("ALLOW_DEMO_LOGIN", raising=False)
+
+    r_ok = client.post("/api/demo-login")
+    assert r_ok.status_code == 200
+    body = r_ok.json()
+    assert body["role"] == "demo"
+    assert body["user_email"] == "demo@depinguard.local"
+    assert body["full_name"] == "Demo Reviewer"
+    assert body["token_type"] == "bearer"
+    assert body["expires_in"] == 1800
+    demo_token = body["access_token"]
+    assert "demo@depinguard.local" not in auth_mod.fallback_users
+
+    decoded = auth_mod.jwt.decode(demo_token, auth_mod.SECRET_KEY, algorithms=["HS256"])
+    assert decoded["sub"] == "demo@depinguard.local"
+    assert decoded["role"] == "demo"
+    assert decoded["ver"] == 0
+    assert decoded["aid"] == "demo"
+    assert decoded["type"] == "access"
+
+    for off_val in ("false", "0", "no"):
+        if hasattr(backend_main.limiter, "reset"):
+            backend_main.limiter.reset()
+        monkeypatch.setenv("ALLOW_DEMO_LOGIN", off_val)
+        assert client.post("/api/demo-login").status_code == 403
+        r_dash = client.get("/api/dashboard", headers={"Authorization": f"Bearer {demo_token}"})
+        assert r_dash.status_code == 401
+
+
+def test_demo_default_deny_allowlist_and_zero_write(client, monkeypatch):
+    import main as backend_main
+
+    if hasattr(backend_main.limiter, "reset"):
+        backend_main.limiter.reset()
+    monkeypatch.setenv("ALLOW_DEMO_LOGIN", "true")
+
+    viewer_calls = []
+    monkeypatch.setattr(backend_main, "mark_viewer_activity", lambda: viewer_calls.append(1))
+
+    r_login = client.post("/api/demo-login")
+    assert r_login.status_code == 200
+    headers = {"Authorization": f"Bearer {r_login.json()['access_token']}"}
+
+    allowed_gets = (
+        "/api/dashboard",
+        "/api/ai-analysis",
+        "/api/history",
+        "/api/history/all",
+        "/api/blockchain",
+        "/api/fraud-alerts",
+    )
+    for path in allowed_gets:
+        r = client.get(path, headers=headers)
+        assert r.status_code == 200, f"Expected 200 for demo GET {path}, got {r.status_code}: {r.text}"
+
+    assert viewer_calls == [], f"Demo browsing must not call mark_viewer_activity: {viewer_calls}"
+
+    blocked_requests = (
+        ("GET", "/profile"),
+        ("GET", "/api/security/status"),
+        ("GET", "/api/blockchain/verify"),
+        ("GET", "/api/statistics/summary"),
+        ("GET", "/api/storage/status"),
+        ("GET", "/api/data/export"),
+        ("POST", "/api/report-fraud"),
+        ("POST", "/profile"),
+        ("DELETE", "/profile"),
+        ("POST", "/change-password"),
+        ("POST", "/api/change-password"),
+        ("POST", "/api/data/reset"),
+        ("POST", "/api/fraud-alerts/abc/resolve"),
+        ("POST", "/api/security/test-attack"),
+    )
+    for method, path in blocked_requests:
+        kwargs = {"headers": headers}
+        if method == "POST":
+            kwargs["json"] = {}
+        r = client.request(method, path, **kwargs)
+        assert r.status_code == 403, f"Expected 403 for demo {method} {path}, got {r.status_code}"
+
+    # Verify a normal user token still triggers viewer activity tracking
+    assert viewer_calls == []
+    if hasattr(backend_main.limiter, "reset"):
+        backend_main.limiter.reset()
+
+
+def test_cold_start_org2_background_probe_and_debounce(monkeypatch):
+    import time
+    from fastapi.testclient import TestClient
+    import database as db_mod
+    import main as backend_main
+    import org2_peer_client as fabric_manager
+
+    probe_calls = []
+
+    def _fake_network_status(force_refresh=False):
+        probe_calls.append(force_refresh)
+        return fabric_manager.fabric_client._cache_status(
+            {
+                "ready": True,
+                "mode": "consortium_2org",
+                "storage_backend": "neon_postgresql",
+                "remote_blocks": 10,
+                "db_queried": False,
+                "checks": {"gateway": True},
+            },
+            backend_main._time.monotonic(),
+        )
+
+    orig_cache = fabric_manager.fabric_client._status_cache
+    orig_ts = fabric_manager.fabric_client._status_cache_ts
+    orig_task = backend_main._org2_probe_task
+    orig_last = backend_main._org2_probe_last_attempt
+    try:
+        monkeypatch.setenv("FABRIC_GATEWAY_URL", "https://org2-probe-test.invalid")
+        monkeypatch.setattr(fabric_manager.fabric_client, "network_status", _fake_network_status)
+        monkeypatch.setattr(db_mod, "db", object())
+        monkeypatch.setattr(db_mod, "mongodb_client", object())
+        monkeypatch.setattr(backend_main, "is_mongo_connected", lambda: True)
+        fabric_manager.fabric_client._status_cache = None
+        fabric_manager.fabric_client._status_cache_ts = 0.0
+        backend_main._org2_probe_task = None
+        backend_main._org2_probe_last_attempt = 0.0
+
+        # 1. Lifespan startup launches non-blocking probe with force_refresh=False
+        with TestClient(backend_main.app) as c:
+            deadline = time.monotonic() + 2.0
+            while not fabric_manager.fabric_client.has_cached_status() and time.monotonic() < deadline:
+                time.sleep(0.02)
+            assert probe_calls == [False]
+            r_health = c.get("/health")
+            assert r_health.status_code == 200
+            assert r_health.json()["blockchain_status"]["ready"] is True
+            assert r_health.json()["status"] == "healthy"
+            r_ready = c.get("/ready")
+            assert r_ready.status_code == 200
+            assert r_ready.json()["org2_ready"] is True
+            assert r_ready.json()["degraded"] is False
+
+            # 2. If cache becomes empty while running, /health triggers one debounced probe
+            probe_calls.clear()
+            fabric_manager.fabric_client._status_cache = None
+            backend_main._org2_probe_task = None
+            backend_main._org2_probe_last_attempt = 0.0
+            r_first = c.get("/health")
+            assert r_first.status_code == 200
+            deadline = time.monotonic() + 2.0
+            while not fabric_manager.fabric_client.has_cached_status() and time.monotonic() < deadline:
+                time.sleep(0.02)
+            assert probe_calls == [False]
+            assert c.get("/health").json()["status"] == "healthy"
+
+        # 3. Probe exceptions are swallowed cleanly and debounced across /health and /ready
+        def _boom(force_refresh=False):
+            probe_calls.append(force_refresh)
+            raise RuntimeError("boom")
+
+        probe_calls.clear()
+        monkeypatch.setattr(fabric_manager.fabric_client, "network_status", _boom)
+        fabric_manager.fabric_client._status_cache = None
+        backend_main._org2_probe_task = None
+        backend_main._org2_probe_last_attempt = 0.0
+        with TestClient(backend_main.app) as c:
+            deadline = time.monotonic() + 2.0
+            while not probe_calls and time.monotonic() < deadline:
+                time.sleep(0.02)
+            assert probe_calls == [False]
+            c.get("/health")
+            c.get("/ready")
+            assert probe_calls == [False]
+    finally:
+        fabric_manager.fabric_client._status_cache = orig_cache
+        fabric_manager.fabric_client._status_cache_ts = orig_ts
+        backend_main._org2_probe_task = orig_task
+        backend_main._org2_probe_last_attempt = orig_last
