@@ -9,7 +9,7 @@ import HistoryPage from './pages/HistoryPage';
 import SettingsPage from './pages/SettingsPage';
 import LandingPage from './pages/LandingPage';
 import FraudReport from './pages/FraudReport';
-import { getStoredToken, clearAuthStorage } from './utils/sessionAuth';
+import { getStoredToken, clearAuthStorage, isDemoSession } from './utils/sessionAuth';
 import SecurityPage from './pages/SecurityPage';
 
 // Log environment configuration
@@ -84,11 +84,14 @@ class ErrorBoundary extends React.Component {
   }
 }
 
-const ProtectedRoute = ({ children }) => {
+const ProtectedRoute = ({ children, blockDemo = false }) => {
   const token = getStoredToken();
   if (!isTokenUsable(token)) {
     clearAuthStorage();
     return <Navigate to="/login" replace />;
+  }
+  if (blockDemo && isDemoSession()) {
+    return <Navigate to="/dashboard" replace />;
   }
   return children;
 };
@@ -98,6 +101,9 @@ const SecurityProtectedRoute = ({ children }) => {
   if (!isTokenUsable(token)) {
     clearAuthStorage();
     return <Navigate to="/login" replace />;
+  }
+  if (isDemoSession()) {
+    return <Navigate to="/dashboard" replace />;
   }
   return children;
 };
@@ -139,7 +145,7 @@ function App() {
             <ProtectedRoute><HistoryPage /></ProtectedRoute>
           } />
           <Route path="/settings" element={
-            <ProtectedRoute><SettingsPage /></ProtectedRoute>
+            <ProtectedRoute blockDemo><SettingsPage /></ProtectedRoute>
           } />
           <Route path="/fraud-alerts" element={
             <ProtectedRoute><FraudReport /></ProtectedRoute>
