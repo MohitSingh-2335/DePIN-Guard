@@ -2,6 +2,7 @@ import { useState, useEffect, useCallback } from 'react';
 import Layout from '../components/layout/Layout';
 import PaginationBar from '../components/PaginationBar';
 import { authenticatedFetch, getRefreshIntervalMs, formatUtcTimestamp } from '../utils/api';
+import { isDemoSession } from '../utils/sessionAuth';
 import './BlockchainPage.css';
 
 const BlockchainPage = () => {
@@ -18,6 +19,7 @@ const BlockchainPage = () => {
   const [verifyResult, setVerifyResult] = useState(null);
   const [currentPage, setCurrentPage] = useState(1);
   const itemsPerPage = 10;
+  const isDemo = isDemoSession();
 
   const fetchBlockchainData = useCallback(async () => {
     try {
@@ -54,6 +56,7 @@ const BlockchainPage = () => {
   }, [fetchBlockchainData]);
 
   const handleVerifyLedger = async () => {
+    if (isDemo) return;
     setVerifying(true);
     try {
       const res = await authenticatedFetch('/api/blockchain/verify');
@@ -110,7 +113,8 @@ const BlockchainPage = () => {
             <button
               className={`sync-button verify-button${verifying ? ' loading' : ''}`}
               onClick={handleVerifyLedger}
-              disabled={verifying}
+              disabled={verifying || isDemo}
+              title={isDemo ? 'Disabled in read-only demo mode' : 'Run live local and cross-peer verification'}
             >
               {verifying ? 'Verifying...' : 'Verify Ledger Integrity'}
             </button>
@@ -122,6 +126,12 @@ const BlockchainPage = () => {
             </button>
           </div>
         </div>
+
+        {isDemo && (
+          <div style={{ color: '#94a3b8', fontSize: '0.85rem', marginBottom: '12px' }}>
+            Live cross-peer ledger verification is disabled in read-only demo mode.
+          </div>
+        )}
 
         {verifyResult && (
           <div className={`verify-banner ${verifyResult.consortium_verified ? 'verify-ok' : 'verify-fail'}`}>
