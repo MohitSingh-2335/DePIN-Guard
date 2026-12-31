@@ -38,6 +38,19 @@ ACCESS_TOKEN_EXPIRE_MINUTES = 60
 REFRESH_TOKEN_EXPIRE_HOURS = 24
 MAX_BCRYPT_PASSWORD_BYTES = 72
 
+DEMO_USER_EMAIL = "demo@depinguard.local"
+DEMO_USER_NAME = "Demo Reviewer"
+DEMO_USER_ROLE = "demo"
+DEMO_ACCESS_TOKEN_EXPIRE_MINUTES = 30
+DEMO_ALLOWED_GET_PATHS = frozenset({
+    "/api/dashboard",
+    "/api/ai-analysis",
+    "/api/history",
+    "/api/history/all",
+    "/api/blockchain",
+    "/api/fraud-alerts",
+})
+
 fallback_users = {}
 
 
@@ -46,6 +59,13 @@ def is_public_signup_enabled() -> bool:
     if raw is None or not raw.strip():
         return False
     return raw.strip().lower() in ("true", "1", "yes")
+
+
+def is_demo_login_enabled() -> bool:
+    raw = os.getenv("ALLOW_DEMO_LOGIN")
+    if raw is None or not raw.strip():
+        return True
+    return raw.strip().lower() not in ("false", "0", "no")
 
 
 def _is_dev_mode() -> bool:
@@ -141,6 +161,7 @@ def create_access_token(
     expires_delta: Optional[timedelta] = None,
     token_version: int = 0,
     account_id: Optional[str] = None,
+    role: Optional[str] = None,
 ) -> str:
     delta = expires_delta or timedelta(minutes=ACCESS_TOKEN_EXPIRE_MINUTES)
     expire = datetime.now(timezone.utc) + delta
@@ -152,6 +173,8 @@ def create_access_token(
     }
     if account_id is not None:
         payload["aid"] = str(account_id)
+    if role is not None:
+        payload["role"] = str(role).strip().lower()
     return jwt.encode(payload, SECRET_KEY, algorithm="HS256")
 
 
@@ -212,9 +235,41 @@ def _parse_token_version(raw_value, missing: bool = False, detail: str = "Invali
     return raw_value
 
 
+def is_demo_bearer_token(auth_header: str) -> bool:
+    """Return True only when Authorization holds a valid signed demo access token."""
+    if not auth_header or not auth_header.startswith("Bearer "):
+        return False
+    token = auth_header.split(" ", 1)[1].strip()
+    if not token:
+        return False
+    try:
+        payload = verify_access_token_payload(token)
+    except Exception:
+        return False
+    return (
+        _normalize_email(str(payload.get("sub", ""))) == DEMO_USER_EMAIL
+        and str(payload.get("role", "")).strip().lower() == DEMO_USER_ROLE
+    )
+
+
 async def validate_active_access_token(token: str) -> dict:
     payload = verify_access_token_payload(token)
     email_clean = _normalize_email(str(payload["sub"]))
+    token_role = str(payload.get("role", "")).strip().lower()
+    if email_clean == DEMO_USER_EMAIL and token_role == DEMO_USER_ROLE:
+        if not is_demo_login_enabled():
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="Demo session disabled",
+            )
+        return {
+            "auth": "jwt",
+            "user": DEMO_USER_EMAIL,
+            "role": DEMO_USER_ROLE,
+            "token_version": 0,
+            "account_id": "demo",
+        }
+
     db_user = await get_user_record(email_clean)
     if not db_user:
         raise HTTPException(
@@ -268,7 +323,15 @@ async def require_user_jwt(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Bearer access token required",
         )
-    return await validate_active_access_token(token)
+    identity = await validate_active_access_token(token)
+    if identity.get("role") == DEMO_USER_ROLE:
+        normalized_path = request.url.path.rstrip("/") or "/"
+        if request.method != "GET" or normalized_path not in DEMO_ALLOWED_GET_PATHS:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Read-only demo mode",
+            )
+    return identity
 
 
 async def require_admin_jwt(
@@ -345,6 +408,31 @@ async def signup(request: Request, user: UserSignup):
         "message": f"Account created successfully for {full_name}",
         "email": email_clean,
         "user_id": user_id,
+    }
+
+
+@router.post("/demo-login")
+@limiter.limit("10/minute")
+async def demo_login(request: Request):
+    if not is_demo_login_enabled():
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Demo login is disabled",
+        )
+    access_token = create_access_token(
+        DEMO_USER_EMAIL,
+        expires_delta=timedelta(minutes=DEMO_ACCESS_TOKEN_EXPIRE_MINUTES),
+        token_version=0,
+        account_id="demo",
+        role=DEMO_USER_ROLE,
+    )
+    return {
+        "access_token": access_token,
+        "token_type": "bearer",
+        "expires_in": DEMO_ACCESS_TOKEN_EXPIRE_MINUTES * 60,
+        "user_email": DEMO_USER_EMAIL,
+        "full_name": DEMO_USER_NAME,
+        "role": DEMO_USER_ROLE,
     }
 
 
