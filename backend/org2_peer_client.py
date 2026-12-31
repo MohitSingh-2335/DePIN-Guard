@@ -30,6 +30,9 @@ class ConsortiumClient:
     def is_configured(self) -> bool:
         return bool(self.gateway_url())
 
+    def has_cached_status(self) -> bool:
+        return self._status_cache is not None
+
     def _cache_status(self, result: Dict[str, Any], now: float) -> Dict[str, Any]:
         self._status_cache = dict(result)
         self._status_cache_ts = now
