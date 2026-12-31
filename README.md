@@ -4,9 +4,9 @@ DePIN-Guard is an industrial IoT simulation for investigating unusual readings a
 
 This began as a [four-person B.Tech capstone](#contributors-and-licensing). Mohit Singh led AI/ML and continued the work with AI assistance across engineering, testing, documentation and [offline research](#offline-research).
 
-[Hosted application](https://frontend-zeta-seven-1vermysdae.vercel.app/) · [Run locally](#run-locally) · [Screenshots](docs/screenshots/current/README.md) · [Architecture](docs/architecture.md) · [Repository](https://github.com/MohitSingh-2335/DePIN-Guard)
+[Hosted application](https://frontend-zeta-seven-1vermysdae.vercel.app/) · [Run locally](#run-locally) · [Screenshots](docs/screenshots/current/README.md) · [Public stats API](https://depin-guard-backend-nsvs.onrender.com/api/public/stats) · [Architecture](docs/architecture.md) · [Repository](https://github.com/MohitSingh-2335/DePIN-Guard)
 
-**Hosted dashboard access requires an authorized account. Public registration is restricted.** Explore the screenshots above or try the local walkthrough with a disposable account.
+**Use the 1-click Read-Only Demo on the hosted Vercel app** to explore the simulated fleet, AI analysis, history, anomaly alerts, and audit log (Security, Settings, and live peer verification are disabled in demo mode; public registration is closed). You can also browse the screenshots above or run the local walkthrough with a disposable account.
 
 - **Models and data** · [How the inputs were joined](docs/data-card.md) · [What the model missed](#what-the-model-detected) · [Rules versus LSTMs](docs/reports/ai_evaluation.md#when-did-simple-rules-compete-with-lstms)
 - **Engineering** · [Tab isolation and stale responses](docs/architecture.md#accounts-and-browser-sessions) · [Ledger verification](docs/architecture.md#local-and-cross-peer-verification) · [Regression checks](#verification-and-limits)
@@ -50,19 +50,19 @@ Use Python 3.11, Node.js (CI uses 20) and npm. Data and trained weights are incl
 2. Copy `.env.example` to a new `.env`. Use the [local settings](docs/reproduction.md#terminal-1--configure-the-api) for independent secrets, development signup and an empty gateway. Use an isolated local MongoDB instance or the volatile fallback.
 3. Start the API with `python -m uvicorn main:app --app-dir backend --host 127.0.0.1 --port 8000`.
 4. In another terminal enter `frontend/`. Set `VITE_API_URL` and `VITE_AUTH_URL` to `http://127.0.0.1:8000` in that shell. Run `npm ci`, then `npm run dev -- --host 127.0.0.1 --strictPort`.
-5. Open `http://127.0.0.1:5173/`, choose **Get Started**, register and sign in. Inspect a flag in **History**, then select **Blockchain → Verify Ledger Integrity**.
+5. Open `http://127.0.0.1:5173/` and choose **View Read-Only Demo**, or open `/signup` to register and sign in when `ALLOW_PUBLIC_SIGNUP=true`. With a local account, inspect a flag in **History**, then select **Blockchain → Verify Ledger Integrity**.
 
 ## What the model detected
 
 The LSTM learned to reconstruct windows of readings labeled normal. Historical validation scored the last reading of **3,426 overlapping windows**. Of 735 positive endpoints, the model found 132 and **missed 603**. It also raised 126 false alarms. That leaves just six more correct decisions than always predicting normal.
 
-| Accuracy | Always-normal accuracy | Precision | Recall | F1 |
-|---:|---:|---:|---:|---:|
-| 78.72% | 78.55% | 51.16% | 17.96% | 26.59% |
+| Accuracy | Always-normal accuracy | Precision | Recall | F1 | False-positive rate |
+|---:|---:|---:|---:|---:|---:|
+| 78.72% | 78.55% | 51.16% | 17.96% | 26.59% | 4.68% (126/2,691) |
 
 The pipeline pairs September sensor readings (30 s intervals) with January PLC records (12 s intervals) **by row position**. The target combines sensor flags and emergency stops from unrelated sources. The low recall limits the detector’s usefulness even on this artificial stream.
 
-A separate injection check reached **94% accuracy on 200 constructed examples** (150 normal and 50 perturbed). Neither exercise establishes industrial effectiveness. Alerts are advisory and cannot establish safety, root cause or sabotage. The [evaluation report](docs/reports/ai_evaluation.md) explains the split, equations and confusion matrix.
+A separate injection check on **200 constructed examples** (150 normal and 50 perturbed) reached **94.00% accuracy**, **83.93% precision**, **94.00% recall**, and **88.68% F1**. The unsupervised 95th-percentile MSE threshold (`0.163046`) keeps false alarms at `4.68%` and catches large injected sensor spikes cleanly, while missing subtle low-magnitude anomalies in held-out telemetry. Neither exercise establishes industrial effectiveness. Alerts are advisory and cannot establish safety, root cause or sabotage. The [evaluation report](docs/reports/ai_evaluation.md) explains the split, equations and confusion matrix.
 
 ## Offline research
 
@@ -81,7 +81,7 @@ On 28 December 2026, all [58 Python tests and 20 Node scenarios](docs/reproducti
 
 - The verified local walkthrough used volatile storage. Dashboard labels can overstate persistence, peer reachability and replay timing. Empty alert lists can coexist with flags in History. The [gallery notes](docs/screenshots/current/README.md#reading-the-evidence) explain the discrepancies.
 - Replay, model buffers and ledger coordination are process-local. Deploy one API instance with one worker. A peer commit and a local write can diverge and require manual reconciliation.
-- Durable local MongoDB operation and Docker startup remain unverified. Previously reported dependency advisories and frontend layout and labeling improvements remain open.
+- Backend Docker image (`backend/Dockerfile`) verified locally (`APP_ENV=dev`); full multi-container Compose stack and durable local MongoDB remain unverified. Previously reported dependency advisories and frontend layout and labeling improvements remain open.
 
 See the [changelog](CHANGELOG.md) and [historical incident reports](docs/incidents/) for the engineering history.
 
